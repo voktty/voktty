@@ -46,7 +46,11 @@ function destination(body: string): string | null {
   return target || null;
 }
 
-function target(raw: string, source: string): string | null {
+function target(
+  raw: string,
+  source: string,
+  plansDir?: string,
+): string | null {
   if (
     raw.length > 4096 ||
     encoder.encode(raw).length > 4096 ||
@@ -62,6 +66,34 @@ function target(raw: string, source: string): string | null {
   raw = raw.split("#")[0];
   if (raw.startsWith("/") || /[\\:?&]/u.test(raw))
     throw new Error("unqualified");
+  if (
+    source === "plans/INDEX.md" &&
+    plansDir &&
+    plansDir !== "plans" &&
+    raw.startsWith("../../")
+  ) {
+    const rest = raw.slice(6);
+    const segments: string[] = [];
+    for (const segment of rest.split("/")) {
+      if (!segment || /%(?:2f|5c)/iu.test(segment))
+        throw new Error("unqualified");
+      const decoded = decodeURIComponent(segment);
+      if (/[\p{Cc}\\:%?#&]/u.test(decoded)) throw new Error("unqualified");
+      if (decoded === ".") {
+        if (segment !== ".") throw new Error("unqualified");
+      } else if (decoded === "..") {
+        throw new Error("unqualified");
+      } else segments.push(decoded);
+      if (segments.length > 64) throw new Error("unqualified");
+    }
+    const path = segments.join("/");
+    if (
+      encoder.encode(path).length > 4096 ||
+      !path.startsWith(`${plansDir}/`)
+    )
+      throw new Error("unqualified");
+    return path;
+  }
   const parts = source.split("/").slice(0, -1);
   for (const segment of raw.split("/")) {
     if (!segment || /%(?:2f|5c)/iu.test(segment))
@@ -86,6 +118,7 @@ export function inspectMemoryLinks(
   text: string,
   source: string,
   limitCode = "KIT_MEMORY_LINK_LIMIT",
+  plansDir?: string,
 ): QualifiedMemoryLinks {
   if (text.length > 256 * 1024 || encoder.encode(text).length > 256 * 1024)
     throw new Error("KIT_MEMORY_TEXT_TOO_LARGE");
@@ -180,7 +213,7 @@ export function inspectMemoryLinks(
             throw new Error("unqualified");
           const value = destination(body);
           if (value === null) throw new Error("unqualified");
-          const path = target(value, source);
+          const path = target(value, source, plansDir);
           if (path !== null) linked.add(path);
         } catch {
           unverified.add(number + 1);

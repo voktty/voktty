@@ -1,6 +1,8 @@
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use voktty_workspace_kit::{compare_memory_preservation, snapshot_memory_preservation, PathFact};
+use voktty_workspace_kit::{
+    compare_memory_preservation, snapshot_memory_preservation, PathFact, MAX_PRESERVATION_FILES,
+};
 
 #[test]
 fn shared_preservation_snapshots_and_loss_diagnostics_match() {
@@ -79,7 +81,7 @@ fn snapshot_resource_limits_and_unavailable_facts_fail_explicitly() {
         );
     }
     let mut files = base.clone();
-    for n in 0..123 {
+    for n in 0..(MAX_PRESERVATION_FILES - 5) {
         files.insert(
             format!("domains/{n}.md"),
             PathFact::File {
@@ -100,7 +102,7 @@ fn snapshot_resource_limits_and_unavailable_facts_fail_explicitly() {
         );
     }
     let mut files = base;
-    for n in 0..17 {
+    for n in 0..65 {
         files.insert(
             format!("domains/{n}.md"),
             PathFact::File {

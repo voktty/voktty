@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "mixed legacy prompts with plans.dir external and legacy references",
+      "options": {
+        "projectName": "ForgeNEXFixture",
+        "ownerTitle": "the owner",
+        "language": "es",
+        "plansDir": "PROMPTS/planes",
+        "archiveAfterDays": 30,
+        "today": "2026-12-02",
+        "fromLabel": "PROMPTS"
+      },
+      "inputs": [
+        {
+          "path": "CONTEXTO_ACTUAL.md",
+          "bytes": 120,
+          "binary": false,
+          "text": "# Contexto\n\n## Decisiones\n- Keep worker quota bounded to 2 slots.\n- [D-4] Pin production releases to owner signoff.\n"
+        },
+        {
+          "path": "planes/SEGUIMIENTO.md",
+          "bytes": 160,
+          "binary": false,
+          "text": "# Seguimiento\n\n## Pendiente\n- [T-10] Audit mail queue\n- Rotate deploy key\n\n## Pendiente dueño\n- Approve server migration\n"
+        },
+        {
+          "path": "planes/encargos/crm-sync.md",
+          "bytes": 42,
+          "binary": false,
+          "text": "# CRM Sync\nState: open\n\n## Up next\n- [T-22] Ship sync\n"
+        },
+        {
+          "path": "continuidad/relevos/2026-09-01-orquestador.md",
+          "bytes": 32,
+          "binary": false,
+          "text": "# Relevo\nClosed work.\n```\nunclosed"
+        },
+        {
+          "path": "continuidad/relevos/2026-12-01-orquestador.md",
+          "bytes": 28,
+          "binary": false,
+          "text": "# Relevo reciente\nState ok.\n"
+        },
+        {
+          "path": "dominios/crm.md",
+          "bytes": 24,
+          "binary": false,
+          "text": "# CRM domain\nFacts.\n"
+        },
+        {
+          "path": "rituales/verify.ps1",
+          "bytes": 16,
+          "binary": false,
+          "text": "Write-Output ok\n"
+        },
+        {
+          "path": "externa/capture.png",
+          "bytes": 1024,
+          "binary": true,
+          "text": null
+        },
+        {
+          "path": "sesiones/__pycache__/util.cpython-312.pyc",
+          "bytes": 128,
+          "binary": true,
+          "text": null
+        }
+      ],
+      "projectFiles": [
+        {
+          "path": ".claude/skills/deploy.md",
+          "text": "Read PROMPTS/iniciar.txt and PROMPTS/planes/SEGUIMIENTO.md first.\n"
+        }
+      ],
+      "expectedCategories": {
+        "CONTEXTO_ACTUAL.md": "context",
+        "planes/SEGUIMIENTO.md": "tracking",
+        "planes/encargos/crm-sync.md": "plan",
+        "continuidad/relevos/2026-09-01-orquestador.md": "handoff",
+        "continuidad/relevos/2026-12-01-orquestador.md": "handoff",
+        "dominios/crm.md": "domain",
+        "rituales/verify.ps1": "script",
+        "externa/capture.png": "asset",
+        "sesiones/__pycache__/util.cpython-312.pyc": "cache"
+      },
+      "expectedStats": {
+        "totalSourceFiles": 9,
+        "classifiedFiles": 9,
+        "unclassifiedFiles": 0,
+        "assignedTIds": 1,
+        "assignedDIds": 1,
+        "assignedQIds": 1,
+        "legacyReferenceCount": 1
+      }
+    }
+  ]
+}

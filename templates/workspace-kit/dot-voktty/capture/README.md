@@ -16,6 +16,7 @@ Do not start another agent or paid turn merely because a setting exists.
 | A session ends, or the agent is about to compact its context | `handoff.md` | every agent | one new file in `continuity/handoffs/`, the agent's own row in `plans/TRACKING.md` |
 | A work block changes facts or reveals stale context | `refresh.md` | the agent doing the work, respecting reservations and assigned owners | `CONTEXT.md`, `PROJECT.md`, `plans/TRACKING.md`, the active plan |
 | The user requests compacting or archiving | `compact.md` | the assigned agent, respecting reservations | live files, `archive/YYYY-MM/`, `archive/LOG.md` |
+| The project is migrating prior memory into `.voktty/` | `migrate.md` | the assigned agent or owner after digest review | `.voktty/` live and archive files, `legacyReferences` report |
 
 `../kit.json` contains project language, size limits and existing capture
 preferences. Those values are configuration, not evidence that a runtime

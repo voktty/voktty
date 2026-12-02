@@ -5,7 +5,14 @@ import {
 import type { KitPathFact } from "@/modules/workspace-kit/lib/deployment";
 import { handoffCreatedAtMs } from "@/modules/workspace-kit/lib/handoff";
 import { visibleMemoryLines } from "@/modules/workspace-kit/lib/memory";
-import type { MemoryPreservationSnapshot } from "@/modules/workspace-kit/lib/preservation";
+import {
+  DEFAULT_PRESERVATION_OPTIONS,
+  isPlanPath,
+  MAX_PRESERVATION_BYTES,
+  MAX_PRESERVATION_FILES,
+  type MemoryPreservationSnapshot,
+  type PreservationOptions,
+} from "@/modules/workspace-kit/lib/preservation";
 import { isUnicodeScalarText } from "@/modules/workspace-kit/lib/validation";
 
 export type MemoryArchiveTimeReport = Readonly<{
@@ -150,15 +157,16 @@ export async function checkMemoryArchiveTimeWithSources(
   previousSources: ReadonlyMap<string, KitPathFact>,
   nowMs: number,
   afterDays: number,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
 ): Promise<MemoryArchiveTimeReport> {
   validateTime(nowMs, afterDays);
-  if (previousSources.size > 128)
+  if (previousSources.size > MAX_PRESERVATION_FILES)
     throw new Error("KIT_ARCHIVE_TIME_SOURCE_LIMIT");
   const moves = compareMemoryArchiveFiles(before, after).moves;
   const encoder = new TextEncoder();
   let total = 0;
   const captured = moves
-    .filter((move) => move.source.startsWith("plans/"))
+    .filter((move) => isPlanPath(move.source, options))
     .flatMap((move) => {
       const fact = previousSources.get(move.source);
       if (fact?.kind !== "file") return [];
@@ -167,7 +175,7 @@ export async function checkMemoryArchiveTimeWithSources(
         throw new Error("KIT_ARCHIVE_TIME_SOURCE_LIMIT");
       const bytes = encoder.encode(text);
       total += bytes.length;
-      if (bytes.length > 256 * 1024 || total > 4 * 1024 * 1024)
+      if (bytes.length > 256 * 1024 || total > MAX_PRESERVATION_BYTES)
         throw new Error("KIT_ARCHIVE_TIME_SOURCE_LIMIT");
       if (!isUnicodeScalarText(text))
         throw new Error("KIT_ARCHIVE_TIME_SOURCE_CHANGED");

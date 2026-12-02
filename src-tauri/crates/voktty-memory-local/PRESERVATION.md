@@ -113,8 +113,8 @@ entries of the wrong type remain partial, and instruction files or invalid
 kit configurations still block initialization. Deployment and base-integrity
 records reject these reserved paths, including case variants.
 
-Factual and protected observations share the existing 128-file and 4 MiB body
-budgets; absent fixed protected paths count toward that combined file limit.
+Factual and protected observations share the 2,048-file and 16 MiB body
+budgets (128-file cap on protected files); absent fixed protected paths count toward that combined file limit.
 Directory and enumeration limits remain shared as well. Protected bodies are
 reread and compared before return; root configuration must also match the original
 scope read. Final source, enumeration and root authority checks still apply.

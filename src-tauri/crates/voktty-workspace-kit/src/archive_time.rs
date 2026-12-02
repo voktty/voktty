@@ -175,8 +175,26 @@ pub fn check_memory_archive_time_with_sources(
     now_ms: u64,
     after_days: u64,
 ) -> KitResult<MemoryArchiveTimeReport> {
+    check_memory_archive_time_with_sources_options(
+        before,
+        after,
+        previous_sources,
+        now_ms,
+        after_days,
+        &PreservationOptions::default(),
+    )
+}
+
+pub(crate) fn check_memory_archive_time_with_sources_options(
+    before: &MemoryPreservationSnapshot,
+    after: &MemoryPreservationSnapshot,
+    previous_sources: &BTreeMap<String, PathFact>,
+    now_ms: u64,
+    after_days: u64,
+    options: &PreservationOptions,
+) -> KitResult<MemoryArchiveTimeReport> {
     validate_time(now_ms, after_days)?;
-    if previous_sources.len() > 128 {
+    if previous_sources.len() > MAX_PRESERVATION_FILES {
         return Err(invalid("KIT_ARCHIVE_TIME_SOURCE_LIMIT"));
     }
     let moves = compare_memory_archive_files(before, after).moves;
@@ -184,7 +202,7 @@ pub fn check_memory_archive_time_with_sources(
     let mut total = 0usize;
     let mut captured = Vec::new();
     for movement in &moves {
-        if !movement.source.starts_with("plans/") {
+        if !is_plan_path(&movement.source, options) {
             continue;
         }
         let Some(PathFact::File { text }) = previous_sources.get(&movement.source) else {
@@ -194,7 +212,7 @@ pub fn check_memory_archive_time_with_sources(
             return Err(invalid("KIT_ARCHIVE_TIME_SOURCE_LIMIT"));
         }
         total += text.len();
-        if total > 4 * 1024 * 1024 {
+        if total > MAX_PRESERVATION_BYTES {
             return Err(invalid("KIT_ARCHIVE_TIME_SOURCE_LIMIT"));
         }
         captured.push((movement, text));

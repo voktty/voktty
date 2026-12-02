@@ -1,7 +1,10 @@
 import { inspectMemoryLinks } from "@/modules/workspace-kit/lib/memoryLinks";
 import {
+  DEFAULT_PRESERVATION_OPTIONS,
+  isPlanPath,
   scalarCompare,
   type MemoryPreservationSnapshot,
+  type PreservationOptions,
 } from "@/modules/workspace-kit/lib/preservation";
 import { isUnicodeScalarText } from "@/modules/workspace-kit/lib/validation";
 const encoder = new TextEncoder();
@@ -17,6 +20,7 @@ export type MemoryPlanIndexReport = Readonly<{
 export async function checkMemoryPlanIndex(
   snapshot: MemoryPreservationSnapshot,
   text: string,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
 ): Promise<MemoryPlanIndexReport> {
   if (text.length > 256 * 1024) throw new Error("KIT_MEMORY_TEXT_TOO_LARGE");
   const bytes = encoder.encode(text);
@@ -42,20 +46,12 @@ export async function checkMemoryPlanIndex(
     text,
     "plans/INDEX.md",
     "KIT_PLAN_INDEX_LIMIT",
+    options.plansDir,
   );
   const linked = new Set<string>(),
     unavailable = new Set<string>();
   for (const path of qualified.paths) {
-    if (
-      path.startsWith("plans/") &&
-      path.endsWith(".md") &&
-      ![
-        "plans/INDEX.md",
-        "plans/TRACKING.md",
-        "plans/README.md",
-        "plans/_TEMPLATE.md",
-      ].includes(path)
-    )
+    if (isPlanPath(path, options))
       (plans.has(path) ? linked : unavailable).add(path);
   }
   return Object.freeze({

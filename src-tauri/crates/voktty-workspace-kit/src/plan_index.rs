@@ -14,6 +14,15 @@ pub fn check_memory_plan_index(
     snapshot: &MemoryPreservationSnapshot,
     text: &str,
 ) -> KitResult<MemoryPlanIndexReport> {
+    check_memory_plan_index_with_options(snapshot, text, &PreservationOptions::default())
+}
+
+/// Validates inline links in `plans/INDEX.md`, supporting a configured `plans.dir`.
+pub fn check_memory_plan_index_with_options(
+    snapshot: &MemoryPreservationSnapshot,
+    text: &str,
+    options: &PreservationOptions,
+) -> KitResult<MemoryPlanIndexReport> {
     if text.len() > 256 * 1024 {
         return Err(invalid("KIT_MEMORY_TEXT_TOO_LARGE"));
     }
@@ -31,21 +40,16 @@ pub fn check_memory_plan_index(
         .filter(|file| file.plan_state.is_some())
         .map(|file| file.path.as_str())
         .collect();
-    let qualified = super::memory_links::qualified_memory_links(
+    let qualified = super::memory_links::qualified_memory_links_with_plans_dir(
         text,
         "plans/INDEX.md",
+        Some(&options.plans_dir),
         "KIT_PLAN_INDEX_LIMIT",
     )?;
     let mut linked = BTreeSet::new();
     let mut unavailable = BTreeSet::new();
     for path in qualified.paths {
-        if path.starts_with("plans/")
-            && path.ends_with(".md")
-            && !matches!(
-                path.as_str(),
-                "plans/INDEX.md" | "plans/TRACKING.md" | "plans/README.md" | "plans/_TEMPLATE.md"
-            )
-        {
+        if is_plan_path(&path, options) {
             if plans.contains(path.as_str()) {
                 linked.insert(path);
             } else {

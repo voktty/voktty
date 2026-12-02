@@ -3,8 +3,9 @@ use super::*;
 use crate::discovery::EntryKind;
 use std::ffi::{OsStr, OsString};
 use voktty_workspace_kit::{
-    is_memory_protected_path, memory_protected_paths, snapshot_memory_preservation,
+    is_memory_protected_path, memory_protected_paths, snapshot_memory_preservation_with_options,
     snapshot_memory_protected, MemoryPreservationSnapshot, MemoryProtectedSnapshot,
+    PreservationOptions, MAX_PRESERVATION_BYTES, MAX_PRESERVATION_FILES,
 };
 
 #[path = "check.rs"]
@@ -109,7 +110,7 @@ struct Inventory<'a> {
 impl Inventory<'_> {
     fn scan(&mut self, directory: PinnedDirectory, relative: &str) -> Result<(), ReadError> {
         self.control.check()?;
-        if self.directories.len() >= 128 || relative.split('/').count() >= 64 {
+        if self.directories.len() >= 512 || relative.split('/').count() >= 64 {
             return Err(ReadError::Limit);
         }
         let listing = directory.directory.entries(
@@ -237,11 +238,77 @@ impl Inventory<'_> {
             } else if self.shared {
                 return Err(ReadError::Unsupported);
             }
-            if self.paths.len() + self.protected.len() > 128 {
+            if self.paths.len() + self.protected.len() > MAX_PRESERVATION_FILES {
                 return Err(ReadError::Limit);
             }
         }
-        if self.directories.len() >= 128 {
+        if self.directories.len() >= 512 {
+            return Err(ReadError::Limit);
+        }
+        self.directories.push(directory);
+        Ok(())
+    }
+
+    fn scan_external_plans(
+        &mut self,
+        directory: PinnedDirectory,
+        relative: &str,
+        external_paths: &mut BTreeSet<String>,
+    ) -> Result<(), ReadError> {
+        self.control.check()?;
+        if self.directories.len() >= 512 || relative.split('/').count() >= 64 {
+            return Err(ReadError::Limit);
+        }
+        let listing = directory.directory.entries(
+            &directory.path,
+            self.access,
+            self.control,
+            20001 - self.entries,
+        )?;
+        self.entries += listing.entries.len();
+        if !listing.complete || self.entries > 20000 {
+            return Err(ReadError::Limit);
+        }
+        let mut membership: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|entry| (entry.name.clone(), entry.kind))
+            .collect();
+        membership.sort_by(|a, b| a.0.cmp(&b.0));
+        self.memberships.insert(directory.path.clone(), membership);
+        for entry in listing.entries {
+            self.control.check()?;
+            let name = entry.name.to_str().ok_or(ReadError::Unsupported)?;
+            if name.len() > 256
+                || name
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '%' | '?' | '#'))
+            {
+                return Err(ReadError::Unsupported);
+            }
+            let path = format!("{relative}/{name}");
+            if path.len() > 4096 {
+                return Err(ReadError::Limit);
+            }
+            if entry.kind == EntryKind::Directory {
+                let nested = child(&directory, name, self.access, self.control)?
+                    .ok_or(ReadError::StaleRoot)?;
+                self.scan_external_plans(nested, &path, external_paths)?;
+            } else if name.ends_with(".md")
+                && !matches!(name, "README.md" | "_TEMPLATE.md" | "INDEX.md" | "TRACKING.md")
+            {
+                if entry.kind != EntryKind::File {
+                    return Err(ReadError::Unavailable);
+                }
+                external_paths.insert(path);
+                if self.paths.len() + external_paths.len() + self.protected.len()
+                    > MAX_PRESERVATION_FILES
+                {
+                    return Err(ReadError::Limit);
+                }
+            }
+        }
+        if self.directories.len() >= 512 {
             return Err(ReadError::Limit);
         }
         self.directories.push(directory);
@@ -441,7 +508,17 @@ fn capture_preservation_at_root(
     else {
         return Err(ReadError::Unavailable);
     };
-    parse_kit_config(&config).map_err(ReadError::Contract)?;
+    let parsed_config = parse_kit_config(&config).map_err(ReadError::Contract)?;
+    let plans_dir = parsed_config
+        .get("plans")
+        .and_then(|p| p.get("dir"))
+        .and_then(Value::as_str)
+        .unwrap_or("plans")
+        .to_owned();
+    let options = PreservationOptions {
+        plans_dir: plans_dir.clone(),
+    };
+    let mut external_plan_paths = BTreeSet::new();
     let mut inventory = Inventory {
         access,
         control: phase,
@@ -494,6 +571,25 @@ fn capture_preservation_at_root(
             inventory.directories.push(continuity);
         }
     }
+    if plans_dir != "plans" {
+        let mut cursor = PinnedDirectory::new(
+            root.path.clone(),
+            platform::Directory::open_root(&root.path, phase)?,
+        )?;
+        let mut found = true;
+        for seg in plans_dir.split('/') {
+            match child(&cursor, seg, access, phase)? {
+                Some(next) => cursor = next,
+                None => {
+                    found = false;
+                    break;
+                }
+            }
+        }
+        if found {
+            inventory.scan_external_plans(cursor, &plans_dir, &mut external_plan_paths)?;
+        }
+    }
     let mut sources = BTreeMap::new();
     let mut bytes = 0usize;
     for path in &inventory.paths {
@@ -503,18 +599,30 @@ fn capture_preservation_at_root(
         };
         bytes = bytes
             .checked_add(text.len())
-            .filter(|n| *n <= 4 * 1024 * 1024)
+            .filter(|n| *n <= MAX_PRESERVATION_BYTES)
             .ok_or(ReadError::Limit)?;
         sources.insert(path.clone(), fact);
     }
-    let snapshot = snapshot_memory_preservation(&sources, true).map_err(ReadError::Contract)?;
+    for path in &external_plan_paths {
+        let fact = root.directory.read_text(&root.path, path, access, phase)?;
+        let PathFact::File { text } = &fact else {
+            return Err(ReadError::Unavailable);
+        };
+        bytes = bytes
+            .checked_add(text.len())
+            .filter(|n| *n <= MAX_PRESERVATION_BYTES)
+            .ok_or(ReadError::Limit)?;
+        sources.insert(path.clone(), fact);
+    }
+    let snapshot = snapshot_memory_preservation_with_options(&sources, true, &options)
+        .map_err(ReadError::Contract)?;
     let mut protected_sources = BTreeMap::new();
     for path in &inventory.protected {
         let fact = root.directory.read_text(&root.path, path, access, phase)?;
         if let PathFact::File { text } = &fact {
             bytes = bytes
                 .checked_add(text.len())
-                .filter(|n| *n <= 4 * 1024 * 1024)
+                .filter(|n| *n <= MAX_PRESERVATION_BYTES)
                 .ok_or(ReadError::Limit)?;
         }
         protected_sources.insert(path.clone(), fact);
@@ -525,8 +633,13 @@ fn capture_preservation_at_root(
         None
     };
     for (path, expected) in &sources {
+        let current = if external_plan_paths.contains(path) {
+            root.directory.read_text(&root.path, path, access, phase)?
+        } else {
+            kit.directory.read_text(&kit.path, path, access, phase)?
+        };
         if !matches!(
-            (kit.directory.read_text(&kit.path, path, access, phase)?, expected),
+            (current, expected),
             (PathFact::File { text }, PathFact::File { text: previous }) if text == *previous
         ) {
             return Err(ReadError::StaleRoot);
@@ -577,7 +690,14 @@ fn capture_preservation_at_root(
     root.verify(access, phase)?;
     if sources
         .keys()
-        .any(|path| !access.allows_read(&kit.path.join(path)))
+        .any(|path| {
+            let full = if external_plan_paths.contains(path) {
+                root.path.join(path)
+            } else {
+                kit.path.join(path)
+            };
+            !access.allows_read(&full)
+        })
         || !access.allows_read(&kit.path.join("kit.json"))
         || protected_sources
             .keys()

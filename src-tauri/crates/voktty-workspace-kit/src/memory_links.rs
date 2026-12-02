@@ -60,7 +60,7 @@ fn destination(body: &str) -> Option<&str> {
     (!target.is_empty()).then_some(target)
 }
 
-fn target(raw: &str, source: &str) -> Result<Option<String>, ()> {
+fn target(raw: &str, source: &str, plans_dir: Option<&str>) -> Result<Option<String>, ()> {
     if raw.len() > 4096 || raw.contains(['<', '>']) || raw.chars().any(char::is_control) {
         return Err(());
     }
@@ -72,37 +72,44 @@ fn target(raw: &str, source: &str) -> Result<Option<String>, ()> {
     if raw.starts_with('/') || raw.contains(['\\', ':', '?', '&']) {
         return Err(());
     }
+    if source == "plans/INDEX.md" {
+        if let (Some(ext), Some(rest)) = (
+            plans_dir.filter(|dir| *dir != "plans"),
+            raw.strip_prefix("../../"),
+        ) {
+            let mut segments = Vec::new();
+            for segment in rest.split('/') {
+                if segment.is_empty() {
+                    return Err(());
+                }
+                let decoded = decode_segment(segment)?;
+                match decoded.as_str() {
+                    "." if segment == "." => {}
+                    "." | ".." => return Err(()),
+                    _ => segments.push(decoded),
+                }
+                if segments.len() > 64 {
+                    return Err(());
+                }
+            }
+            let path = segments.join("/");
+            if path.len() > 4096 {
+                return Err(());
+            }
+            let prefix = format!("{ext}/");
+            if path.starts_with(&prefix) {
+                return Ok(Some(path));
+            }
+            return Err(());
+        }
+    }
     let mut parts: Vec<String> = source.split('/').map(str::to_owned).collect();
     parts.pop();
     for segment in raw.split('/') {
         if segment.is_empty() {
             return Err(());
         }
-        let mut decoded = Vec::new();
-        let bytes = segment.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'%' {
-                let hex =
-                    std::str::from_utf8(bytes.get(i + 1..i + 3).ok_or(())?).map_err(|_| ())?;
-                let byte = u8::from_str_radix(hex, 16).map_err(|_| ())?;
-                if matches!(byte, b'/' | b'\\') {
-                    return Err(());
-                }
-                decoded.push(byte);
-                i += 3;
-            } else {
-                decoded.push(bytes[i]);
-                i += 1;
-            }
-        }
-        let decoded = String::from_utf8(decoded).map_err(|_| ())?;
-        if decoded
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '\\' | ':' | '%' | '?' | '#' | '&'))
-        {
-            return Err(());
-        }
+        let decoded = decode_segment(segment)?;
         match decoded.as_str() {
             "." if segment == "." => {}
             ".." if segment == ".." => {
@@ -122,6 +129,34 @@ fn target(raw: &str, source: &str) -> Result<Option<String>, ()> {
     Ok(Some(path))
 }
 
+fn decode_segment(segment: &str) -> Result<String, ()> {
+    let mut decoded = Vec::new();
+    let bytes = segment.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3).ok_or(())?).map_err(|_| ())?;
+            let byte = u8::from_str_radix(hex, 16).map_err(|_| ())?;
+            if matches!(byte, b'/' | b'\\') {
+                return Err(());
+            }
+            decoded.push(byte);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let decoded = String::from_utf8(decoded).map_err(|_| ())?;
+    if decoded
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\\' | ':' | '%' | '?' | '#' | '&'))
+    {
+        return Err(());
+    }
+    Ok(decoded)
+}
+
 #[derive(Debug)]
 pub(super) struct QualifiedMemoryLinks {
     pub paths: Vec<String>,
@@ -131,6 +166,15 @@ pub(super) struct QualifiedMemoryLinks {
 pub(super) fn qualified_memory_links(
     text: &str,
     source: &str,
+    limit_code: &'static str,
+) -> KitResult<QualifiedMemoryLinks> {
+    qualified_memory_links_with_plans_dir(text, source, None, limit_code)
+}
+
+pub(super) fn qualified_memory_links_with_plans_dir(
+    text: &str,
+    source: &str,
+    plans_dir: Option<&str>,
     limit_code: &'static str,
 ) -> KitResult<QualifiedMemoryLinks> {
     if text.len() > 256 * 1024 {
@@ -249,7 +293,7 @@ pub(super) fn qualified_memory_links(
                     .then(|| destination(body))
                     .flatten()
                     .ok_or(())
-                    .and_then(|raw| target(raw, source));
+                    .and_then(|raw| target(raw, source, plans_dir));
                 match resolved {
                     Ok(Some(path)) => {
                         linked.insert(path);

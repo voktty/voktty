@@ -233,7 +233,7 @@ fn nested_live_layouts_and_invalid_archive_months_are_explicitly_unsupported() {
 fn file_count_and_aggregate_byte_limits_fail_without_partial_evidence() {
     for large in [false, true] {
         let fixture = Fixture::new();
-        for index in 0..if large { 17 } else { 129 } {
+        for index in 0..if large { 65 } else { 2049 } {
             fixture.write(
                 &format!("domains/card-{index}.md"),
                 &"x".repeat(if large { 256 * 1024 } else { 1 }),

@@ -276,16 +276,37 @@ pub fn check_memory_archive_log_with_sources(
     now_ms: u64,
     after_days: u64,
 ) -> KitResult<MemoryArchiveFragmentLogReport> {
-    let fragments = check_memory_archive_fragments(
+    check_memory_archive_log_with_sources_options(
         before,
         after,
         previous_sources,
         current_sources,
         now_ms,
         after_days,
+        &PreservationOptions::default(),
+    )
+}
+
+pub(crate) fn check_memory_archive_log_with_sources_options(
+    before: &MemoryPreservationSnapshot,
+    after: &MemoryPreservationSnapshot,
+    previous_sources: &BTreeMap<String, PathFact>,
+    current_sources: &BTreeMap<String, PathFact>,
+    now_ms: u64,
+    after_days: u64,
+    options: &PreservationOptions,
+) -> KitResult<MemoryArchiveFragmentLogReport> {
+    let fragments = check_memory_archive_fragments_with_options(
+        before,
+        after,
+        previous_sources,
+        current_sources,
+        now_ms,
+        after_days,
+        options,
     )?;
-    let bound_before = snapshot_memory_preservation(previous_sources, true)?;
-    let bound_after = snapshot_memory_preservation(current_sources, true)?;
+    let bound_before = snapshot_memory_preservation_with_options(previous_sources, true, options)?;
+    let bound_after = snapshot_memory_preservation_with_options(current_sources, true, options)?;
     let before_log = source_log(previous_sources)?;
     let after_log = source_log(current_sources)?;
     let (log, logged_fragments, missing_fragments) = check_log(

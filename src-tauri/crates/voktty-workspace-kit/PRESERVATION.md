@@ -322,8 +322,8 @@ unattributed archive appends. Diagnostic keys use `<source>#L<one-based line>`;
 snapshot paths cannot contain `#`. Receipts contain no document bodies and prove
 only byte preservation within supplied inventories, not historical truth or
 semantic equivalence. There are at most 1,024 structural boundaries per document,
-256 units per comparison and 64 MiB of live-content search budget. Existing
-128-file, 4 MiB inventory and 256 KiB per-document limits remain in force.
+256 units per comparison and 64 MiB of live-content search budget. The
+2,048-file, 16 MiB inventory and 256 KiB per-document limits remain in force.
 
 This component does not erase whole-file diagnostics. A future composer may
 discharge a changed/new archive only for a fully qualified append target, while

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import corpus from "@/../templates/workspace-kit/conformance/check.json";
 import { checkMemoryPreservation } from "@/modules/workspace-kit/lib/check";
+import { MAX_PRESERVATION_FILES } from "@/modules/workspace-kit/lib/preservation";
 import type { KitPathFact } from "@/modules/workspace-kit/lib/deployment";
 import {
   memoryProtectedPaths,
@@ -140,7 +141,7 @@ it("rejects omitted protected observations and bounds combined resources before 
     ),
   ).rejects.toThrow("KIT_CHECK_PROTECTED_INVALID");
   const sources = facts();
-  for (let n = 0; n < 128; n += 1)
+  for (let n = 0; n < MAX_PRESERVATION_FILES; n += 1)
     sources.set(`domains/${n}.md`, { kind: "file", text: "" });
   const digest = vi.spyOn(crypto.subtle, "digest");
   try {

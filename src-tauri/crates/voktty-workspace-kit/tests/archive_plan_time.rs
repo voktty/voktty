@@ -96,7 +96,7 @@ fn source_limits_and_blocked_facts_never_supply_qualified_dates() {
         run(&blocked, 2000000000000, 30).unwrap().unknown_dates,
         vec!["plans/P.md"]
     );
-    let many = (0..129)
+    let many = (0..(voktty_workspace_kit::MAX_PRESERVATION_FILES + 1))
         .map(|i| (format!("plans/{i}.md"), PathFact::Absent))
         .collect();
     assert_eq!(
@@ -125,7 +125,7 @@ fn all_captured_byte_limits_are_checked_before_source_hashes() {
     let mut previous = documents(&json!({}));
     let mut current = documents(&json!({}));
     let mut sources = BTreeMap::new();
-    for i in 0..17 {
+    for i in 0..65 {
         let source = format!("plans/P{i}.md");
         previous.insert(
             source.clone(),

@@ -3,6 +3,7 @@ import corpus from "@/../templates/workspace-kit/conformance/preservation.json";
 import type { KitPathFact } from "@/modules/workspace-kit/lib/deployment";
 import {
   compareMemoryPreservation,
+  MAX_PRESERVATION_FILES,
   snapshotMemoryPreservation,
 } from "@/modules/workspace-kit/lib/preservation";
 
@@ -53,7 +54,7 @@ it("bounds files bytes and item metadata and rejects unreadable facts", async ()
     );
   }
   const many = new Map(base);
-  for (let n = 0; n < 123; n += 1)
+  for (let n = 0; n < MAX_PRESERVATION_FILES - 5; n += 1)
     many.set(`domains/${n}.md`, { kind: "file", text: "" });
   await expect(snapshotMemoryPreservation(many, true)).rejects.toThrow(
     "KIT_PRESERVATION_FILE_LIMIT",
@@ -70,7 +71,7 @@ it("bounds files bytes and item metadata and rejects unreadable facts", async ()
     kind: "file" as const,
     text: "",
   });
-  for (let n = 0; n < 17; n += 1)
+  for (let n = 0; n < 65; n += 1)
     bytes.set(`domains/${n}.md`, {
       kind: "file",
       text: "a".repeat(256 * 1024),

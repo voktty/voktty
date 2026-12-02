@@ -3,9 +3,13 @@ import type { MemoryArchiveFragmentReport } from "@/modules/workspace-kit/lib/ar
 import type { KitPathFact } from "@/modules/workspace-kit/lib/deployment";
 import { inspectMemoryLinks } from "@/modules/workspace-kit/lib/memoryLinks";
 import {
+  DEFAULT_PRESERVATION_OPTIONS,
+  isPlanPath,
+  MAX_PRESERVATION_FILES,
   scalarCompare,
   snapshotMemoryPreservation,
   type MemoryPreservationSnapshot,
+  type PreservationOptions,
 } from "@/modules/workspace-kit/lib/preservation";
 
 export type MemoryArchiveLinkReport = Readonly<{
@@ -21,7 +25,8 @@ export type MemoryArchiveLinkReport = Readonly<{
 function capture(
   sources: ReadonlyMap<string, KitPathFact>,
 ): Map<string, KitPathFact> {
-  if (sources.size > 128) throw new Error("KIT_PRESERVATION_FILE_LIMIT");
+  if (sources.size > MAX_PRESERVATION_FILES)
+    throw new Error("KIT_PRESERVATION_FILE_LIMIT");
   return new Map(
     [...sources].map(([path, fact]) => [
       path,
@@ -40,10 +45,14 @@ export async function checkMemoryArchiveLinks(
   currentSources: ReadonlyMap<string, KitPathFact>,
   nowMs: number,
   afterDays: number,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
 ): Promise<MemoryArchiveLinkReport> {
   const previous = capture(previousSources),
     current = capture(currentSources);
-  if (before.files.length > 128 || after.files.length > 128)
+  if (
+    before.files.length > MAX_PRESERVATION_FILES ||
+    after.files.length > MAX_PRESERVATION_FILES
+  )
     throw new Error("KIT_PRESERVATION_FILE_LIMIT");
   const expectedBefore = {
     ...before,
@@ -63,10 +72,11 @@ export async function checkMemoryArchiveLinks(
           current,
           nowMs,
           afterDays,
+          options,
         ),
     ),
-    snapshotMemoryPreservation(previous, true),
-    snapshotMemoryPreservation(current, true),
+    snapshotMemoryPreservation(previous, true, options),
+    snapshotMemoryPreservation(current, true, options),
   ]);
   const moves = compareMemoryArchiveFiles(boundBefore, boundAfter).moves;
   const owners = new Map<string, Set<string>>();
@@ -79,7 +89,12 @@ export async function checkMemoryArchiveLinks(
       const fact = current.get(owner);
       if (fact?.kind !== "file") missingDocuments.add(owner);
       else {
-        const links = inspectMemoryLinks(fact.text, owner);
+        const links = inspectMemoryLinks(
+          fact.text,
+          owner,
+          "KIT_MEMORY_LINK_LIMIT",
+          options.plansDir,
+        );
         if (!links.complete) unverifiedDocuments.add(owner);
         else paths = new Set(links.paths);
       }
@@ -90,7 +105,7 @@ export async function checkMemoryArchiveLinks(
   const linkedMoves: string[] = [],
     missingMoves: string[] = [];
   for (const move of moves) {
-    const owner = move.source.startsWith("plans/")
+    const owner = isPlanPath(move.source, options)
       ? "plans/INDEX.md"
       : "plans/TRACKING.md";
     (hasLink(owner, move.target) ? linkedMoves : missingMoves).push(

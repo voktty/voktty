@@ -37,8 +37,8 @@ fn bounded(
     protected: &MemoryProtectedSnapshot,
 ) -> KitResult<()> {
     let (files, bytes) = protected.size();
-    if snapshot.files.len() + files > 128
-        || snapshot.files.iter().map(|f| f.bytes).sum::<usize>() + bytes > 4 * 1024 * 1024
+    if snapshot.files.len() + files > MAX_PRESERVATION_FILES
+        || snapshot.files.iter().map(|f| f.bytes).sum::<usize>() + bytes > MAX_PRESERVATION_BYTES
     {
         return Err(invalid("KIT_CHECK_LIMIT"));
     }
@@ -54,8 +54,29 @@ pub fn check_memory_preservation(
     now_ms: u64,
     after_days: u64,
 ) -> KitResult<MemoryCheckReport> {
-    let before = snapshot_memory_preservation(previous, true)?;
-    let after = snapshot_memory_preservation(current, true)?;
+    check_memory_preservation_with_options(
+        previous,
+        current,
+        previous_protected,
+        current_protected,
+        now_ms,
+        after_days,
+        &PreservationOptions::default(),
+    )
+}
+
+/// Composes source-bound preservation checks supporting a configured `plans.dir`.
+pub fn check_memory_preservation_with_options(
+    previous: &BTreeMap<String, PathFact>,
+    current: &BTreeMap<String, PathFact>,
+    previous_protected: &MemoryProtectedSnapshot,
+    current_protected: &MemoryProtectedSnapshot,
+    now_ms: u64,
+    after_days: u64,
+    options: &PreservationOptions,
+) -> KitResult<MemoryCheckReport> {
+    let before = snapshot_memory_preservation_with_options(previous, true, options)?;
+    let after = snapshot_memory_preservation_with_options(current, true, options)?;
     bounded(&before, previous_protected)?;
     bounded(&after, current_protected)?;
     let preservation = compare_memory_preservation(&before, &after);
@@ -63,14 +84,17 @@ pub fn check_memory_preservation(
     let PathFact::File { text: index_text } = &current["plans/INDEX.md"] else {
         return Err(invalid("KIT_PRESERVATION_INCOMPLETE"));
     };
-    let index = check_memory_plan_index(&after, index_text)?;
+    let index = check_memory_plan_index_with_options(&after, index_text, options)?;
     let files = compare_memory_archive_files(&before, &after);
-    let time =
-        check_memory_archive_time_with_sources(&before, &after, previous, now_ms, after_days)?;
-    let log = check_memory_archive_log_with_sources(
-        &before, &after, previous, current, now_ms, after_days,
+    let time = super::archive_time::check_memory_archive_time_with_sources_options(
+        &before, &after, previous, now_ms, after_days, options,
     )?;
-    let links = check_memory_archive_links(&before, &after, previous, current, now_ms, after_days)?;
+    let log = super::archive_log::check_memory_archive_log_with_sources_options(
+        &before, &after, previous, current, now_ms, after_days, options,
+    )?;
+    let links = super::archive_links::check_memory_archive_links_with_options(
+        &before, &after, previous, current, now_ms, after_days, options,
+    )?;
     let qualified_appends: BTreeSet<_> = log
         .fragments
         .fragments

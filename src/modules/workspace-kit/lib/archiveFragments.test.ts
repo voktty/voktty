@@ -118,7 +118,7 @@ it("rejects changed, unavailable, excessive and invalid evidence before reportin
     ),
   ).rejects.toThrow("KIT_PRESERVATION_INCOMPLETE");
   const many = new Map<string, KitPathFact>(
-    Array.from({ length: 129 }, (_, index) => [
+    Array.from({ length: 2049 }, (_, index) => [
       `domains/${index}.md`,
       { kind: "file", text: "" },
     ]),

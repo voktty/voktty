@@ -8,6 +8,7 @@ mod handoff;
 mod identity;
 mod lock;
 mod memory;
+mod migrate;
 mod policy;
 mod preservation;
 mod protected;
@@ -68,17 +69,26 @@ pub use memory::{
     HandoffFile, HandoffInventory, ItemOccurrence, MemoryIdDefinitions, MemoryMeasurement,
     MemoryMeasurements, MemoryText, MilestoneOccurrence,
 };
+pub use migrate::{
+    plan_legacy_migration, scan_legacy_references, ExtractedMigrationItem, GeneratedMigrationFile,
+    LegacyClassification, LegacyMigrationPlan, LegacyReferenceHit, LegacySourceInput,
+    MigrationOptions, MigrationStats, ProjectFileInput, MAX_MIGRATION_CHUNK_BYTES,
+    MAX_MIGRATION_REFERENCES, MAX_MIGRATION_SOURCE_FILES,
+};
 pub use policy::{evaluate_memory_use, MemoryUseDecision};
 pub use preservation::{
     check_memory_archive_fragments, check_memory_archive_links, check_memory_archive_log,
     check_memory_archive_log_with_sources, check_memory_archive_time,
-    check_memory_archive_time_with_sources, check_memory_plan_index, check_memory_preservation,
-    compare_memory_archive_files, compare_memory_preservation, snapshot_memory_preservation,
-    MemoryArchiveFileReport, MemoryArchiveFragment, MemoryArchiveFragmentLogReport,
-    MemoryArchiveFragmentReport, MemoryArchiveLinkReport, MemoryArchiveLogReport,
-    MemoryArchiveMove, MemoryArchiveTimeReport, MemoryCheckIssue, MemoryCheckReport,
-    MemoryPlanIndexReport, MemoryPreservationComparison, MemoryPreservationFile,
-    MemoryPreservationSnapshot,
+    check_memory_archive_time_with_sources, check_memory_plan_index,
+    check_memory_plan_index_with_options, check_memory_preservation,
+    check_memory_preservation_with_options, compare_memory_archive_files,
+    compare_memory_preservation, snapshot_memory_preservation,
+    snapshot_memory_preservation_with_options, MemoryArchiveFileReport, MemoryArchiveFragment,
+    MemoryArchiveFragmentLogReport, MemoryArchiveFragmentReport, MemoryArchiveLinkReport,
+    MemoryArchiveLogReport, MemoryArchiveMove, MemoryArchiveTimeReport, MemoryCheckIssue,
+    MemoryCheckReport, MemoryPlanIndexReport, MemoryPreservationComparison,
+    MemoryPreservationFile, MemoryPreservationSnapshot, PreservationOptions,
+    MAX_PRESERVATION_BYTES, MAX_PRESERVATION_FILES,
 };
 pub use protected::{
     compare_memory_protected, is_memory_protected_path, memory_protected_paths,

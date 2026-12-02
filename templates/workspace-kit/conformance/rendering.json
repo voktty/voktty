@@ -105,7 +105,7 @@
         {
           "path": ".voktty/capture/README.md",
           "kind": "base",
-          "sha256": "9e2f2057f47cfba5da4b3991b9f22263051340e67192bb51884e2222f09cab7f"
+          "sha256": "a968e882d3adf684b7974c36d4558307e544d48db30cb7271ed94178f53ed79d"
         },
         {
           "path": ".voktty/capture/initial.md",
@@ -131,6 +131,11 @@
           "path": ".voktty/capture/compact.md",
           "kind": "base",
           "sha256": "47c116860b42c34aa00e83930ed88e7bd37230cd4745cabce9672004f8b55998"
+        },
+        {
+          "path": ".voktty/capture/migrate.md",
+          "kind": "base",
+          "sha256": "64685085ddb5d08c5bef146221e0e82accecdcf14c971f2d7ad98928a47699f6"
         },
         {
           "path": ".voktty/continuity/README.md",
@@ -307,7 +312,7 @@
         {
           "path": ".voktty/capture/README.md",
           "kind": "base",
-          "sha256": "9e2f2057f47cfba5da4b3991b9f22263051340e67192bb51884e2222f09cab7f"
+          "sha256": "a968e882d3adf684b7974c36d4558307e544d48db30cb7271ed94178f53ed79d"
         },
         {
           "path": ".voktty/capture/initial.md",
@@ -333,6 +338,11 @@
           "path": ".voktty/capture/compact.md",
           "kind": "base",
           "sha256": "47c116860b42c34aa00e83930ed88e7bd37230cd4745cabce9672004f8b55998"
+        },
+        {
+          "path": ".voktty/capture/migrate.md",
+          "kind": "base",
+          "sha256": "64685085ddb5d08c5bef146221e0e82accecdcf14c971f2d7ad98928a47699f6"
         },
         {
           "path": ".voktty/continuity/README.md",

@@ -111,7 +111,7 @@ it("keeps blocked evidence unknown and rejects resource or byte violations", asy
   await expect(
     run(
       new Map<string, KitPathFact>(
-        Array.from({ length: 129 }, (_, i) => [
+        Array.from({ length: 2049 }, (_, i) => [
           `plans/${i}.md`,
           { kind: "file", text },
         ]),
@@ -142,7 +142,7 @@ it("validates the complete captured byte budget before hashing mismatched source
   const previous = documents({});
   const current = documents({});
   const sources = new Map<string, KitPathFact>();
-  for (let i = 0; i < 17; i += 1) {
+  for (let i = 0; i < 65; i += 1) {
     const name = `P${i}.md`;
     previous.set(`plans/${name}`, { kind: "file", text });
     current.set(`archive/2030-01/${name}`, { kind: "file", text });

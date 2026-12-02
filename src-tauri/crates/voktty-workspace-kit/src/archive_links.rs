@@ -50,16 +50,37 @@ pub fn check_memory_archive_links(
     now_ms: u64,
     after_days: u64,
 ) -> KitResult<MemoryArchiveLinkReport> {
-    let fragments = check_memory_archive_fragments(
+    check_memory_archive_links_with_options(
         before,
         after,
         previous_sources,
         current_sources,
         now_ms,
         after_days,
+        &PreservationOptions::default(),
+    )
+}
+
+pub(crate) fn check_memory_archive_links_with_options(
+    before: &MemoryPreservationSnapshot,
+    after: &MemoryPreservationSnapshot,
+    previous_sources: &BTreeMap<String, PathFact>,
+    current_sources: &BTreeMap<String, PathFact>,
+    now_ms: u64,
+    after_days: u64,
+    options: &PreservationOptions,
+) -> KitResult<MemoryArchiveLinkReport> {
+    let fragments = check_memory_archive_fragments_with_options(
+        before,
+        after,
+        previous_sources,
+        current_sources,
+        now_ms,
+        after_days,
+        options,
     )?;
-    let bound_before = snapshot_memory_preservation(previous_sources, true)?;
-    let bound_after = snapshot_memory_preservation(current_sources, true)?;
+    let bound_before = snapshot_memory_preservation_with_options(previous_sources, true, options)?;
+    let bound_after = snapshot_memory_preservation_with_options(current_sources, true, options)?;
     let moves = compare_memory_archive_files(&bound_before, &bound_after).moves;
     let mut owners = BTreeMap::new();
     let mut missing = BTreeSet::new();
@@ -67,7 +88,7 @@ pub fn check_memory_archive_links(
     let mut linked_moves = Vec::new();
     let mut missing_moves = Vec::new();
     for movement in moves {
-        let owner = if movement.source.starts_with("plans/") {
+        let owner = if is_plan_path(&movement.source, options) {
             "plans/INDEX.md"
         } else {
             "plans/TRACKING.md"

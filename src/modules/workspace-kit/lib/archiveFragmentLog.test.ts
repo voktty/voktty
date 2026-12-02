@@ -204,7 +204,7 @@ it("rejects mismatched sources, exhausted budgets and invalid settings", async (
     checkMemoryArchiveLogWithSources(before, after, previous, current, -1, 30),
   ).rejects.toThrow("KIT_ARCHIVE_TIME_INVALID");
   const many = new Map<string, KitPathFact>(
-    Array.from({ length: 129 }, (_, index) => [
+    Array.from({ length: 2049 }, (_, index) => [
       `domains/${index}.md`,
       { kind: "file", text: "" },
     ]),

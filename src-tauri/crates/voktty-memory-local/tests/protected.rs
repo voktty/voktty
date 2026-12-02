@@ -248,7 +248,7 @@ fn new_role_membership_after_enumeration_retires_capture_without_relying_on_time
 #[test]
 fn shared_factual_and_protected_data_share_file_and_byte_budgets() {
     let f = Fixture::new();
-    for n in 0..100 {
+    for n in 0..2020 {
         f.write(&format!(".voktty/domains/doc-{n}.md"), "small");
     }
     assert!(f
@@ -257,7 +257,7 @@ fn shared_factual_and_protected_data_share_file_and_byte_budgets() {
         .is_ok());
     assert!(matches!(f.shared(), Err(ReadError::Limit)));
     let f = Fixture::new();
-    for n in 0..7 {
+    for n in 0..56 {
         f.write(
             &format!(".voktty/domains/doc-{n}.md"),
             &"x".repeat(256 * 1024),

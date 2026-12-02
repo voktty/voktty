@@ -14,13 +14,14 @@ use voktty_memory_local::{
     resolve_local_memory_directory, DiscoveryControl, MemoryReadAccess, ReadError,
 };
 use voktty_workspace_kit::{
-    check_memory_preservation, handoff_created_at_ms, is_memory_protected_path, measure_memory,
-    memory_protected_paths, parse_kit_config, snapshot_memory_protected, HandoffFile,
-    HandoffInventory, MemoryCheckIssue, PathFact,
+    check_memory_preservation_with_options, handoff_created_at_ms, is_memory_protected_path,
+    measure_memory, memory_protected_paths, parse_kit_config, snapshot_memory_protected,
+    HandoffFile, HandoffInventory, MemoryCheckIssue, PathFact, PreservationOptions,
+    MAX_PRESERVATION_BYTES, MAX_PRESERVATION_FILES,
 };
 
-const MAX_CHECK_FILES: usize = 128;
-const MAX_CHECK_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CHECK_FILES: usize = MAX_PRESERVATION_FILES;
+const MAX_CHECK_BYTES: usize = MAX_PRESERVATION_BYTES;
 const MAX_PROTECTED_FILE_BYTES: usize = 256 * 1024;
 const MAX_GIT_LIST_ENTRIES: usize = 20_000;
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -88,20 +89,38 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
     }))
 }
 
-struct CheckAccess(MarkerAccess);
+struct CheckAccess {
+    marker: MarkerAccess,
+    plans_dir: Option<String>,
+}
 
 impl CheckAccess {
+    fn new(root: PathBuf, plans_dir: Option<String>) -> Self {
+        Self {
+            marker: MarkerAccess { root },
+            plans_dir: plans_dir.filter(|dir| dir != "plans"),
+        }
+    }
+
     fn kit_relative<'a>(&self, path: &'a Path) -> Option<&'a Path> {
-        self.0
+        self.marker
             .root
             .ancestors()
             .find_map(|ancestor| path.strip_prefix(ancestor.join(".voktty")).ok())
     }
 
+    fn plans_relative<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+        let dir = self.plans_dir.as_deref()?;
+        self.marker
+            .root
+            .ancestors()
+            .find_map(|ancestor| path.strip_prefix(ancestor.join(dir)).ok())
+    }
+
     fn root_entry(&self, path: &Path, names: &[&str]) -> bool {
         path.to_str().is_some_and(path_policy::readable)
             && self
-                .0
+                .marker
                 .root
                 .ancestors()
                 .any(|ancestor| names.iter().any(|name| path == ancestor.join(name)))
@@ -165,29 +184,52 @@ impl CheckAccess {
 
 impl MemoryReadAccess for CheckAccess {
     fn allows_metadata(&self, path: &Path) -> bool {
-        self.0.allows_metadata(path)
+        self.marker.allows_metadata(path)
             || self.root_entry(path, &["AGENTS.md", "CLAUDE.md"])
             || (path.to_str().is_some_and(path_policy::readable)
-                && self
+                && (self
                     .kit_relative(path)
-                    .is_some_and(|rel| !Self::is_skipped_runtime(rel)))
+                    .is_some_and(|rel| !Self::is_skipped_runtime(rel))
+                    || self.plans_dir.as_deref().is_some_and(|dir| {
+                        self.marker.root.ancestors().any(|ancestor| {
+                            let target = ancestor.join(dir);
+                            path == target
+                                || target
+                                    .ancestors()
+                                    .any(|part| part != ancestor && path == part && part.starts_with(ancestor))
+                        })
+                    })
+                    || self.plans_relative(path).is_some()))
     }
 
     fn allows_workspace_root(&self, path: &Path) -> bool {
-        self.0.allows_workspace_root(path)
+        self.marker.allows_workspace_root(path)
     }
 
     fn allows_read(&self, path: &Path) -> bool {
-        self.0.allows_read(path)
+        self.marker.allows_read(path)
             || self.root_entry(path, &["AGENTS.md", "CLAUDE.md"])
             || (path.to_str().is_some_and(path_policy::readable)
-                && self.kit_relative(path).is_some_and(Self::is_allowed_file))
+                && (self.kit_relative(path).is_some_and(Self::is_allowed_file)
+                    || self.plans_relative(path).is_some_and(|rel| {
+                        rel.extension().and_then(|e| e.to_str()) == Some("md")
+                    })))
     }
 
     fn allows_enumeration(&self, path: &Path) -> bool {
-        self.0.allows_enumeration(path)
+        self.marker.allows_enumeration(path)
             || (path.to_str().is_some_and(path_policy::readable)
-                && self.kit_relative(path).is_some_and(Self::is_allowed_dir))
+                && (self.kit_relative(path).is_some_and(Self::is_allowed_dir)
+                    || self
+                        .plans_dir
+                        .as_deref()
+                        .is_some_and(|dir| {
+                            self.marker
+                                .root
+                                .ancestors()
+                                .any(|ancestor| path == ancestor.join(dir))
+                        })
+                    || self.plans_relative(path).is_some()))
     }
 }
 
@@ -377,22 +419,37 @@ struct GitBaseline {
 }
 
 fn load_git_baseline(root: &Path, sha: &str, reference: &str) -> Result<GitBaseline, CliError> {
-    let listed = run_git_bounded(
+    let mut ls_args: Vec<&str> = vec![
+        "ls-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        sha,
+        "--",
+        ".voktty",
+        "AGENTS.md",
+        "CLAUDE.md",
+    ];
+    let baseline_plans_dir = run_git_bounded(
         root,
-        &[
-            "ls-tree",
-            "-r",
-            "-z",
-            "--name-only",
-            sha,
-            "--",
-            ".voktty",
-            "AGENTS.md",
-            "CLAUDE.md",
-        ],
-        MAX_CHECK_BYTES,
+        &["cat-file", "blob", &format!("{sha}:./.voktty/kit.json")],
+        MAX_PROTECTED_FILE_BYTES,
     )
-    .map_err(map_git_error)?;
+    .ok()
+    .filter(|out| out.success)
+    .and_then(|out| String::from_utf8(out.stdout).ok())
+    .and_then(|text| parse_kit_config(&text).ok())
+    .and_then(|cfg| {
+        cfg.get("plans")
+            .and_then(|p| p.get("dir"))
+            .and_then(|v| v.as_str())
+            .filter(|dir| *dir != "plans")
+            .map(str::to_owned)
+    });
+    if let Some(dir) = baseline_plans_dir.as_deref() {
+        ls_args.push(dir);
+    }
+    let listed = run_git_bounded(root, &ls_args, MAX_CHECK_BYTES).map_err(map_git_error)?;
     if !listed.success {
         return Err(CliError::new(
             "memory_unavailable",
@@ -443,6 +500,18 @@ fn load_git_baseline(root: &Path, sha: &str, reference: &str) -> Result<GitBasel
             continue;
         }
         let Some(rel) = path.strip_prefix(".voktty/") else {
+            if let Some(dir) = baseline_plans_dir.as_deref() {
+                let prefix = format!("{dir}/");
+                if path.starts_with(&prefix) && path.ends_with(".md") {
+                    let filename = path.rsplit('/').next().unwrap_or("");
+                    if !matches!(
+                        filename,
+                        "README.md" | "_TEMPLATE.md" | "INDEX.md" | "TRACKING.md"
+                    ) {
+                        doc_paths.push((path.to_owned(), path.to_owned()));
+                    }
+                }
+            }
             continue;
         };
         if CheckAccess::is_skipped_runtime(Path::new(rel)) {
@@ -605,13 +674,27 @@ pub(super) fn run(options: CheckOptions, as_json: bool) -> Result<ExitCode, CliE
     let previous_protected = snapshot_memory_protected(&baseline.protected_sources, true)
         .map_err(|e| map_error(ReadError::Contract(e)))?;
 
-    let access = CheckAccess(MarkerAccess {
-        root: execution.clone(),
-    });
+    let config_plans_dir = std::fs::read_to_string(memory_root.join(".voktty/kit.json"))
+        .ok()
+        .and_then(|text| parse_kit_config(&text).ok())
+        .and_then(|cfg| {
+            cfg.get("plans")
+                .and_then(|p| p.get("dir"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        });
+    let access = CheckAccess::new(execution.clone(), config_plans_dir.clone());
     let current =
         observe_local_memory_preservation(&execution, &access, &control).map_err(map_error)?;
     let config =
         parse_kit_config(current.config()).map_err(|e| map_error(ReadError::Contract(e)))?;
+    let plans_dir = config
+        .get("plans")
+        .and_then(|p| p.get("dir"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("plans")
+        .to_owned();
+    let pres_options = PreservationOptions { plans_dir };
     let after_days = config["archive"]["afterDays"]
         .as_f64()
         .filter(|days| days.is_finite() && days.fract() == 0.0 && (1.0..=36500.0).contains(days))
@@ -623,13 +706,14 @@ pub(super) fn run(options: CheckOptions, as_json: bool) -> Result<ExitCode, CliE
         .filter(|now| *now <= 8640000000000000)
         .ok_or_else(|| map_error(ReadError::InvalidInput))?;
 
-    let report = check_memory_preservation(
+    let report = check_memory_preservation_with_options(
         &baseline.sources,
         current.sources(),
         &previous_protected,
         current.protected(),
         now_ms,
         after_days,
+        &pres_options,
     )
     .map_err(|e| map_error(ReadError::Contract(e)))?;
     let measurements = measure_from_captured(current.config(), current.sources(), now_ms)?;
@@ -710,7 +794,7 @@ mod tests {
     fn check_authority_blocks_secrets_and_private_runtime_state() {
         let directory = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(directory.path()).unwrap();
-        let access = CheckAccess(MarkerAccess { root: root.clone() });
+        let access = CheckAccess::new(root.clone(), None);
         for path in [
             ".env",
             ".ssh/id_rsa",

@@ -31,7 +31,7 @@ describe("kit template resources", () => {
   it("loads every manifest resource lazily from the same source, including the private ignore", async () => {
     const template = await loadKitTemplate();
     expect(template).toEqual(parseKitTemplate(resources));
-    expect(template.files).toHaveLength(38);
+    expect(template.files).toHaveLength(39);
     expect(
       template.files.find((file) => file.path === ".voktty/.gitignore")?.kind,
     ).toBe("base");

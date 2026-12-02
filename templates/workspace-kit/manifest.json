@@ -26,6 +26,7 @@
     { "source": "dot-voktty/capture/handoff.md", "kind": "base" },
     { "source": "dot-voktty/capture/refresh.md", "kind": "base" },
     { "source": "dot-voktty/capture/compact.md", "kind": "base" },
+    { "source": "dot-voktty/capture/migrate.md", "kind": "base" },
     { "source": "dot-voktty/continuity/README.md", "kind": "base" },
     { "source": "dot-voktty/continuity/CHANGELOG.md", "kind": "content" },
     { "source": "dot-voktty/continuity/handoffs/README.md", "kind": "base" },

@@ -95,7 +95,7 @@ fn unavailable_changed_and_oversized_evidence_cannot_produce_credit() {
             .code,
         "KIT_PRESERVATION_INCOMPLETE"
     );
-    let many = (0..129)
+    let many = (0..(voktty_workspace_kit::MAX_PRESERVATION_FILES + 1))
         .map(|i| {
             (
                 format!("domains/{i}.md"),

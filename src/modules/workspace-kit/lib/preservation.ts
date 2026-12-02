@@ -6,6 +6,65 @@ import {
 } from "@/modules/workspace-kit/lib/memory";
 import { isUnicodeScalarText } from "@/modules/workspace-kit/lib/validation";
 
+export const MAX_PRESERVATION_FILES = 2048;
+export const MAX_PRESERVATION_BYTES = 16 * 1024 * 1024;
+export type PreservationOptions = Readonly<{
+  plansDir: string;
+}>;
+export const DEFAULT_PRESERVATION_OPTIONS: PreservationOptions = Object.freeze({
+  plansDir: "plans",
+});
+
+function isSafePlansDir(dir: string): boolean {
+  const trimmed = dir.replace(/^[ \t]+|[ \t]+$/gu, "");
+  return (
+    Boolean(trimmed) &&
+    trimmed === dir &&
+    !dir.startsWith("/") &&
+    !dir.endsWith("/") &&
+    !dir.includes("\\") &&
+    !dir.includes(":") &&
+    !/[\p{Cc}]/u.test(dir) &&
+    !/\{[a-z_]+\}/u.test(dir) &&
+    dir.split("/").every((part) => part && part !== "." && part !== "..") &&
+    dir !== ".voktty" &&
+    !dir.startsWith(".voktty/")
+  );
+}
+
+export function isPlanPath(
+  path: string,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
+): boolean {
+  if (
+    !isSafePlansDir(options.plansDir) ||
+    path.length > 4096 ||
+    !isUnicodeScalarText(path) ||
+    encoder.encode(path).length > 4096 ||
+    /[\p{Cc}\\:%?#]/u.test(path) ||
+    !path.endsWith(".md")
+  )
+    return false;
+  const parts = path.split("/");
+  if (parts.length > 64 || parts.some((p) => !p || p === "." || p === ".."))
+    return false;
+  const filename = parts[parts.length - 1] ?? "";
+  if (
+    parts.length === 2 &&
+    parts[0] === "plans" &&
+    !["plans/INDEX.md", "plans/TRACKING.md"].includes(path) &&
+    !["README.md", "_TEMPLATE.md"].includes(filename)
+  )
+    return true;
+  if (
+    options.plansDir !== "plans" &&
+    path.startsWith(`${options.plansDir}/`) &&
+    !["README.md", "_TEMPLATE.md", "INDEX.md", "TRACKING.md"].includes(filename)
+  )
+    return true;
+  return false;
+}
+
 const encoder = new TextEncoder();
 export type MemoryPreservationFile = Readonly<{
   path: string;
@@ -25,7 +84,10 @@ export type MemoryPreservationComparison = Readonly<{
   missingLivePlans: readonly string[];
 }>;
 
-function kind(path: string): MemoryPreservationFile["kind"] | null {
+function kind(
+  path: string,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
+): MemoryPreservationFile["kind"] | null {
   if (
     path.length > 4096 ||
     !isUnicodeScalarText(path) ||
@@ -51,11 +113,10 @@ function kind(path: string): MemoryPreservationFile["kind"] | null {
   )
     return "live";
   if (path === "archive/LOG.md") return "record";
+  if (isPlanPath(path, options)) return "live";
   if (
     parts.length === 2 &&
-    ["plans", "domains", "architecture", "rituals", "external"].includes(
-      parts[0],
-    ) &&
+    ["domains", "architecture", "rituals", "external"].includes(parts[0]) &&
     !["README.md", "_TEMPLATE.md"].includes(parts[1])
   )
     return "live";
@@ -90,9 +151,13 @@ export function scalarCompare(left: string, right: string): number {
 export async function snapshotMemoryPreservation(
   documents: ReadonlyMap<string, KitPathFact>,
   inventoryComplete: boolean,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
 ): Promise<MemoryPreservationSnapshot> {
   if (!inventoryComplete) throw new Error("KIT_PRESERVATION_INCOMPLETE");
-  if (documents.size > 128) throw new Error("KIT_PRESERVATION_FILE_LIMIT");
+  if (!isSafePlansDir(options.plansDir))
+    throw new Error("KIT_PRESERVATION_PATH_INVALID");
+  if (documents.size > MAX_PRESERVATION_FILES)
+    throw new Error("KIT_PRESERVATION_FILE_LIMIT");
   for (const required of [
     "PROJECT.md",
     "CONTEXT.md",
@@ -109,19 +174,16 @@ export async function snapshotMemoryPreservation(
   const captured = [...documents]
     .sort(([a], [b]) => scalarCompare(a, b))
     .map(([path, fact]) => {
-      const fileKind = kind(path);
+      const fileKind = kind(path, options);
       if (!fileKind) throw new Error("KIT_PRESERVATION_PATH_INVALID");
       if (fact.kind !== "file") throw new Error("KIT_PRESERVATION_INCOMPLETE");
-      if (fact.text.length > 4 * 1024 * 1024)
+      if (fact.text.length > MAX_PRESERVATION_BYTES)
         throw new Error("KIT_PRESERVATION_BYTE_LIMIT");
       const bytes = encoder.encode(fact.text);
       total += bytes.length;
-      if (total > 4 * 1024 * 1024)
+      if (total > MAX_PRESERVATION_BYTES)
         throw new Error("KIT_PRESERVATION_BYTE_LIMIT");
-      const plan =
-        fileKind === "live" &&
-        path.startsWith("plans/") &&
-        !["plans/INDEX.md", "plans/TRACKING.md"].includes(path);
+      const plan = fileKind === "live" && isPlanPath(path, options);
       const inspected = plan
         ? inspectMemoryPlanText(fact.text)
         : inspectMemoryText(fact.text);

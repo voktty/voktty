@@ -172,11 +172,31 @@ pub fn check_memory_archive_fragments(
     now_ms: u64,
     after_days: u64,
 ) -> KitResult<MemoryArchiveFragmentReport> {
+    check_memory_archive_fragments_with_options(
+        before,
+        after,
+        previous_sources,
+        current_sources,
+        now_ms,
+        after_days,
+        &PreservationOptions::default(),
+    )
+}
+
+pub(crate) fn check_memory_archive_fragments_with_options(
+    before: &MemoryPreservationSnapshot,
+    after: &MemoryPreservationSnapshot,
+    previous_sources: &BTreeMap<String, PathFact>,
+    current_sources: &BTreeMap<String, PathFact>,
+    now_ms: u64,
+    after_days: u64,
+    options: &PreservationOptions,
+) -> KitResult<MemoryArchiveFragmentReport> {
     if now_ms > 8640000000000000 || !(1..=36500).contains(&after_days) {
         return Err(invalid("KIT_ARCHIVE_TIME_INVALID"));
     }
-    let bound_before = snapshot_memory_preservation(previous_sources, true)?;
-    let bound_after = snapshot_memory_preservation(current_sources, true)?;
+    let bound_before = snapshot_memory_preservation_with_options(previous_sources, true, options)?;
+    let bound_after = snapshot_memory_preservation_with_options(current_sources, true, options)?;
     if !matches(before, &bound_before) || !matches(after, &bound_after) {
         return Err(invalid("KIT_ARCHIVE_FRAGMENT_SOURCE_CHANGED"));
     }

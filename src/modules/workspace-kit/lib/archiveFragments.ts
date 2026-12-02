@@ -3,9 +3,12 @@ import type { KitPathFact } from "@/modules/workspace-kit/lib/deployment";
 import { handoffCreatedAtMs } from "@/modules/workspace-kit/lib/handoff";
 import { visibleMemoryLines } from "@/modules/workspace-kit/lib/memory";
 import {
+  DEFAULT_PRESERVATION_OPTIONS,
+  MAX_PRESERVATION_FILES,
   scalarCompare,
   snapshotMemoryPreservation,
   type MemoryPreservationSnapshot,
+  type PreservationOptions,
 } from "@/modules/workspace-kit/lib/preservation";
 
 export type MemoryArchiveFragment = Readonly<{
@@ -129,7 +132,8 @@ function units(
 function capture(
   documents: ReadonlyMap<string, KitPathFact>,
 ): Map<string, KitPathFact> {
-  if (documents.size > 128) throw new Error("KIT_PRESERVATION_FILE_LIMIT");
+  if (documents.size > MAX_PRESERVATION_FILES)
+    throw new Error("KIT_PRESERVATION_FILE_LIMIT");
   return new Map(
     [...documents].map(([path, fact]) => [
       path,
@@ -165,6 +169,7 @@ export async function checkMemoryArchiveFragments(
   currentSources: ReadonlyMap<string, KitPathFact>,
   nowMs: number,
   afterDays: number,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
 ): Promise<MemoryArchiveFragmentReport> {
   if (
     !Number.isSafeInteger(nowMs) ||
@@ -175,7 +180,10 @@ export async function checkMemoryArchiveFragments(
     afterDays > 36500
   )
     throw new Error("KIT_ARCHIVE_TIME_INVALID");
-  if (before.files.length > 128 || after.files.length > 128)
+  if (
+    before.files.length > MAX_PRESERVATION_FILES ||
+    after.files.length > MAX_PRESERVATION_FILES
+  )
     throw new Error("KIT_PRESERVATION_FILE_LIMIT");
   const expectedBefore = {
     ...before,
@@ -188,8 +196,8 @@ export async function checkMemoryArchiveFragments(
   const previous = capture(previousSources);
   const current = capture(currentSources);
   const [boundBefore, boundAfter] = await Promise.all([
-    snapshotMemoryPreservation(previous, true),
-    snapshotMemoryPreservation(current, true),
+    snapshotMemoryPreservation(previous, true, options),
+    snapshotMemoryPreservation(current, true, options),
   ]);
   if (
     !matches(expectedBefore, boundBefore) ||

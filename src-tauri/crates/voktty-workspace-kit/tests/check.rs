@@ -104,7 +104,7 @@ fn shared_composition_preserves_every_expected_blocker_and_raw_report() {
 fn composition_bounds_combined_channel_resources() {
     let protected = snapshot_memory_protected(&protected_facts(&json!({})), true).unwrap();
     let mut before = facts(&json!({}));
-    for n in 0..100 {
+    for n in 0..(voktty_workspace_kit::MAX_PRESERVATION_FILES - 10) {
         before.insert(
             format!("domains/{n}.md"),
             PathFact::File {

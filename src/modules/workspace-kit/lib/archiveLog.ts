@@ -6,9 +6,12 @@ import type {
 import type { KitPathFact } from "@/modules/workspace-kit/lib/deployment";
 import { handoffCreatedAtMs } from "@/modules/workspace-kit/lib/handoff";
 import {
+  DEFAULT_PRESERVATION_OPTIONS,
+  MAX_PRESERVATION_FILES,
   scalarCompare,
   snapshotMemoryPreservation,
   type MemoryPreservationSnapshot,
+  type PreservationOptions,
 } from "@/modules/workspace-kit/lib/preservation";
 import { isUnicodeScalarText } from "@/modules/workspace-kit/lib/validation";
 
@@ -262,7 +265,8 @@ async function checkLog(
 function captureSources(
   sources: ReadonlyMap<string, KitPathFact>,
 ): Map<string, KitPathFact> {
-  if (sources.size > 128) throw new Error("KIT_PRESERVATION_FILE_LIMIT");
+  if (sources.size > MAX_PRESERVATION_FILES)
+    throw new Error("KIT_PRESERVATION_FILE_LIMIT");
   return new Map(
     [...sources].map(([path, fact]) => [
       path,
@@ -281,6 +285,7 @@ export async function checkMemoryArchiveLogWithSources(
   currentSources: ReadonlyMap<string, KitPathFact>,
   nowMs: number,
   afterDays: number,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
 ): Promise<MemoryArchiveFragmentLogReport> {
   if (
     !Number.isSafeInteger(nowMs) ||
@@ -293,7 +298,10 @@ export async function checkMemoryArchiveLogWithSources(
     throw new Error("KIT_ARCHIVE_TIME_INVALID");
   const previous = captureSources(previousSources);
   const current = captureSources(currentSources);
-  if (before.files.length > 128 || after.files.length > 128)
+  if (
+    before.files.length > MAX_PRESERVATION_FILES ||
+    after.files.length > MAX_PRESERVATION_FILES
+  )
     throw new Error("KIT_PRESERVATION_FILE_LIMIT");
   const expectedBefore = {
     ...before,
@@ -313,10 +321,11 @@ export async function checkMemoryArchiveLogWithSources(
           current,
           nowMs,
           afterDays,
+          options,
         ),
     ),
-    snapshotMemoryPreservation(previous, true),
-    snapshotMemoryPreservation(current, true),
+    snapshotMemoryPreservation(previous, true, options),
+    snapshotMemoryPreservation(current, true, options),
   ]);
   const old = previous.get("archive/LOG.md");
   const now = current.get("archive/LOG.md");

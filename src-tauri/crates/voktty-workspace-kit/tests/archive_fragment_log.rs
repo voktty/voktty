@@ -164,7 +164,7 @@ fn changed_sources_and_exhausted_record_budgets_cannot_return_receipts() {
             .code,
         "KIT_ARCHIVE_TIME_INVALID"
     );
-    let many = (0..129)
+    let many = (0..(voktty_workspace_kit::MAX_PRESERVATION_FILES + 1))
         .map(|i| {
             (
                 format!("domains/{i}.md"),

@@ -22,9 +22,13 @@ import {
 import { duplicateMemoryIds } from "@/modules/workspace-kit/lib/memory";
 import {
   compareMemoryPreservation,
+  DEFAULT_PRESERVATION_OPTIONS,
+  MAX_PRESERVATION_BYTES,
+  MAX_PRESERVATION_FILES,
   snapshotMemoryPreservation,
   scalarCompare,
   type MemoryPreservationComparison,
+  type PreservationOptions,
 } from "@/modules/workspace-kit/lib/preservation";
 import {
   compareMemoryProtected,
@@ -57,7 +61,8 @@ const encoder = new TextEncoder();
 function captureProtected(
   input: MemoryProtectedSnapshot,
 ): MemoryProtectedSnapshot {
-  if (input.files.length > 128) throw new Error("KIT_CHECK_LIMIT");
+  if (input.files.length > MAX_PRESERVATION_FILES)
+    throw new Error("KIT_CHECK_LIMIT");
   if (input.schema !== 1) throw new Error("KIT_CHECK_PROTECTED_INVALID");
   const seen = new Set<string>();
   let bytes = 0;
@@ -84,7 +89,7 @@ function captureProtected(
       throw new Error("KIT_CHECK_PROTECTED_INVALID");
     return Object.freeze({ ...file });
   });
-  if (bytes > 4 * 1024 * 1024) throw new Error("KIT_CHECK_LIMIT");
+  if (bytes > MAX_PRESERVATION_BYTES) throw new Error("KIT_CHECK_LIMIT");
   if (memoryProtectedPaths().some((path) => !seen.has(path)))
     throw new Error("KIT_CHECK_PROTECTED_INVALID");
   return Object.freeze({ schema: 1, files: Object.freeze(files) });
@@ -93,7 +98,7 @@ function captureFacts(
   input: ReadonlyMap<string, KitPathFact>,
   protectedFiles: MemoryProtectedSnapshot,
 ) {
-  if (input.size + protectedFiles.files.length > 128)
+  if (input.size + protectedFiles.files.length > MAX_PRESERVATION_FILES)
     throw new Error("KIT_CHECK_LIMIT");
   let bytes = 0;
   const facts = new Map(
@@ -107,10 +112,11 @@ function captureFacts(
       return [path, { kind: "file", text: fact.text }];
     }),
   );
-  if (bytes > 4 * 1024 * 1024) throw new Error("KIT_PRESERVATION_BYTE_LIMIT");
+  if (bytes > MAX_PRESERVATION_BYTES)
+    throw new Error("KIT_PRESERVATION_BYTE_LIMIT");
   if (
     bytes + protectedFiles.files.reduce((sum, f) => sum + (f.bytes ?? 0), 0) >
-    4 * 1024 * 1024
+    MAX_PRESERVATION_BYTES
   )
     throw new Error("KIT_CHECK_LIMIT");
   return facts;
@@ -124,6 +130,7 @@ export async function checkMemoryPreservation(
   currentProtected: MemoryProtectedSnapshot,
   nowMs: number,
   afterDays: number,
+  options: PreservationOptions = DEFAULT_PRESERVATION_OPTIONS,
 ): Promise<MemoryCheckReport> {
   const oldProtected = captureProtected(previousProtected),
     newProtected = captureProtected(currentProtected);
@@ -131,8 +138,8 @@ export async function checkMemoryPreservation(
     current = captureFacts(currentSources, newProtected);
   const protection = compareMemoryProtected(oldProtected, newProtected);
   const [before, after] = await Promise.all([
-    snapshotMemoryPreservation(previous, true),
-    snapshotMemoryPreservation(current, true),
+    snapshotMemoryPreservation(previous, true, options),
+    snapshotMemoryPreservation(current, true, options),
   ]);
   const preservation = compareMemoryPreservation(before, after);
   const indexText = current.get("plans/INDEX.md");
@@ -140,13 +147,14 @@ export async function checkMemoryPreservation(
     throw new Error("KIT_PRESERVATION_INCOMPLETE");
   const files = compareMemoryArchiveFiles(before, after);
   const [index, time, log, links] = await Promise.all([
-    checkMemoryPlanIndex(after, indexText.text),
+    checkMemoryPlanIndex(after, indexText.text, options),
     checkMemoryArchiveTimeWithSources(
       before,
       after,
       previous,
       nowMs,
       afterDays,
+      options,
     ),
     checkMemoryArchiveLogWithSources(
       before,
@@ -155,8 +163,17 @@ export async function checkMemoryPreservation(
       current,
       nowMs,
       afterDays,
+      options,
     ),
-    checkMemoryArchiveLinks(before, after, previous, current, nowMs, afterDays),
+    checkMemoryArchiveLinks(
+      before,
+      after,
+      previous,
+      current,
+      nowMs,
+      afterDays,
+      options,
+    ),
   ]);
   const qualifiedAppends = new Set(
     log.fragments.fragments.map((fragment) => fragment.target),
