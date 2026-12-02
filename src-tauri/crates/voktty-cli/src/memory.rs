@@ -13,6 +13,7 @@ use voktty_memory_local::{
 #[path = "memory_tests.rs"]
 mod tests;
 
+mod check;
 mod init;
 mod launch;
 mod measure;
@@ -22,6 +23,7 @@ mod recovery;
 pub(super) enum MemoryCommand {
     Help,
     Status { project: Option<PathBuf> },
+    Check(check::CheckOptions),
     Init(init::InitOptions),
     Run(launch::RunOptions),
     Measure(measure::MeasureOptions),
@@ -65,12 +67,13 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
             }
             Ok(MemoryCommand::Status { project })
         }
+        "check" => check::parse(args.collect()),
         "init" => init::parse(args.collect()),
         "run" => launch::parse(args.collect()),
         "measure" => measure::parse(args.collect()),
         "recover" => recovery::parse(args.collect()),
         _ => Err(usage_error(
-            "available memory commands: status|init|recover|run|measure; use memory --help",
+            "available memory commands: status|init|recover|run|measure|check; use memory --help",
         )),
     }
 }
@@ -192,7 +195,7 @@ fn status_report(
         },
         "policy":policy,
         "trust":trust,
-        "capabilities":{"discovery":true, "initialization":true, "persistentPolicy":false, "measurement":true, "contextDelivery":cfg!(target_os = "linux"), "capture":false,
+        "capabilities":{"discovery":true, "initialization":true, "persistentPolicy":false, "measurement":true, "check":true, "contextDelivery":cfg!(target_os = "linux"), "capture":false,
             "recovery":{"preview":true,"completeInitialization":cfg!(any(target_os = "linux", target_os = "android", windows))},
             "initialPromptLaunch":{"platform":"linux","codexVersions":["0.165.0"],"claudeVersions":["2.1.312"],"resume":false,"compaction":false}},
     })
@@ -201,12 +204,14 @@ fn status_report(
 pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, CliError> {
     match command {
         MemoryCommand::Help => {
+            println!("Check: voktty memory check [--project <directory>] [--before <ref>] [--json]\nChecks current memory files and protected rules against a git commit baseline (default HEAD)\nwithout opening global memory storage or changing files. Exits nonzero on memory loss or\ninvalid --before refs; protected rule changes (AGENTS.md, kit bases) are reported as warnings.\n");
             println!("Recovery: voktty memory recover [--project <directory>]\n                              --preview | --accept-review <sha256> [--json]\nReviews and completes interrupted initialization from the project's record.\nPreserves project content and original rules; refuses live or unknown operations.\nDoes not open global memory storage, change permissions or start an agent.\nNo force or automatic acceptance; review the complete plan before applying it.\n");
             println!("Measure: voktty memory measure [--project <directory>] [--up-next-heading <heading>] [--json]\nReports configured character, Up next and handoff limits without private state or writes.\nThe default heading is Up next; pass the exact translated heading when needed.\nUnknown or exceeded metrics exit 5. This command does not compact or archive files.\n");
             println!("Launch: voktty memory run [--project <directory>] [--session|--no-memory]\n                          codex|claude|agy [-- <agent-args...>]\nWithout memory, Unix launch preserves all agent arguments and terminal IO.\nOn Linux, --session reads project files without global storage and prefixes the initial user prompt\nin Codex 0.165.0 or Claude 2.1.312, preserving verified interactive options and the request.\nNative agent approvals remain in force. Context argv may be visible in local process listings.\nResume, remote/cwd overrides, other versions and unverified modes require the manual\nstartup-message alternative. Run never initializes state or grants captures. Wrapper\n--json is unavailable; agent --json is forwarded only without integration. Windows launch is unavailable.\n");
             println!("Usage: voktty memory status [--project <directory>] [--json]\n       voktty memory init [--project <directory>] [--set <name=value>]...\n                          [--preview | --accept-plan <sha256>] [--json]\n\nStatus reads markers without changing project files. Init creates or repairs the\nproject kit and both AGENTS.md/CLAUDE.md links in the current directory.\nUse --project for another directory or --preview to inspect without writing.\nInit never opens application memory storage or starts an agent.\nExisting rules and private-ignore replacements require a reviewed --accept-plan\nor interactive acceptance. Unknown conflicts are never overwritten.\nCompatibility: --yes and --link-agents/--link-claude remain accepted; --yes never\nbypasses the reviewed digest for replacements.\n--set names: project_name, project_summary, owner_title, primary_branch, verify_commands,\n             language, created_at (YYYY-MM-DD), default_runtime, default_model.\nDefaults: folder name, current UTC date, English and the shared template defaults.\nProject memory may be committed to Git; review content before sharing it.");
             Ok(ExitCode::SUCCESS)
         }
+        MemoryCommand::Check(options) => check::run(options, as_json),
         MemoryCommand::Init(options) => init::run(options, as_json),
         MemoryCommand::Run(options) => launch::run(options, as_json),
         MemoryCommand::Measure(options) => measure::run(options, as_json),

@@ -19,6 +19,7 @@ import {
   checkMemoryPlanIndex,
   type MemoryPlanIndexReport,
 } from "@/modules/workspace-kit/lib/planIndex";
+import { duplicateMemoryIds } from "@/modules/workspace-kit/lib/memory";
 import {
   compareMemoryPreservation,
   snapshotMemoryPreservation,
@@ -160,6 +161,14 @@ export async function checkMemoryPreservation(
   const qualifiedAppends = new Set(
     log.fragments.fragments.map((fragment) => fragment.target),
   );
+  const duplicateIds = duplicateMemoryIds(
+    after.files
+      .filter((file) => file.kind === "live")
+      .flatMap((file) => {
+        const fact = current.get(file.path);
+        return fact?.kind === "file" ? [fact.text] : [];
+      }),
+  );
   const issues: MemoryCheckIssue[] = [];
   function add(code: string, subjects: readonly string[]) {
     if (subjects.length)
@@ -168,6 +177,7 @@ export async function checkMemoryPreservation(
       );
   }
   for (const [code, subjects] of [
+    ["PRESERVATION_DUPLICATE_IDS", duplicateIds],
     ["PRESERVATION_MISSING_LIVE_ITEMS", preservation.missingLiveItems],
     ["PRESERVATION_MISSING_ITEMS", preservation.missingItems],
     ["PRESERVATION_MISSING_LIVE_PLANS", preservation.missingLivePlans],

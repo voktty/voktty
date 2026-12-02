@@ -1065,6 +1065,46 @@
         "PRESERVATION_MISSING_LIVE_ITEMS": ["T-1"],
         "PRESERVATION_MISSING_ITEMS": ["T-1"]
       }
+    },
+    {
+      "name": "duplicate id definitions across live files fail check",
+      "before": {
+        "plans/TRACKING.md": "- [T-1] first\n",
+        "CONTEXT.md": "- [T-1] second\n"
+      },
+      "after": {
+        "plans/TRACKING.md": "- [T-1] first\n",
+        "CONTEXT.md": "- [T-1] second\n"
+      },
+      "protectedBefore": {},
+      "protectedAfter": {},
+      "nowMs": 1793491200000,
+      "afterDays": 30,
+      "expectedCodes": ["PRESERVATION_DUPLICATE_IDS"],
+      "expectedAppends": [],
+      "raw": {},
+      "subjects": {
+        "PRESERVATION_DUPLICATE_IDS": ["T-1"]
+      }
+    },
+    {
+      "name": "one definition plus live mention is not a duplicate id",
+      "before": {
+        "plans/TRACKING.md": "- [T-1] first\n",
+        "CONTEXT.md": "See [T-1] for context\n"
+      },
+      "after": {
+        "plans/TRACKING.md": "- [T-1] first\n",
+        "CONTEXT.md": "See [T-1] for context\n"
+      },
+      "protectedBefore": {},
+      "protectedAfter": {},
+      "nowMs": 1793491200000,
+      "afterDays": 30,
+      "expectedCodes": [],
+      "expectedAppends": [],
+      "raw": {},
+      "subjects": {}
     }
   ]
 }

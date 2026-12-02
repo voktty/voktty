@@ -59,10 +59,11 @@ mod reader_windows;
 
 pub use reader::{
     inspect_local_memory_scope, is_memory_document_path, measure_local_memory,
-    read_local_memory_documents, resolve_local_memory_directory, LocalMemoryWorkspace,
-    MemoryReadAccess, NativeContextObservation, NativeMemoryDocument, NativeMemoryDocuments,
-    NativeMemoryMeasurements, NativeMemoryPreservation, ProjectContextObservation,
-    ProjectMemoryWorkspace, ReadControl, ReadError,
+    observe_local_memory_preservation, read_local_memory_documents, resolve_local_memory_directory,
+    LocalMemoryPreservation, LocalMemoryWorkspace, MemoryReadAccess, NativeContextObservation,
+    NativeMemoryDocument, NativeMemoryDocuments, NativeMemoryMeasurements,
+    NativeMemoryPreservation, ProjectContextObservation, ProjectMemoryWorkspace, ReadControl,
+    ReadError,
 };
 
 const STORE: &str = "memory-local.json";

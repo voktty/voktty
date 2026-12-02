@@ -23,6 +23,13 @@ export type MemoryText = Readonly<{
   complete: boolean;
 }>;
 
+export type MemoryIdDefinitions = Readonly<{
+  defined: MemoryText["ids"];
+  duplicates: readonly string[];
+  warnings: readonly string[];
+  complete: boolean;
+}>;
+
 const encoder = new TextEncoder();
 const planStates = new Set(["open", "written", "waiting", "parked", "closed"]);
 const milestoneStates = new Set(["pending", "in progress", "done"]);
@@ -119,6 +126,59 @@ export function inspectMemoryText(
 
 export function inspectMemoryPlanText(text: string): MemoryText {
   return inspectText(text, "Up next", "State");
+}
+
+export function inspectMemoryIdDefinitions(text: string): MemoryIdDefinitions {
+  if (text.length > 256 * 1024) throw new Error("KIT_MEMORY_TEXT_TOO_LARGE");
+  const bytes = encoder.encode(text).byteLength;
+  if (bytes > 256 * 1024) throw new Error("KIT_MEMORY_TEXT_TOO_LARGE");
+  if (!isUnicodeScalarText(text) || text.includes("\0"))
+    throw new Error("KIT_MEMORY_TEXT_INVALID");
+  const defined: { id: string; state: "open" | "done"; line: number }[] = [];
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  const visibleLines = visibleMemoryLines(text);
+  for (const [index, visible] of visibleLines.lines) {
+    const match =
+      /^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\[([TDQ]-[1-9][0-9]*)( done)?\]/.exec(
+        visible,
+      );
+    if (match) {
+      const id = match[1];
+      if (seen.has(id)) duplicates.add(id);
+      seen.add(id);
+      defined.push({
+        id,
+        state: match[2] ? "done" : "open",
+        line: index + 1,
+      });
+    }
+  }
+  const warnings = visibleLines.warnings();
+  return Object.freeze({
+    defined: Object.freeze(defined.map((item) => Object.freeze(item))),
+    duplicates: Object.freeze(
+      [...duplicates].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ),
+    warnings: Object.freeze(warnings),
+    complete: warnings.length === 0,
+  });
+}
+
+export function duplicateMemoryIds(texts: Iterable<string>): readonly string[] {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const text of texts) {
+    const inspected = inspectMemoryIdDefinitions(text);
+    if (!inspected.complete) throw new Error("KIT_PRESERVATION_TEXT_INCOMPLETE");
+    for (const item of inspected.defined) {
+      if (seen.has(item.id)) duplicates.add(item.id);
+      seen.add(item.id);
+    }
+  }
+  return Object.freeze(
+    [...duplicates].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
 }
 
 function inspectText(

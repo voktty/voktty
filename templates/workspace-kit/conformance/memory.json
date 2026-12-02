@@ -990,5 +990,66 @@
       "heading": "Up next",
       "error": "KIT_MEMORY_TIME_INVALID"
     }
+  ],
+  "definitions": [
+    {
+      "name": "duplicate definitions in one document",
+      "text": "- [T-1] first\n1. [T-1 done] second\n- Mention of [T-1]\n",
+      "expected": {
+        "defined": [
+          {
+            "id": "T-1",
+            "state": "open",
+            "line": 1
+          },
+          {
+            "id": "T-1",
+            "state": "done",
+            "line": 2
+          }
+        ],
+        "duplicates": [
+          "T-1"
+        ],
+        "warnings": [],
+        "complete": true
+      }
+    },
+    {
+      "name": "one definition plus mentions and fenced examples is not duplicate",
+      "text": "- [T-1] real\n- Blocked by [T-1]\n```\n- [T-1] fenced\n```\n`- [T-1]`\n<!-- - [T-1] -->\n",
+      "expected": {
+        "defined": [
+          {
+            "id": "T-1",
+            "state": "open",
+            "line": 1
+          }
+        ],
+        "duplicates": [],
+        "warnings": [],
+        "complete": true
+      }
+    }
+  ],
+  "duplicateSets": [
+    {
+      "name": "duplicate definition across live documents",
+      "texts": [
+        "- [D-2] first\n- [T-1] task\n",
+        "  * [T-1] duplicate in second document\n- See [D-2]\n"
+      ],
+      "expected": [
+        "T-1"
+      ]
+    },
+    {
+      "name": "unique definitions across documents",
+      "texts": [
+        "- [T-1] task\n",
+        "- [D-2] decision referencing [T-1]\n"
+      ],
+      "expected": []
+    }
   ]
 }

@@ -1,7 +1,8 @@
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use voktty_workspace_kit::{
-    inspect_memory_text, measure_memory, render_template, HandoffFile, HandoffInventory, PathFact,
+    duplicate_memory_ids, inspect_memory_id_definitions, inspect_memory_text, measure_memory,
+    render_template, HandoffFile, HandoffInventory, PathFact,
 };
 
 fn config() -> Value {
@@ -30,6 +31,28 @@ fn every_shared_text_inspection_matches() {
             case["heading"].as_str().unwrap(),
         )
         .unwrap();
+        assert_eq!(json!(result), case["expected"], "{}", case["name"]);
+    }
+}
+
+#[test]
+fn every_shared_id_definition_check_matches() {
+    let corpus: Value = serde_json::from_str(include_str!(
+        "../../../../templates/workspace-kit/conformance/memory.json"
+    ))
+    .unwrap();
+    for case in corpus["definitions"].as_array().unwrap() {
+        let result = inspect_memory_id_definitions(case["text"].as_str().unwrap()).unwrap();
+        assert_eq!(json!(result), case["expected"], "{}", case["name"]);
+    }
+    for case in corpus["duplicateSets"].as_array().unwrap() {
+        let texts: Vec<&str> = case["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        let result = duplicate_memory_ids(texts).unwrap();
         assert_eq!(json!(result), case["expected"], "{}", case["name"]);
     }
 }

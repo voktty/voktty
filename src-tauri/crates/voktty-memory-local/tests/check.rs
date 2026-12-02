@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use voktty_memory_local::{
-    DiscoveryControl, LocalMemoryStore, LocalMemoryWorkspace, MemoryReadAccess, ReadControl,
-    ReadError,
+    observe_local_memory_preservation, DiscoveryControl, LocalMemoryStore, LocalMemoryWorkspace,
+    MemoryReadAccess, ReadControl, ReadError,
 };
 use voktty_workspace_kit::render_template;
 
@@ -314,4 +314,55 @@ fn checks_hold_one_reader_receipt_through_capture_and_composition() {
     workspace
         .check_preservation(&baseline, &DiscoveryControl::default())
         .unwrap();
+}
+
+#[test]
+fn stateless_local_preservation_observes_ancestor_kit_without_store_and_enforces_authority() {
+    let project = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    for file in render_template(
+        serde_json::json!({"project_name":"Stateless", "created_at":"2026-11-01"})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap()
+    {
+        if file.path.starts_with(".voktty/") {
+            let path = root.join(file.path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file.text).unwrap();
+        }
+    }
+    let child = root.join("packages/app");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::create_dir_all(root.join(".voktty/state")).unwrap();
+    std::fs::write(root.join(".voktty/state/private.json"), "secret").unwrap();
+    let access = Access {
+        root: root.clone(),
+        denied: Mutex::new(None),
+        reads: Mutex::new(vec![]),
+        pause: Mutex::new(None),
+    };
+    let observed =
+        observe_local_memory_preservation(&child, &access, &DiscoveryControl::default()).unwrap();
+    assert_eq!(observed.root(), root);
+    assert!(observed.sources().contains_key("CONTEXT.md"));
+    assert!(!observed.access_reads_contains_state(&access.reads.lock().unwrap(), &root));
+    *access.denied.lock().unwrap() = Some(root.join(".voktty/INIT.md"));
+    assert!(matches!(
+        observe_local_memory_preservation(&child, &access, &DiscoveryControl::default()),
+        Err(ReadError::Denied)
+    ));
+}
+
+trait ReadCheckExt {
+    fn access_reads_contains_state(&self, reads: &[PathBuf], root: &Path) -> bool;
+}
+
+impl ReadCheckExt for voktty_memory_local::LocalMemoryPreservation {
+    fn access_reads_contains_state(&self, reads: &[PathBuf], root: &Path) -> bool {
+        reads
+            .iter()
+            .any(|path| path.starts_with(root.join(".voktty/state")))
+    }
 }

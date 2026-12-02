@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ItemOccurrence {
     pub id: String,
     pub state: &'static str,
@@ -32,11 +32,21 @@ pub struct MemoryText {
     pub complete: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryIdDefinitions {
+    pub defined: Vec<ItemOccurrence>,
+    pub duplicates: Vec<String>,
+    pub warnings: Vec<&'static str>,
+    pub complete: bool,
+}
+
 struct Patterns {
     fence: Regex,
     closing: Regex,
     heading: Regex,
     item: Regex,
+    defined_item: Regex,
     milestone: Regex,
     milestone_state: Regex,
     state: Regex,
@@ -51,6 +61,10 @@ fn patterns() -> &'static Patterns {
         closing: Regex::new(r"^ {0,3}(`{3,}|~{3,})[ \t]*$").unwrap(),
         heading: Regex::new(r"^ {0,3}(#{1,6})[ \t]+(.+)$").unwrap(),
         item: Regex::new(r"\[([TDQ]-[1-9][0-9]*)( done)?\]").unwrap(),
+        defined_item: Regex::new(
+            r"^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\[([TDQ]-[1-9][0-9]*)( done)?\]",
+        )
+        .unwrap(),
         milestone: Regex::new(r"^M([1-9][0-9]*):").unwrap(),
         milestone_state: Regex::new(
             r"^(pending|in progress|done)(?: [0-9]{4}-[0-9]{2}-[0-9]{2})?$",
@@ -183,6 +197,63 @@ pub fn inspect_memory_text(text: &str, up_next_heading: &str) -> KitResult<Memor
 
 pub(crate) fn inspect_memory_plan_text(text: &str) -> KitResult<MemoryText> {
     inspect_text(text, "Up next", Some("State"))
+}
+
+pub fn inspect_memory_id_definitions(text: &str) -> KitResult<MemoryIdDefinitions> {
+    if text.len() > 256 * 1024 {
+        return Err(vec![Issue::new("KIT_MEMORY_TEXT_TOO_LARGE", vec![])]);
+    }
+    if text.contains('\0') {
+        return Err(vec![Issue::new("KIT_MEMORY_TEXT_INVALID", vec![])]);
+    }
+    let p = patterns();
+    let mut defined = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    let mut visible_lines = visible_memory_lines(text);
+    for (index, visible) in visible_lines.by_ref().enumerate() {
+        if let Some(item) = p.defined_item.captures(&visible) {
+            let id: String = item[1].into();
+            if !seen.insert(id.clone()) {
+                duplicates.insert(id.clone());
+            }
+            defined.push(ItemOccurrence {
+                id,
+                state: if item.get(2).is_some() {
+                    "done"
+                } else {
+                    "open"
+                },
+                line: index + 1,
+            });
+        }
+    }
+    let warnings = visible_lines.warnings();
+    Ok(MemoryIdDefinitions {
+        defined,
+        duplicates: duplicates.into_iter().collect(),
+        complete: warnings.is_empty(),
+        warnings,
+    })
+}
+
+pub fn duplicate_memory_ids<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+) -> KitResult<Vec<String>> {
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    for text in texts {
+        let inspected = inspect_memory_id_definitions(text)?;
+        if !inspected.complete {
+            return Err(vec![Issue::new("KIT_PRESERVATION_TEXT_INCOMPLETE", vec![])]);
+        }
+        for item in inspected.defined {
+            if !seen.insert(item.id.clone()) {
+                duplicates.insert(item.id);
+            }
+        }
+    }
+    Ok(duplicates.into_iter().collect())
 }
 
 fn inspect_text(

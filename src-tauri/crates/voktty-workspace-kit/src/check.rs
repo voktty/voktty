@@ -77,8 +77,19 @@ pub fn check_memory_preservation(
         .iter()
         .map(|f| f.target.clone())
         .collect();
+    let duplicate_ids = crate::duplicate_memory_ids(
+        after
+            .files
+            .iter()
+            .filter(|file| file.kind == "live")
+            .filter_map(|file| match current.get(&file.path) {
+                Some(PathFact::File { text }) => Some(text.as_str()),
+                _ => None,
+            }),
+    )?;
     let mut issues = Vec::new();
     for (code, subjects) in [
+        ("PRESERVATION_DUPLICATE_IDS", &duplicate_ids),
         (
             "PRESERVATION_MISSING_LIVE_ITEMS",
             &preservation.missing_live_items,

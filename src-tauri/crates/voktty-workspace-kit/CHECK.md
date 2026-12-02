@@ -15,9 +15,11 @@ factual facts and protected observations before the first await and freezes its
 report, issues and subject arrays. Native Rust inputs retain their private typed
 snapshot construction; no snapshot deserializer is introduced.
 
-The schema-1 report preserves all component results: item and plan preservation,
-protected file changes, current plan-index qualification, whole-file archival,
-whole-file dates, source-bound fragment LOG records and archive navigation.
+The schema-1 report preserves all component results: item and plan preservation
+(including `PRESERVATION_DUPLICATE_IDS` for duplicate list-item ID definitions
+across live documents), protected file changes, current plan-index qualification,
+whole-file archival, whole-file dates, source-bound fragment LOG records and
+archive navigation.
 The fragment report inside `log` is the primary byte/age evidence; `links`
 retains the matching fragment report from its own source-bound check as well.
 `nowMs` and `afterDays` describe this observation, not a historical claim.

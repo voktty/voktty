@@ -58,8 +58,9 @@ pub use handoff::handoff_created_at_ms;
 pub use identity::memory_project_key;
 pub use lock::{parse_kit_lock, prepare_deployment, BaseIntegrity, KitLock, PreparedDeployment};
 pub use memory::{
-    inspect_memory_text, measure_memory, HandoffFile, HandoffInventory, ItemOccurrence,
-    MemoryMeasurement, MemoryMeasurements, MemoryText, MilestoneOccurrence,
+    duplicate_memory_ids, inspect_memory_id_definitions, inspect_memory_text, measure_memory,
+    HandoffFile, HandoffInventory, ItemOccurrence, MemoryIdDefinitions, MemoryMeasurement,
+    MemoryMeasurements, MemoryText, MilestoneOccurrence,
 };
 pub use policy::{evaluate_memory_use, MemoryUseDecision};
 pub use preservation::{

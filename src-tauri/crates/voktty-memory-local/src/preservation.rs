@@ -20,6 +20,44 @@ pub struct NativeMemoryPreservation {
     protected: Option<MemoryProtectedSnapshot>,
 }
 
+/// Stateless local observation without installation identity or private storage.
+pub struct LocalMemoryPreservation {
+    root: PathBuf,
+    config: String,
+    sources: BTreeMap<String, PathFact>,
+    snapshot: MemoryPreservationSnapshot,
+    protected: MemoryProtectedSnapshot,
+}
+
+impl LocalMemoryPreservation {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn config(&self) -> &str {
+        &self.config
+    }
+
+    pub fn sources(&self) -> &BTreeMap<String, PathFact> {
+        &self.sources
+    }
+
+    pub fn snapshot(&self) -> &MemoryPreservationSnapshot {
+        &self.snapshot
+    }
+
+    pub fn protected(&self) -> &MemoryProtectedSnapshot {
+        &self.protected
+    }
+}
+
+struct CapturedPreservation {
+    config: String,
+    sources: BTreeMap<String, PathFact>,
+    snapshot: MemoryPreservationSnapshot,
+    protected: Option<MemoryProtectedSnapshot>,
+}
+
 impl NativeMemoryPreservation {
     pub fn snapshot(&self) -> &MemoryPreservationSnapshot {
         &self.snapshot
@@ -294,128 +332,7 @@ impl LocalMemoryWorkspace<'_> {
             return Err(ReadError::Unavailable);
         }
         let phase = control.read_control()?;
-        let kit = child(&root, ".voktty", self.access, &phase)?.ok_or(ReadError::Unavailable)?;
-        let PathFact::File { text: config } =
-            kit.directory
-                .read_text(&kit.path, "kit.json", self.access, &phase)?
-        else {
-            return Err(ReadError::Unavailable);
-        };
-        parse_kit_config(&config).map_err(ReadError::Contract)?;
-        let mut inventory = Inventory {
-            access: self.access,
-            control: &phase,
-            directories: vec![],
-            memberships: BTreeMap::new(),
-            protected: if shared {
-                memory_protected_paths().into_iter().collect()
-            } else {
-                BTreeSet::new()
-            },
-            shared,
-            entries: 0,
-            paths: [
-                "PROJECT.md",
-                "CONTEXT.md",
-                "plans/INDEX.md",
-                "plans/TRACKING.md",
-                "continuity/CHANGELOG.md",
-                "archive/LOG.md",
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect(),
-        };
-        if shared {
-            inventory.scan(
-                PinnedDirectory::new(
-                    kit.path.clone(),
-                    platform::Directory::open_root(&kit.path, &phase)?,
-                )?,
-                "",
-            )?;
-        } else {
-            for name in [
-                "plans",
-                "domains",
-                "architecture",
-                "rituals",
-                "external",
-                "archive",
-            ] {
-                if let Some(directory) = child(&kit, name, self.access, &phase)? {
-                    inventory.scan(directory, name)?;
-                }
-            }
-            if let Some(continuity) = child(&kit, "continuity", self.access, &phase)? {
-                if let Some(handoffs) = child(&continuity, "handoffs", self.access, &phase)? {
-                    inventory.scan(handoffs, "continuity/handoffs")?;
-                }
-                inventory.directories.push(continuity);
-            }
-        }
-        let mut sources = BTreeMap::new();
-        let mut bytes = 0usize;
-        for path in &inventory.paths {
-            let fact = kit
-                .directory
-                .read_text(&kit.path, path, self.access, &phase)?;
-            let PathFact::File { text } = &fact else {
-                return Err(ReadError::Unavailable);
-            };
-            bytes = bytes
-                .checked_add(text.len())
-                .filter(|n| *n <= 4 * 1024 * 1024)
-                .ok_or(ReadError::Limit)?;
-            sources.insert(path.clone(), fact);
-        }
-        let snapshot = snapshot_memory_preservation(&sources, true).map_err(ReadError::Contract)?;
-        let mut protected_sources = BTreeMap::new();
-        for path in &inventory.protected {
-            let fact = root
-                .directory
-                .read_text(&self.root, path, self.access, &phase)?;
-            if let PathFact::File { text } = &fact {
-                bytes = bytes
-                    .checked_add(text.len())
-                    .filter(|n| *n <= 4 * 1024 * 1024)
-                    .ok_or(ReadError::Limit)?;
-            }
-            protected_sources.insert(path.clone(), fact);
-        }
-        let protected = if shared {
-            Some(snapshot_memory_protected(&protected_sources, true).map_err(ReadError::Contract)?)
-        } else {
-            None
-        };
-        for (path, expected) in &sources {
-            if !matches!(
-                (kit.directory.read_text(&kit.path, path, self.access, &phase)?, expected),
-                (PathFact::File { text }, PathFact::File { text: previous }) if text == *previous
-            ) {
-                return Err(ReadError::StaleRoot);
-            }
-        }
-        if !matches!(kit.directory.read_text(&kit.path, "kit.json", self.access, &phase)?,
-            PathFact::File { text } if text == config)
-        {
-            return Err(ReadError::StaleRoot);
-        }
-        for (path, expected) in &protected_sources {
-            let current = root
-                .directory
-                .read_text(&self.root, path, self.access, &phase)?;
-            if !matches!((&current, expected), (PathFact::Absent, PathFact::Absent))
-                && !matches!((current, expected), (PathFact::File { text }, PathFact::File { text: previous }) if text == *previous)
-            {
-                return Err(ReadError::StaleRoot);
-            }
-        }
-        if shared
-            && !matches!(protected_sources.get(".voktty/kit.json"), Some(PathFact::File { text }) if *text == config)
-        {
-            return Err(ReadError::StaleRoot);
-        }
+        let captured = capture_preservation_at_root(&root, self.access, &phase, shared)?;
         let verified = crate::discovery::gather(
             &self.root,
             local.installation_id(),
@@ -426,56 +343,252 @@ impl LocalMemoryWorkspace<'_> {
         if verified.scope != scope.scope {
             return Err(ReadError::StaleRoot);
         }
-        for directory in &inventory.directories {
-            directory.verify(self.access, &phase)?;
-            if let Some(expected) = inventory.memberships.get(&directory.path) {
-                let listing = directory.directory.entries(
-                    &directory.path,
-                    self.access,
-                    &phase,
-                    expected.len() + 1,
-                )?;
-                let mut current: Vec<_> = listing
-                    .entries
-                    .into_iter()
-                    .map(|entry| (entry.name, entry.kind))
-                    .collect();
-                current.sort_by(|a, b| a.0.cmp(&b.0));
-                if !listing.complete || current != *expected {
-                    return Err(ReadError::StaleRoot);
-                }
-            }
-            if !self.access.allows_enumeration(&directory.path)
-                && directory.path != kit.path.join("continuity")
-            {
-                return Err(ReadError::Denied);
-            }
-        }
-        kit.verify(self.access, &phase)?;
-        root.verify(self.access, &phase)?;
         self.checked_root(&phase)?;
         let current = self.store.load().map_err(ReadError::Store)?;
         if current.installation_id() != local.installation_id() {
             return Err(ReadError::StaleInstallation);
         }
-        if sources
-            .keys()
-            .any(|path| !self.access.allows_read(&kit.path.join(path)))
-            || !self.access.allows_read(&kit.path.join("kit.json"))
-            || protected_sources
-                .keys()
-                .any(|path| !self.access.allows_read(&self.root.join(path)))
-        {
-            return Err(ReadError::Denied);
-        }
         phase.check()?;
         Ok(NativeMemoryPreservation {
             identity: self.identity.clone(),
             instance,
-            config,
-            sources,
-            snapshot,
-            protected,
+            config: captured.config,
+            sources: captured.sources,
+            snapshot: captured.snapshot,
+            protected: captured.protected,
         })
     }
+}
+
+/// Captures bounded project documents and protected files without opening private storage.
+pub fn observe_local_memory_preservation(
+    requested: &Path,
+    access: &dyn MemoryReadAccess,
+    control: &crate::DiscoveryControl,
+) -> Result<LocalMemoryPreservation, ReadError> {
+    let phase = control.read_control()?;
+    let _permit = ReadPermit::acquire(&phase)?;
+    if !access.allows_workspace_root(requested) {
+        return Err(ReadError::Denied);
+    }
+    let execution = resolve_memory_directory(requested, &phase)?;
+    if !access.allows_workspace_root(&execution) {
+        return Err(ReadError::Denied);
+    }
+    let original = PinnedDirectory::new(
+        execution.clone(),
+        platform::Directory::open_root(&execution, &phase)?,
+    )?;
+    let machine = uuid::Uuid::new_v4().to_string();
+    let scope = crate::discovery::gather(
+        &execution,
+        &machine,
+        access,
+        crate::DiscoveryPurpose::Discover,
+        control,
+    )?;
+    if scope.scope.state != "ready" {
+        return Err(ReadError::Unavailable);
+    }
+    let root = scope
+        .directories
+        .iter()
+        .find(|d| Some(&d.directory_key) == scope.scope.root_key.as_ref())
+        .map(|d| d.path.clone())
+        .ok_or(ReadError::Unavailable)?;
+    if !access.allows_workspace_root(&root) {
+        return Err(ReadError::Denied);
+    }
+    let phase = control.read_control()?;
+    let memory =
+        PinnedDirectory::new(root.clone(), platform::Directory::open_root(&root, &phase)?)?;
+    let captured = capture_preservation_at_root(&memory, access, &phase, true)?;
+    original.verify(access, &phase)?;
+    memory.verify(access, &phase)?;
+    let verified = crate::discovery::gather(
+        &execution,
+        &machine,
+        access,
+        crate::DiscoveryPurpose::Discover,
+        control,
+    )?;
+    if verified.scope != scope.scope
+        || !access.allows_workspace_root(&execution)
+        || !access.allows_workspace_root(&root)
+    {
+        return Err(ReadError::StaleRoot);
+    }
+    phase.check()?;
+    Ok(LocalMemoryPreservation {
+        root,
+        config: captured.config,
+        sources: captured.sources,
+        snapshot: captured.snapshot,
+        protected: captured.protected.ok_or(ReadError::Unavailable)?,
+    })
+}
+
+fn capture_preservation_at_root(
+    root: &PinnedDirectory,
+    access: &dyn MemoryReadAccess,
+    phase: &ReadControl,
+    shared: bool,
+) -> Result<CapturedPreservation, ReadError> {
+    let kit = child(root, ".voktty", access, phase)?.ok_or(ReadError::Unavailable)?;
+    let PathFact::File { text: config } = kit
+        .directory
+        .read_text(&kit.path, "kit.json", access, phase)?
+    else {
+        return Err(ReadError::Unavailable);
+    };
+    parse_kit_config(&config).map_err(ReadError::Contract)?;
+    let mut inventory = Inventory {
+        access,
+        control: phase,
+        directories: vec![],
+        memberships: BTreeMap::new(),
+        protected: if shared {
+            memory_protected_paths().into_iter().collect()
+        } else {
+            BTreeSet::new()
+        },
+        shared,
+        entries: 0,
+        paths: [
+            "PROJECT.md",
+            "CONTEXT.md",
+            "plans/INDEX.md",
+            "plans/TRACKING.md",
+            "continuity/CHANGELOG.md",
+            "archive/LOG.md",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+    };
+    if shared {
+        inventory.scan(
+            PinnedDirectory::new(
+                kit.path.clone(),
+                platform::Directory::open_root(&kit.path, phase)?,
+            )?,
+            "",
+        )?;
+    } else {
+        for name in [
+            "plans",
+            "domains",
+            "architecture",
+            "rituals",
+            "external",
+            "archive",
+        ] {
+            if let Some(directory) = child(&kit, name, access, phase)? {
+                inventory.scan(directory, name)?;
+            }
+        }
+        if let Some(continuity) = child(&kit, "continuity", access, phase)? {
+            if let Some(handoffs) = child(&continuity, "handoffs", access, phase)? {
+                inventory.scan(handoffs, "continuity/handoffs")?;
+            }
+            inventory.directories.push(continuity);
+        }
+    }
+    let mut sources = BTreeMap::new();
+    let mut bytes = 0usize;
+    for path in &inventory.paths {
+        let fact = kit.directory.read_text(&kit.path, path, access, phase)?;
+        let PathFact::File { text } = &fact else {
+            return Err(ReadError::Unavailable);
+        };
+        bytes = bytes
+            .checked_add(text.len())
+            .filter(|n| *n <= 4 * 1024 * 1024)
+            .ok_or(ReadError::Limit)?;
+        sources.insert(path.clone(), fact);
+    }
+    let snapshot = snapshot_memory_preservation(&sources, true).map_err(ReadError::Contract)?;
+    let mut protected_sources = BTreeMap::new();
+    for path in &inventory.protected {
+        let fact = root.directory.read_text(&root.path, path, access, phase)?;
+        if let PathFact::File { text } = &fact {
+            bytes = bytes
+                .checked_add(text.len())
+                .filter(|n| *n <= 4 * 1024 * 1024)
+                .ok_or(ReadError::Limit)?;
+        }
+        protected_sources.insert(path.clone(), fact);
+    }
+    let protected = if shared {
+        Some(snapshot_memory_protected(&protected_sources, true).map_err(ReadError::Contract)?)
+    } else {
+        None
+    };
+    for (path, expected) in &sources {
+        if !matches!(
+            (kit.directory.read_text(&kit.path, path, access, phase)?, expected),
+            (PathFact::File { text }, PathFact::File { text: previous }) if text == *previous
+        ) {
+            return Err(ReadError::StaleRoot);
+        }
+    }
+    if !matches!(kit.directory.read_text(&kit.path, "kit.json", access, phase)?,
+        PathFact::File { text } if text == config)
+    {
+        return Err(ReadError::StaleRoot);
+    }
+    for (path, expected) in &protected_sources {
+        let current = root.directory.read_text(&root.path, path, access, phase)?;
+        if !matches!((&current, expected), (PathFact::Absent, PathFact::Absent))
+            && !matches!((current, expected), (PathFact::File { text }, PathFact::File { text: previous }) if text == *previous)
+        {
+            return Err(ReadError::StaleRoot);
+        }
+    }
+    if shared
+        && !matches!(protected_sources.get(".voktty/kit.json"), Some(PathFact::File { text }) if *text == config)
+    {
+        return Err(ReadError::StaleRoot);
+    }
+    for directory in &inventory.directories {
+        directory.verify(access, phase)?;
+        if let Some(expected) = inventory.memberships.get(&directory.path) {
+            let listing =
+                directory
+                    .directory
+                    .entries(&directory.path, access, phase, expected.len() + 1)?;
+            let mut current: Vec<_> = listing
+                .entries
+                .into_iter()
+                .map(|entry| (entry.name, entry.kind))
+                .collect();
+            current.sort_by(|a, b| a.0.cmp(&b.0));
+            if !listing.complete || current != *expected {
+                return Err(ReadError::StaleRoot);
+            }
+        }
+        if !access.allows_enumeration(&directory.path)
+            && directory.path != kit.path.join("continuity")
+        {
+            return Err(ReadError::Denied);
+        }
+    }
+    kit.verify(access, phase)?;
+    root.verify(access, phase)?;
+    if sources
+        .keys()
+        .any(|path| !access.allows_read(&kit.path.join(path)))
+        || !access.allows_read(&kit.path.join("kit.json"))
+        || protected_sources
+            .keys()
+            .any(|path| !access.allows_read(&root.path.join(path)))
+    {
+        return Err(ReadError::Denied);
+    }
+    Ok(CapturedPreservation {
+        config,
+        sources,
+        snapshot,
+        protected,
+    })
 }

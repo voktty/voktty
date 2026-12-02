@@ -1,6 +1,8 @@
 import { beforeAll, expect, it } from "vitest";
 import corpus from "@/../templates/workspace-kit/conformance/memory.json";
 import {
+  duplicateMemoryIds,
+  inspectMemoryIdDefinitions,
   inspectMemoryText,
   measureMemory,
 } from "@/modules/workspace-kit/lib/memory";
@@ -23,6 +25,20 @@ beforeAll(async () => {
 it.each(corpus.text)("shares native text inspection for $name", (test) => {
   expect(inspectMemoryText(test.text, test.heading)).toEqual(test.expected);
 });
+
+it.each(corpus.definitions)(
+  "shares native id definition inspection for $name",
+  (test) => {
+    expect(inspectMemoryIdDefinitions(test.text)).toEqual(test.expected);
+  },
+);
+
+it.each(corpus.duplicateSets)(
+  "shares native cross-file duplicate id detection for $name",
+  (test) => {
+    expect(duplicateMemoryIds(test.texts)).toEqual(test.expected);
+  },
+);
 
 it.each(corpus.measurement)("shares native measurements for $name", (test) => {
   const text = JSON.stringify({ ...config, limits: test.limits });

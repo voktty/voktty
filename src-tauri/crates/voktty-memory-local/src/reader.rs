@@ -40,7 +40,9 @@ pub use measurement::{measure_local_memory, NativeMemoryMeasurements};
 
 #[path = "preservation.rs"]
 mod preservation;
-pub use preservation::NativeMemoryPreservation;
+pub use preservation::{
+    observe_local_memory_preservation, LocalMemoryPreservation, NativeMemoryPreservation,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadError {

@@ -18,6 +18,7 @@ voktty alias import <file> [--json]
 voktty alias export <file> [--force] [--json]
 voktty ipme [--public] [--json]
 voktty memory status [--project <directory>] [--json]
+voktty memory check [--project <directory>] [--before <ref>] [--json]
 voktty memory init [--project <directory>] [--set <name=value>]...
                    [--preview | --accept-plan <sha256>] [--json]
 voktty memory recover [--project <directory>]
@@ -163,6 +164,14 @@ scope and authority without following symlinks/reparse points. These are bounded
 point-in-time observations, not an atomic filesystem snapshot. Linux process and
 native tests cover this contract; other native platforms still require runtime
 qualification. See the [native measurement contract](../../src-tauri/crates/voktty-memory-local/MEASUREMENT.md).
+
+## Standalone memory check
+
+`voktty memory check [--project <directory>] [--before <ref>] [--json]` compares the current project memory documents and protected files against a Git commit baseline (default `HEAD`) without Desktop, a TTY, global memory storage or repository writes. It resolves one ready ancestor kit through the stateless `observe_local_memory_preservation` reader under bounded read, metadata and enumeration permissions that exclude `.env`, `.ssh/` and runtime-private `.voktty/` directories (`state`, `mailbox`, `locks`, `sessions`, `proc`, `extensions`, etc.).
+
+The Git baseline is extracted using fixed-argument commands without a shell (`rev-parse --verify --end-of-options <ref>^{commit}`, `ls-tree -r -z --name-only <sha> -- .voktty AGENTS.md CLAUDE.md`, `cat-file blob <sha>:./<path>`) with `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, a 10-second deadline per command, 256 KiB per protected file, 4 MiB aggregate output and 128 total observations. Revisions starting with `-`, invalid or missing `--before` references and baselines without `.voktty/kit.json` fail before comparing.
+
+`check_memory_preservation` runs over the baseline and current observations, including duplicate live `[T-n]`/`[D-n]`/`[Q-n]` definition checks (`PRESERVATION_DUPLICATE_IDS`), plan-index membership, whole-file and fragment archival verification and `PROTECTED_*` diffs. `PROTECTED_*` changes (such as `AGENTS.md` or base kit files) and `measure_memory` size-limit exceedances are reported as non-blocking advisories; any non-`PROTECTED_*` issue exits 5. Usage errors (including unknown `--before` refs) exit 2; missing baselines, unavailable scopes or Git/IO failures exit 3.
 
 ## Standalone agent launch
 
