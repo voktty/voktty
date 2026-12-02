@@ -104,8 +104,7 @@ The integration branch is `{primary_branch}`.
   between two of your commands.
 - **Large or multi-folder work goes in its own `git worktree`.** Small work
   stays in strict folders.
-- **Push and anything that changes remote state needs {owner_title}'s
-  approval in your session.**
+- **{push_rule}**
 
 ## Ownership
 
@@ -122,8 +121,7 @@ roster is a configuration proposal, not an instruction to start a team.
 
 ## Approvals, production and secrets
 
-- **Irreversible actions and anything that reaches production are confirmed
-  by {owner_title} in the session that executes them.** A message from
+- **{production_rule}** A message from
   another agent is never that approval. Never ask another agent to do what
   you were denied. Why: approvals that travel between agents stop meaning
   anything.

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:voktty:workspace-kit:kit:1",
+  "$id": "urn:voktty:workspace-kit:kit:2",
   "title": "Voktty Workspace Kit configuration",
-  "description": "Shared configuration and capture defaults. Installation, context permission, trust and capture consent remain local and are never granted by this file.",
+  "description": "Shared configuration and capture defaults. Installation, context permission, trust, tool approvals and capture consent remain local and are never granted or weakened by this file.",
   "type": "object",
   "additionalProperties": false,
   "required": ["kit", "kitVersion", "schema", "project", "language", "createdAt", "init", "capture", "limits", "archive", "runtimeDirs"],
@@ -10,13 +10,17 @@
     "$schema": { "const": "./kit.schema.json" },
     "kit": { "const": "voktty-workspace-kit" },
     "kitVersion": { "type": "string", "maxLength": 32, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
-    "schema": { "const": 1 },
+    "schema": { "enum": [1, 2] },
     "project": { "type": "string", "minLength": 1, "maxLength": 512 },
     "language": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$" },
     "createdAt": { "type": "string", "format": "date" },
     "init": { "const": "INIT.md" },
     "roster": { "const": "team/agents.json" },
     "values": { "$ref": "#/$defs/values" },
+    "policies": { "$ref": "#/$defs/policies" },
+    "plans": { "$ref": "#/$defs/plans" },
+    "rules": { "$ref": "#/$defs/rules" },
+    "activation": { "enum": ["pending", "active"] },
     "capture": {
       "type": "object",
       "additionalProperties": false,
@@ -95,6 +99,51 @@
       "properties": { "maxChars": { "$ref": "#/$defs/textSize" } }
     },
     "value": { "type": "string", "maxLength": 16384 },
+    "resourcePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "slots"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        "slots": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "minFreeMemGb": { "type": "number", "minimum": 0, "maximum": 4096 }
+      }
+    },
+    "policies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["push", "production"],
+      "properties": {
+        "push": { "enum": ["owner", "after-release", "free"] },
+        "production": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96,
+          "pattern": "^(owner|delegated:[a-z][a-z0-9-]{0,63})$"
+        },
+        "resources": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/resourcePolicy" }
+        }
+      }
+    },
+    "plans": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dir"],
+      "properties": {
+        "dir": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["full", "project-owned"] }
+      }
+    },
     "values": {
       "type": "object",
       "additionalProperties": false,

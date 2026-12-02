@@ -13,6 +13,7 @@ use voktty_memory_local::{
 #[path = "memory_tests.rs"]
 mod tests;
 
+mod activate;
 mod check;
 mod init;
 mod launch;
@@ -23,6 +24,7 @@ mod recovery;
 pub(super) enum MemoryCommand {
     Help,
     Status { project: Option<PathBuf> },
+    Activate(activate::ActivateOptions),
     Check(check::CheckOptions),
     Init(init::InitOptions),
     Run(launch::RunOptions),
@@ -67,13 +69,14 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
             }
             Ok(MemoryCommand::Status { project })
         }
+        "activate" => activate::parse(args.collect()),
         "check" => check::parse(args.collect()),
         "init" => init::parse(args.collect()),
         "run" => launch::parse(args.collect()),
         "measure" => measure::parse(args.collect()),
         "recover" => recovery::parse(args.collect()),
         _ => Err(usage_error(
-            "available memory commands: status|init|recover|run|measure|check; use memory --help",
+            "available memory commands: status|init|activate|recover|run|measure|check; use memory --help",
         )),
     }
 }
@@ -208,9 +211,11 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("Recovery: voktty memory recover [--project <directory>]\n                              --preview | --accept-review <sha256> [--json]\nReviews and completes interrupted initialization from the project's record.\nPreserves project content and original rules; refuses live or unknown operations.\nDoes not open global memory storage, change permissions or start an agent.\nNo force or automatic acceptance; review the complete plan before applying it.\n");
             println!("Measure: voktty memory measure [--project <directory>] [--up-next-heading <heading>] [--json]\nReports configured character, Up next and handoff limits without private state or writes.\nThe default heading is Up next; pass the exact translated heading when needed.\nUnknown or exceeded metrics exit 5. This command does not compact or archive files.\n");
             println!("Launch: voktty memory run [--project <directory>] [--session|--no-memory]\n                          codex|claude|agy [-- <agent-args...>]\nWithout memory, Unix launch preserves all agent arguments and terminal IO.\nOn Linux, --session reads project files without global storage and prefixes the initial user prompt\nin Codex 0.165.0 or Claude 2.1.312, preserving verified interactive options and the request.\nNative agent approvals remain in force. Context argv may be visible in local process listings.\nResume, remote/cwd overrides, other versions and unverified modes require the manual\nstartup-message alternative. Run never initializes state or grants captures. Wrapper\n--json is unavailable; agent --json is forwarded only without integration. Windows launch is unavailable.\n");
-            println!("Usage: voktty memory status [--project <directory>] [--json]\n       voktty memory init [--project <directory>] [--set <name=value>]...\n                          [--preview | --accept-plan <sha256>] [--json]\n\nStatus reads markers without changing project files. Init creates or repairs the\nproject kit and both AGENTS.md/CLAUDE.md links in the current directory.\nUse --project for another directory or --preview to inspect without writing.\nInit never opens application memory storage or starts an agent.\nExisting rules and private-ignore replacements require a reviewed --accept-plan\nor interactive acceptance. Unknown conflicts are never overwritten.\nCompatibility: --yes and --link-agents/--link-claude remain accepted; --yes never\nbypasses the reviewed digest for replacements.\n--set names: project_name, project_summary, owner_title, primary_branch, verify_commands,\n             language, created_at (YYYY-MM-DD), default_runtime, default_model.\nDefaults: folder name, current UTC date, English and the shared template defaults.\nProject memory may be committed to Git; review content before sharing it.");
+            println!("Activate: voktty memory activate [--project <directory>] [--link-agents] [--link-claude]\n                                 [--preview | --accept-plan <sha256>] [--json]\nTransitions activation from pending to active in .voktty/kit.json and installs/updates\nreviewed AGENTS.md and CLAUDE.md links without altering existing project rules.\n");
+            println!("Usage: voktty memory status [--project <directory>] [--json]\n       voktty memory init [--project <directory>] [--set <name=value>]...\n                          [--push-policy owner|after-release|free]\n                          [--production-policy owner|delegated:<role>]\n                          [--rules-mode full|project-owned] [--plans-dir <dir>]\n                          [--activation pending|active] [--overlaps] [--upgrade-schema]\n                          [--preview | --accept-plan <sha256>] [--json]\n\nStatus reads markers without changing project files. Init creates or repairs the\nproject kit and both AGENTS.md/CLAUDE.md links in the current directory.\nUse --project for another directory or --preview to inspect without writing.\nWith --activation pending, AGENTS.md/CLAUDE.md links are left untouched until\nvoktty memory activate runs. --upgrade-schema updates a schema 1 kit to schema 2\nwith updated kit.lock.json without changing existing behavior.\nInit never opens application memory storage or starts an agent.\nExisting rules and private-ignore replacements require a reviewed --accept-plan\nor interactive acceptance. Unknown conflicts are never overwritten.\nCompatibility: --yes and --link-agents/--link-claude remain accepted; --yes never\nbypasses the reviewed digest for replacements.\n--set names: project_name, project_summary, owner_title, primary_branch, verify_commands,\n             language, created_at (YYYY-MM-DD), default_runtime, default_model.\nDefaults: folder name, current UTC date, English and the shared template defaults.\nProject memory may be committed to Git; review content before sharing it.");
             Ok(ExitCode::SUCCESS)
         }
+        MemoryCommand::Activate(options) => activate::run(options, as_json),
         MemoryCommand::Check(options) => check::run(options, as_json),
         MemoryCommand::Init(options) => init::run(options, as_json),
         MemoryCommand::Run(options) => launch::run(options, as_json),

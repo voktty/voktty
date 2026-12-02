@@ -91,3 +91,39 @@ fn initialization_reads_do_not_grant_secret_or_ancestor_instruction_access() {
     assert!(!access.allows_read(&root.parent().unwrap().join("AGENTS.md")));
     assert!(!access.allows_read(&root.with_extension("sibling").join(".voktty/INIT.md")));
 }
+
+#[test]
+fn schema_2_policy_flags_and_activate_reject_invalid_values() {
+    let MemoryCommand::Init(parsed) = parse(vec![
+        "--push-policy".into(),
+        "after-release".into(),
+        "--production-policy".into(),
+        "delegated:deployer".into(),
+        "--rules-mode".into(),
+        "project-owned".into(),
+        "--plans-dir".into(),
+        "PROMPTS/planes".into(),
+        "--activation".into(),
+        "pending".into(),
+        "--overlaps".into(),
+        "--upgrade-schema".into(),
+    ])
+    .unwrap() else {
+        panic!("expected init")
+    };
+    assert_eq!(parsed.render.push_policy, PushPolicy::AfterRelease);
+    assert_eq!(parsed.render.production_policy, "delegated:deployer");
+    assert_eq!(parsed.render.rules_mode, RulesMode::ProjectOwned);
+    assert_eq!(parsed.render.plans_dir, "PROMPTS/planes");
+    assert_eq!(parsed.render.activation, ActivationMode::Pending);
+    assert!(parsed.overlaps && parsed.upgrade_schema);
+
+    for bad in [
+        vec!["--push-policy".into(), "unsafe".into()],
+        vec!["--production-policy".into(), "delegated:Admin!".into()],
+        vec!["--rules-mode".into(), "none".into()],
+        vec!["--activation".into(), "auto".into()],
+    ] {
+        assert!(parse(bad).is_err());
+    }
+}

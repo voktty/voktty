@@ -9,11 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use voktty_memory_local::{
-    path_policy, resolve_local_memory_directory, DiscoveryControl, MemoryReadAccess,
-    MemoryWriteAccess, OwnedProjectInitializationPreview, ProjectInitializationRequest,
-    PublicationError, PublicationWriteRequirements, ReadError,
+    observe_local_rule_overlaps, path_policy, resolve_local_memory_directory, DiscoveryControl,
+    MemoryReadAccess, MemoryWriteAccess, OwnedProjectInitializationPreview,
+    ProjectInitializationRequest, PublicationError, PublicationWriteRequirements, ReadError,
 };
-use voktty_workspace_kit::{DeploymentAction, RootLinks};
+use voktty_workspace_kit::{
+    ActivationMode, DeploymentAction, KitRenderOptions, PushPolicy, RootLinks, RuleOverlap,
+    RulesMode,
+};
 
 #[cfg(test)]
 #[path = "init_tests.rs"]
@@ -21,13 +24,21 @@ mod tests;
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct InitOptions {
-    project: Option<PathBuf>,
-    values: Map<String, Value>,
-    agents: bool,
-    claude: bool,
-    preview: bool,
-    yes: bool,
-    accept_plan: Option<String>,
+    pub(crate) project: Option<PathBuf>,
+    pub(crate) values: Map<String, Value>,
+    pub(crate) agents: bool,
+    pub(crate) claude: bool,
+    pub(crate) preview: bool,
+    pub(crate) yes: bool,
+    pub(crate) accept_plan: Option<String>,
+    pub(crate) render: KitRenderOptions,
+    pub(crate) push_set: bool,
+    pub(crate) production_set: bool,
+    pub(crate) plans_dir_set: bool,
+    pub(crate) rules_mode_set: bool,
+    pub(crate) activation_set: bool,
+    pub(crate) overlaps: bool,
+    pub(crate) upgrade_schema: bool,
 }
 
 pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
@@ -94,6 +105,87 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
             "--link-claude" => options.claude = true,
             "--preview" => options.preview = true,
             "--yes" => options.yes = true,
+            "--overlaps" => options.overlaps = true,
+            "--upgrade-schema" => options.upgrade_schema = true,
+            "--push-policy" => {
+                let raw = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .ok_or_else(|| {
+                        usage_error("--push-policy requires owner|after-release|free")
+                    })?;
+                options.render.push_policy = match raw.as_str() {
+                    "owner" => PushPolicy::Owner,
+                    "after-release" => PushPolicy::AfterRelease,
+                    "free" => PushPolicy::Free,
+                    _ => {
+                        return Err(usage_error(
+                            "invalid --push-policy; expected owner|after-release|free",
+                        ))
+                    }
+                };
+                options.push_set = true;
+            }
+            "--production-policy" => {
+                let raw = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .ok_or_else(|| {
+                        usage_error("--production-policy requires owner|delegated:<role>")
+                    })?;
+                if raw != "owner"
+                    && !raw.strip_prefix("delegated:").is_some_and(|role| {
+                        !role.is_empty()
+                            && role.len() <= 64
+                            && role.as_bytes()[0].is_ascii_lowercase()
+                            && role
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    })
+                {
+                    return Err(usage_error(
+                        "invalid --production-policy; expected owner|delegated:<role>",
+                    ));
+                }
+                options.render.production_policy = raw;
+                options.production_set = true;
+            }
+            "--rules-mode" => {
+                let raw = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .ok_or_else(|| usage_error("--rules-mode requires full|project-owned"))?;
+                options.render.rules_mode = match raw.as_str() {
+                    "full" => RulesMode::Full,
+                    "project-owned" => RulesMode::ProjectOwned,
+                    _ => {
+                        return Err(usage_error(
+                            "invalid --rules-mode; expected full|project-owned",
+                        ))
+                    }
+                };
+                options.rules_mode_set = true;
+            }
+            "--plans-dir" => {
+                let raw = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .ok_or_else(|| usage_error("--plans-dir requires a relative directory"))?;
+                options.render.plans_dir = raw;
+                options.plans_dir_set = true;
+            }
+            "--activation" => {
+                let raw = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .ok_or_else(|| usage_error("--activation requires pending|active"))?;
+                options.render.activation = match raw.as_str() {
+                    "pending" => ActivationMode::Pending,
+                    "active" => ActivationMode::Active,
+                    _ => return Err(usage_error("invalid --activation; expected pending|active")),
+                };
+                options.activation_set = true;
+            }
             "--accept-plan" => {
                 let digest = args
                     .next()
@@ -230,7 +322,7 @@ fn prepare(
             root: root.to_owned(),
         },
     });
-    OwnedProjectInitializationPreview::prepare_at_project_root(
+    OwnedProjectInitializationPreview::prepare_at_project_root_with_options(
         ProjectInitializationRequest {
             origin: root.to_owned(),
             origin_access: access.clone(),
@@ -242,15 +334,24 @@ fn prepare(
                 claude: options.claude,
             },
         },
+        options.render.clone(),
         &control,
     )
     .map_err(publication_error)
 }
 
-fn review(root: &Path, preview: &OwnedProjectInitializationPreview) -> Value {
-    json!({"schema":2,"root":root,"planDigest":preview.acceptance_digest(),
+fn review(
+    root: &Path,
+    preview: &OwnedProjectInitializationPreview,
+    overlaps: &[RuleOverlap],
+) -> Value {
+    let mut value = json!({"schema":2,"root":root,"planDigest":preview.acceptance_digest(),
         "deployment":preview.deployment(),
-        "publicationBlocker":preview.publication_blocker().map(|error| error.to_string())})
+        "publicationBlocker":preview.publication_blocker().map(|error| error.to_string())});
+    if !overlaps.is_empty() {
+        value["ruleOverlaps"] = json!(overlaps);
+    }
+    value
 }
 
 fn show_review(value: &Value, as_json: bool) {
@@ -278,6 +379,21 @@ fn show_review(value: &Value, as_json: bool) {
                     terminal_text(entry["proposed"].as_str().unwrap_or_default())
                 );
             }
+        }
+    }
+    if let Some(overlaps) = value["ruleOverlaps"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    {
+        println!("\nProposed rule overlaps with AGENTS.md (advisory only):");
+        for overlap in overlaps {
+            println!(
+                "  line {}: [{}] {} - {}",
+                overlap["agentsLine"].as_u64().unwrap_or_default(),
+                overlap["ruleId"].as_str().unwrap_or_default(),
+                overlap["topic"].as_str().unwrap_or_default(),
+                terminal_text(overlap["excerpt"].as_str().unwrap_or_default()),
+            );
         }
     }
 }
@@ -317,6 +433,9 @@ pub(super) fn run(mut options: InitOptions, as_json: bool) -> Result<ExitCode, C
     let root =
         resolve_local_memory_directory(&requested, &control.read_control().map_err(map_error)?)
             .map_err(map_error)?;
+    if options.upgrade_schema {
+        return super::activate::run_upgrade_schema(&root, &options, interactive, as_json);
+    }
     options.values.entry("project_name").or_insert_with(|| {
         root.file_name()
             .and_then(|s| s.to_str())
@@ -329,19 +448,33 @@ pub(super) fn run(mut options: InitOptions, as_json: bool) -> Result<ExitCode, C
             .to_string()
             .into()
     });
-    voktty_workspace_kit::render_template(&options.values).map_err(|issues| {
-        usage_error(format!(
-            "invalid initialization values: {}",
-            issues
-                .iter()
-                .take(16)
-                .map(|issue| format!("{} at {:?}", issue.code, issue.path))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
-    })?;
+    voktty_workspace_kit::render_template_with_options(&options.values, &options.render).map_err(
+        |issues| {
+            usage_error(format!(
+                "invalid initialization values: {}",
+                issues
+                    .iter()
+                    .take(16)
+                    .map(|issue| format!("{} at {:?}", issue.code, issue.path))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        },
+    )?;
     let preview = prepare(&root, &options)?;
-    let value = review(&root, &preview);
+    let overlaps = if options.overlaps
+        || options.preview
+        || options.render.rules_mode == RulesMode::ProjectOwned
+    {
+        let access = InitReadAccess {
+            marker: MarkerAccess { root: root.clone() },
+        };
+        observe_local_rule_overlaps(&root, &access, &control.read_control().map_err(map_error)?)
+            .map_err(map_error)?
+    } else {
+        Vec::new()
+    };
+    let value = review(&root, &preview, &overlaps);
     if options.preview {
         show_review(&value, as_json);
         return Ok(ExitCode::SUCCESS);

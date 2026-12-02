@@ -709,3 +709,54 @@ fn detect_inputs_and_preview_match_detected_branch_scripts_and_agents_task() {
     assert!(tracking.contains("AGENTS.md"));
     assert_eq!(fs::read_dir(private.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn schema_1_kit_opens_inspects_and_reads_context_over_remote_helper() {
+    let (project, private, mut server) = fixture();
+    let root = project.path();
+    let files = voktty_workspace_kit::render_template(
+        json!({"project_name":"Remote Legacy","language":"English","created_at":"2026-10-28"})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    for file in &files {
+        if file.path.starts_with(".voktty/") {
+            let dst = root.join(&file.path);
+            fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            fs::write(dst, &file.text).unwrap();
+        }
+    }
+    let mut legacy: Value =
+        serde_json::from_str(&fs::read_to_string(root.join(".voktty/kit.json")).unwrap()).unwrap();
+    legacy["schema"] = json!(1);
+    legacy["kitVersion"] = json!("1.3.0");
+    legacy["values"]["kit_version"] = json!("1.3.0");
+    if let Some(obj) = legacy.as_object_mut() {
+        obj.remove("policies");
+        obj.remove("plans");
+        obj.remove("rules");
+        obj.remove("activation");
+    }
+    fs::write(root.join(".voktty/kit.json"), legacy.to_string()).unwrap();
+
+    let handle = ok(&mut server, root, json!({"operation":"open"}));
+    let selection = select(&mut server, root, &handle, 1);
+    let inspected = ok(
+        &mut server,
+        root,
+        json!({"operation":"inspect","handle":handle,"selection":selection}),
+    );
+    assert_eq!(inspected["scope"]["state"], "ready");
+    let context = ok(&mut server, root, json!({"operation":"contextOpen"}));
+    let bound = ok(
+        &mut server,
+        root,
+        json!({"operation":"contextBindProject","schema":2,"handle":handle,"selection":selection,"context":context}),
+    );
+    assert!(bound["packet"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Remote Legacy"));
+    assert_eq!(fs::read_dir(private.path()).unwrap().count(), 0);
+}

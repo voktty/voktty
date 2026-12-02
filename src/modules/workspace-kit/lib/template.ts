@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { derivePolicyRules } from "@/modules/workspace-kit/lib/rules";
 import {
   parseAgentRoster,
   parseKitConfig,
@@ -8,6 +9,7 @@ const MAX_FILE_BYTES = 256 * 1024;
 const MAX_TEMPLATE_BYTES = 1024 * 1024;
 const encoder = new TextEncoder();
 const placeholderPattern = /\{([a-z][a-z0-9_]*)\}/g;
+const derivedPlaceholders = new Set(["push_rule", "production_rule"]);
 const sourcePath = z
   .string()
   .max(256)
@@ -118,6 +120,7 @@ export function parseKitTemplate(
       throw new Error(`Kit resource exceeds limits: ${path}`);
     }
     for (const match of text.matchAll(placeholderPattern)) {
+      if (derivedPlaceholders.has(match[1])) continue;
       if (!names.has(match[1]))
         throw new Error(`Unknown kit placeholder: ${match[1]}`);
       used.add(match[1]);
@@ -162,6 +165,7 @@ export function parseKitTemplate(
 export function renderKitTemplate(
   template: KitTemplate,
   inputs: Readonly<Record<string, unknown>>,
+  derivedRules?: Readonly<{ pushRule: string; productionRule: string }>,
 ): readonly KitFile[] {
   const names = new Set(template.placeholders.map((entry) => entry.name));
   const suppliedNames = new Set(Object.keys(inputs));
@@ -197,6 +201,16 @@ export function renderKitTemplate(
     }
     values.set(entry.name, value);
   }
+  const rules =
+    derivedRules ??
+    derivePolicyRules(
+      "owner",
+      "owner",
+      values.get("owner_title") ?? "the owner",
+      values.get("primary_branch") ?? "main",
+    );
+  values.set("push_rule", rules.pushRule);
+  values.set("production_rule", rules.productionRule);
   let totalBytes = 0;
   const rendered = Object.freeze(
     template.files.map((file) => {

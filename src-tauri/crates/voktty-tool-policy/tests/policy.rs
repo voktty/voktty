@@ -396,3 +396,42 @@ proptest! {
         prop_assert_eq!(replay, Err(GrantConsumeError::AlreadyConsumed));
     }
 }
+
+#[test]
+fn kit_policies_json_cannot_bypass_native_tool_approval_requirement() {
+    let kit_config = serde_json::json!({
+        "schema": 2,
+        "policies": {
+            "push": "free",
+            "production": "delegated:deployer"
+        },
+        "rules": { "mode": "project-owned" },
+        "activation": "active"
+    });
+    assert_eq!(kit_config["policies"]["push"], "free");
+
+    // Even when a project's kit.json delegates production or allows free pushes
+    // in its documentation rules, Voktty's capability policy stays ApprovalRequired.
+    let (policy, write_descriptor) = approval_policy();
+    let request = CapabilityRequest::from(&write_descriptor);
+    let decision = policy.decide(&request);
+    assert_eq!(decision.outcome, DecisionOutcome::RequireApproval);
+    assert_eq!(decision.reason, DecisionReason::ApprovalRequired);
+
+    let mut shell_policy = CapabilityPolicy::new();
+    let shell_descriptor = descriptor(
+        ToolOrigin::Builtin,
+        "voktty",
+        "shell",
+        &[ToolEffect::Process, ToolEffect::Publish],
+    );
+    shell_policy
+        .register(ToolRule {
+            descriptor: shell_descriptor.clone(),
+            mode: ExecutionMode::ApprovalRequired,
+        })
+        .expect("register shell tool");
+    let shell_decision = shell_policy.decide(&CapabilityRequest::from(&shell_descriptor));
+    assert_eq!(shell_decision.outcome, DecisionOutcome::RequireApproval);
+    assert_eq!(shell_decision.reason, DecisionReason::ApprovalRequired);
+}

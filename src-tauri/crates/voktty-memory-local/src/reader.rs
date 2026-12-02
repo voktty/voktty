@@ -237,6 +237,17 @@ pub fn observe_local_detected_inputs(
     workspace.observe_detected_inputs(control)
 }
 
+/// Computes read-only rule overlap proposals between base RULES.md topics and an
+/// existing repository `AGENTS.md` file under native read authority.
+pub fn observe_local_rule_overlaps(
+    requested: &Path,
+    access: &dyn MemoryReadAccess,
+    control: &ReadControl,
+) -> Result<Vec<voktty_workspace_kit::RuleOverlap>, ReadError> {
+    let workspace = ProjectMemoryWorkspace::open(requested, access, control)?;
+    workspace.observe_rule_overlaps(control)
+}
+
 fn resolve_memory_directory(requested: &Path, control: &ReadControl) -> Result<PathBuf, ReadError> {
     control.check()?;
     if !crate::path_policy::readable(requested.to_str().ok_or(ReadError::InvalidInput)?) {

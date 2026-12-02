@@ -2,7 +2,7 @@
   "$schema": "./kit.schema.json",
   "kit": "voktty-workspace-kit",
   "kitVersion": "{kit_version}",
-  "schema": 1,
+  "schema": 2,
   "project": "{project_name}",
   "language": "{language}",
   "createdAt": "{created_at}",
@@ -20,6 +20,18 @@
     "default_runtime": "{default_runtime}",
     "default_model": "{default_model}"
   },
+  "policies": {
+    "push": "owner",
+    "production": "owner",
+    "resources": []
+  },
+  "plans": {
+    "dir": "plans"
+  },
+  "rules": {
+    "mode": "full"
+  },
+  "activation": "active",
   "capture": {
     "onSessionEnd": true,
     "beforeCompaction": true,

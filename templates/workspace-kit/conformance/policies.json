@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "derivedRules": [
+    {
+      "name": "owner push and owner production",
+      "pushPolicy": "owner",
+      "productionPolicy": "owner",
+      "ownerTitle": "Carlos",
+      "primaryBranch": "master",
+      "expectedPushRule": "Push and anything that changes remote state needs Carlos's approval in your session.",
+      "expectedProductionRule": "Irreversible actions and anything that reaches production are confirmed by Carlos in the session that executes them."
+    },
+    {
+      "name": "after-release push and delegated production",
+      "pushPolicy": "after-release",
+      "productionPolicy": "delegated:deployer",
+      "ownerTitle": "Carlos",
+      "primaryBranch": "master",
+      "expectedPushRule": "Push to `master` happens only after a release is verified and authorized.",
+      "expectedProductionRule": "Production deployments may run under the delegated role `deployer` following the project's verification checklist; native Voktty approvals and secret boundaries still apply."
+    },
+    {
+      "name": "free push still preserves native approvals",
+      "pushPolicy": "free",
+      "productionPolicy": "owner",
+      "ownerTitle": "the owner",
+      "primaryBranch": "main",
+      "expectedPushRule": "Verified commits may be pushed according to the project branch workflow; native Voktty approvals still apply.",
+      "expectedProductionRule": "Irreversible actions and anything that reaches production are confirmed by the owner in the session that executes them."
+    }
+  ],
+  "overlaps": [
+    {
+      "name": "detects push, production, and heavy-tests lines in Spanish/English AGENTS.md",
+      "agentsMd": "# Rules\nRead this first.\nAntes de hacer push a master espera.\nLa batería de tests requiere cerrojo antes de lanzar.\nNo subas secretos ni credenciales al repo.\n",
+      "expected": [
+        {
+          "ruleId": "push-approval",
+          "agentsLine": 3
+        },
+        {
+          "ruleId": "heavy-tests",
+          "agentsLine": 4
+        },
+        {
+          "ruleId": "secrets",
+          "agentsLine": 5
+        }
+      ]
+    }
+  ]
+}

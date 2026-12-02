@@ -176,11 +176,101 @@ pub fn parse_kit_config(text: &str) -> KitResult<Value> {
             }
         }
     }
+    let schema_version = config["schema"].as_u64().unwrap_or(0);
+    if schema_version == 1 {
+        for key in ["policies", "plans", "rules", "activation"] {
+            if config.get(key).is_some() {
+                issues.push(Issue::new("KIT_SCHEMA_VALIDATION", vec![key.into()]));
+            }
+        }
+    }
+    if let Some(dir) = config
+        .get("plans")
+        .and_then(|plans| plans.get("dir"))
+        .and_then(Value::as_str)
+    {
+        if !is_safe_plans_dir(dir) {
+            issues.push(Issue::new(
+                "KIT_PLANS_DIR_INVALID",
+                vec!["plans".into(), "dir".into()],
+            ));
+        }
+    }
+    if let Some(resources) = config
+        .get("policies")
+        .and_then(|policies| policies.get("resources"))
+        .and_then(Value::as_array)
+    {
+        let mut seen = BTreeSet::new();
+        for (index, item) in resources.iter().enumerate() {
+            if let Some(name) = item.get("name").and_then(Value::as_str) {
+                if !seen.insert(name.to_ascii_lowercase()) {
+                    issues.push(Issue::new(
+                        "KIT_RESOURCE_DUPLICATE",
+                        vec![
+                            "policies".into(),
+                            "resources".into(),
+                            index.into(),
+                            "name".into(),
+                        ],
+                    ));
+                }
+            }
+        }
+    }
     if issues.is_empty() {
         Ok(config)
     } else {
         Err(issues)
     }
+}
+
+pub(crate) fn is_safe_plans_dir(dir: &str) -> bool {
+    let trimmed = js_trim(dir);
+    !trimmed.is_empty()
+        && trimmed == dir
+        && !dir.starts_with('/')
+        && !dir.ends_with('/')
+        && !dir.contains('\\')
+        && !dir.contains(':')
+        && !has_control(dir)
+        && !placeholder_regex().is_match(dir)
+        && dir
+            .split('/')
+            .all(|part| !part.is_empty() && !matches!(part, "." | ".."))
+}
+
+pub fn migrate_kit_config_v1_to_v2(text: &str, target_version: Option<&str>) -> KitResult<Value> {
+    let mut config = parse_kit_config(text)?;
+    let object = config
+        .as_object_mut()
+        .ok_or_else(|| vec![Issue::new("KIT_SCHEMA_VALIDATION", vec![])])?;
+    if object.get("schema").and_then(Value::as_u64) == Some(1) {
+        object.insert("schema".into(), Value::from(2));
+        object.entry("policies".to_owned()).or_insert_with(|| {
+            serde_json::json!({
+                "push": "owner",
+                "production": "owner",
+                "resources": []
+            })
+        });
+        object
+            .entry("plans".to_owned())
+            .or_insert_with(|| serde_json::json!({ "dir": "plans" }));
+        object
+            .entry("rules".to_owned())
+            .or_insert_with(|| serde_json::json!({ "mode": "full" }));
+        object
+            .entry("activation".to_owned())
+            .or_insert_with(|| Value::String("active".into()));
+    }
+    if let Some(version) = target_version {
+        object.insert("kitVersion".into(), Value::String(version.to_owned()));
+        if let Some(values) = object.get_mut("values").and_then(Value::as_object_mut) {
+            values.insert("kit_version".into(), Value::String(version.to_owned()));
+        }
+    }
+    parse_kit_config(&config.to_string())
 }
 
 fn ownership_key(path: &str, path_case: PathCase) -> String {

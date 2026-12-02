@@ -308,8 +308,11 @@ fn context_packet(
             })
             .into_owned()
     };
-    let known_seeds =
-        config.get("values").is_some() && config["kitVersion"] == manifest()["version"];
+    let known_seeds = config.get("values").is_some()
+        && matches!(
+            config["kitVersion"].as_str(),
+            Some(version) if version == "1.3.0" || Value::String(version.to_owned()) == manifest()["version"]
+        );
     let content_state = if js_trim(project).is_empty()
         || js_trim(context).is_empty()
         || (known_seeds

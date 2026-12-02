@@ -34,6 +34,13 @@ fn metadata(source: &str) -> KitResult<Value> {
 }
 
 pub fn render_template(inputs: &Map<String, Value>) -> KitResult<Vec<RenderedFile>> {
+    render_template_with_derived(inputs, None)
+}
+
+pub(crate) fn render_template_with_derived(
+    inputs: &Map<String, Value>,
+    derived_rules: Option<(String, String)>,
+) -> KitResult<Vec<RenderedFile>> {
     let manifest = metadata("manifest.json")?;
     let definitions = metadata("placeholders.json")?;
     let version = manifest["version"]
@@ -71,6 +78,23 @@ pub fn render_template(inputs: &Map<String, Value>) -> KitResult<Vec<RenderedFil
             )]);
         }
     }
+    let (push_rule, production_rule) = match derived_rules {
+        Some(rules) => rules,
+        None => crate::rules::derive_policy_rules(
+            crate::rules::PushPolicy::Owner,
+            "owner",
+            values
+                .get("owner_title")
+                .map(String::as_str)
+                .unwrap_or("the owner"),
+            values
+                .get("primary_branch")
+                .map(String::as_str)
+                .unwrap_or("main"),
+        )?,
+    };
+    values.insert("push_rule".to_owned(), push_rule);
+    values.insert("production_rule".to_owned(), production_rule);
     let mut rendered = Vec::new();
     let mut total = 0;
     for entry in manifest["files"].as_array().into_iter().flatten() {

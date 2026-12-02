@@ -136,7 +136,7 @@ fn captures_actual_factual_bytes_without_reading_bases_or_reserved_state() {
         .any(|file| file["path"] == "plans/work.md"));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(baseline.config()).unwrap()["schema"],
-        1
+        2
     );
     workspace
         .validate_preservation_binding(&baseline, &ReadControl::default())

@@ -20,17 +20,33 @@ export type KitLock = Readonly<{
   }>[];
 }>;
 
+export type KitResourcePolicy = Readonly<{
+  name: string;
+  slots: number;
+  minFreeMemGb?: number;
+}>;
+
+export type KitPolicies = Readonly<{
+  push: "owner" | "after-release" | "free";
+  production: string;
+  resources?: readonly KitResourcePolicy[];
+}>;
+
 export type KitConfig = Readonly<{
   $schema?: "./kit.schema.json";
   kit: "voktty-workspace-kit";
   kitVersion: string;
-  schema: 1;
+  schema: 1 | 2;
   project: string;
   language: string;
   createdAt: string;
   init: "INIT.md";
   roster?: "team/agents.json";
   values?: KitValues;
+  policies?: KitPolicies;
+  plans?: Readonly<{ dir: string }>;
+  rules?: Readonly<{ mode: "full" | "project-owned" }>;
+  activation?: "pending" | "active";
   capture: Readonly<{
     onSessionEnd: boolean;
     beforeCompaction: boolean;

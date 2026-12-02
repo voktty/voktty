@@ -50,7 +50,10 @@ export type KitValidationCode =
   | "KIT_OWNERSHIP_OVERLAP"
   | "KIT_MESSAGES_DUPLICATE"
   | "KIT_LOCK_PATH_INVALID"
-  | "KIT_LOCK_PATH_DUPLICATE";
+  | "KIT_LOCK_PATH_DUPLICATE"
+  | "KIT_PLANS_DIR_INVALID"
+  | "KIT_RESOURCE_DUPLICATE"
+  | "KIT_SCHEMA_VALIDATION";
 
 type Issue = { code: "custom"; path: (string | number)[]; message: string };
 
@@ -159,8 +162,79 @@ export function parseKitConfig(text: string): KitConfig {
         issues.push(makeIssue("KIT_VALUE_MISMATCH", ["values", key]));
     }
   }
+  if (config.schema === 1) {
+    for (const key of ["policies", "plans", "rules", "activation"] as const) {
+      if (config[key] !== undefined) {
+        issues.push(makeIssue("KIT_SCHEMA_VALIDATION", [key]));
+      }
+    }
+  }
+  if (config.plans && !isSafePlansDir(config.plans.dir)) {
+    issues.push(makeIssue("KIT_PLANS_DIR_INVALID", ["plans", "dir"]));
+  }
+  if (config.policies?.resources) {
+    const seen = new Set<string>();
+    for (const [index, resource] of config.policies.resources.entries()) {
+      const normalized = resource.name.toLowerCase();
+      if (seen.has(normalized)) {
+        issues.push(
+          makeIssue("KIT_RESOURCE_DUPLICATE", [
+            "policies",
+            "resources",
+            index,
+            "name",
+          ]),
+        );
+      }
+      seen.add(normalized);
+    }
+  }
   if (issues.length) throw new z.ZodError(issues);
   return freezeJson(config);
+}
+
+export function isSafePlansDir(dir: string): boolean {
+  const trimmed = dir.trim();
+  return (
+    trimmed.length > 0 &&
+    trimmed === dir &&
+    !dir.startsWith("/") &&
+    !dir.endsWith("/") &&
+    !dir.includes("\\") &&
+    !dir.includes(":") &&
+    !/[\x00-\x1f\x7f]/.test(dir) &&
+    !/\{[a-z][a-z0-9_]*\}/.test(dir) &&
+    dir
+      .split("/")
+      .every((part) => part.length > 0 && part !== "." && part !== "..")
+  );
+}
+
+export function migrateKitConfigV1ToV2(
+  text: string,
+  targetVersion?: string,
+): KitConfig {
+  const config = JSON.parse(JSON.stringify(parseKitConfig(text))) as {
+    schema: 1 | 2;
+    kitVersion: string;
+    values?: Record<string, string>;
+    policies?: KitConfig["policies"];
+    plans?: KitConfig["plans"];
+    rules?: KitConfig["rules"];
+    activation?: KitConfig["activation"];
+  };
+  if (config.schema === 1) {
+    config.schema = 2;
+    config.policies ??= { push: "owner", production: "owner", resources: [] };
+    config.plans ??= { dir: "plans" };
+    config.rules ??= { mode: "full" };
+    config.activation ??= "active";
+  }
+  if (targetVersion !== undefined) {
+    config.kitVersion = targetVersion;
+    if (config.values) config.values.kit_version = targetVersion;
+  }
+  return parseKitConfig(JSON.stringify(config));
 }
 
 export function parseKitLock(text: string): KitLock {

@@ -258,6 +258,21 @@ impl<'a> ProjectMemoryWorkspace<'a> {
         Ok(detected)
     }
 
+    pub fn observe_rule_overlaps(
+        &self,
+        control: &ReadControl,
+    ) -> Result<Vec<voktty_workspace_kit::RuleOverlap>, ReadError> {
+        let _permit = ReadPermit::acquire(control)?;
+        let directory = self.checked_root(control)?;
+        let fact = directory.read_text(&self.root, "AGENTS.md", self.access, control)?;
+        self.checked_root(control)?;
+        control.check()?;
+        Ok(match fact {
+            PathFact::File { text } => voktty_workspace_kit::detect_rule_overlaps(&text),
+            PathFact::Absent | PathFact::Blocked => Vec::new(),
+        })
+    }
+
     pub(crate) fn recovery_artifacts(
         &self,
         control: &ReadControl,

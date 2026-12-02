@@ -474,3 +474,271 @@ fn preview_detects_master_branch_package_scripts_and_agents_path_with_seed_fallb
         "# Add the type check, lint and test commands of this project here."
     );
 }
+
+#[test]
+fn worktree_project_owned_pending_init_and_explicit_activation_preserve_existing_rules() {
+    let base = Fixture::new();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&base.project, &["init", "-q", "-b", "base"]);
+    git(&base.project, &["config", "user.name", "Test"]);
+    git(&base.project, &["config", "user.email", "test@example.com"]);
+    let original_agents = "# Project Rules\nAntes de hacer push a master espera confirmación.\nLa batería de tests usa cerrojo compartido.\n";
+    fs::write(base.project.join("AGENTS.md"), original_agents).unwrap();
+    git(&base.project, &["add", "AGENTS.md"]);
+    git(
+        &base.project,
+        &["commit", "--no-gpg-sign", "-q", "-m", "initial"],
+    );
+
+    let wt_parent = tempfile::tempdir().unwrap();
+    fs::set_permissions(wt_parent.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let wt_dir = wt_parent.path().join("wt-master");
+    git(
+        &base.project,
+        &["worktree", "add", "-b", "master", wt_dir.to_str().unwrap()],
+    );
+
+    let run_cli = |dir: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_voktty-cli"))
+            .current_dir(dir)
+            .env("XDG_DATA_HOME", &base.data)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+
+    let preview = result(&run_cli(
+        &wt_dir,
+        &[
+            "memory",
+            "init",
+            "--project",
+            wt_dir.to_str().unwrap(),
+            "--set",
+            "project_name=ForgeNEX",
+            "--set",
+            "created_at=2026-12-02",
+            "--push-policy",
+            "after-release",
+            "--production-policy",
+            "delegated:deployer",
+            "--rules-mode",
+            "project-owned",
+            "--activation",
+            "pending",
+            "--overlaps",
+            "--preview",
+            "--json",
+        ],
+    ));
+    let overlaps = preview["ruleOverlaps"].as_array().unwrap();
+    assert!(overlaps
+        .iter()
+        .any(|o| o["ruleId"] == "push-approval" && o["agentsLine"] == 2));
+    assert!(overlaps
+        .iter()
+        .any(|o| o["ruleId"] == "heavy-tests" && o["agentsLine"] == 3));
+
+    // Pending activation leaves AGENTS.md completely untouched even on init.
+    let published = result(&run_cli(
+        &wt_dir,
+        &[
+            "memory",
+            "init",
+            "--project",
+            wt_dir.to_str().unwrap(),
+            "--set",
+            "project_name=ForgeNEX",
+            "--set",
+            "created_at=2026-12-02",
+            "--push-policy",
+            "after-release",
+            "--production-policy",
+            "delegated:deployer",
+            "--rules-mode",
+            "project-owned",
+            "--activation",
+            "pending",
+            "--accept-plan",
+            preview["planDigest"].as_str().unwrap(),
+            "--json",
+        ],
+    ));
+    assert!(!published["created"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p == "AGENTS.md"));
+    assert_eq!(
+        fs::read_to_string(wt_dir.join("AGENTS.md")).unwrap(),
+        original_agents
+    );
+
+    let kit: Value =
+        serde_json::from_slice(&fs::read(wt_dir.join(".voktty/kit.json")).unwrap()).unwrap();
+    assert_eq!(kit["schema"], 2);
+    assert_eq!(kit["values"]["primary_branch"], "master");
+    assert_eq!(kit["policies"]["push"], "after-release");
+    assert_eq!(kit["policies"]["production"], "delegated:deployer");
+    assert_eq!(kit["rules"]["mode"], "project-owned");
+    assert_eq!(kit["activation"], "pending");
+
+    let rules = fs::read_to_string(wt_dir.join(".voktty/RULES.md")).unwrap();
+    assert!(rules.contains("../AGENTS.md"));
+    assert!(rules.contains("`master`"));
+    assert!(rules.contains("delegated role `deployer`"));
+    assert!(!rules.contains("Surgical edits over rewrites"));
+
+    // Explicit activation previews and then writes the marker block + switches activation to active.
+    let act_preview = result(&run_cli(
+        &wt_dir,
+        &[
+            "memory",
+            "activate",
+            "--project",
+            wt_dir.to_str().unwrap(),
+            "--preview",
+            "--json",
+        ],
+    ));
+    let activated = result(&run_cli(
+        &wt_dir,
+        &[
+            "memory",
+            "activate",
+            "--project",
+            wt_dir.to_str().unwrap(),
+            "--accept-plan",
+            act_preview["planDigest"].as_str().unwrap(),
+            "--json",
+        ],
+    ));
+    assert_eq!(activated["activation"], "active");
+    let updated_kit: Value =
+        serde_json::from_slice(&fs::read(wt_dir.join(".voktty/kit.json")).unwrap()).unwrap();
+    assert_eq!(updated_kit["activation"], "active");
+    let updated_agents = fs::read_to_string(wt_dir.join("AGENTS.md")).unwrap();
+    assert!(updated_agents.starts_with(original_agents));
+    assert!(updated_agents.contains("<!-- voktty-workspace-kit:start -->"));
+    assert!(wt_dir.join("CLAUDE.md").exists());
+}
+
+#[test]
+fn schema_1_kit_remains_checkable_and_upgrades_to_schema_2_updating_kit_lock() {
+    let f = Fixture::new();
+    let files = render_template(
+        json!({"project_name":"Legacy 1.3","created_at":"2026-10-28"})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    for file in &files {
+        let path = f.project.join(&file.path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, &file.text).unwrap();
+    }
+    // Overwrite kit.json with a strict schema 1 (1.3.0) configuration.
+    let mut legacy_kit: Value = serde_json::from_str(
+        &files
+            .iter()
+            .find(|file| file.path == ".voktty/kit.json")
+            .unwrap()
+            .text,
+    )
+    .unwrap();
+    legacy_kit["schema"] = json!(1);
+    legacy_kit["kitVersion"] = json!("1.3.0");
+    legacy_kit["values"]["kit_version"] = json!("1.3.0");
+    if let Some(obj) = legacy_kit.as_object_mut() {
+        obj.remove("policies");
+        obj.remove("plans");
+        obj.remove("rules");
+        obj.remove("activation");
+    }
+    fs::write(
+        f.project.join(".voktty/kit.json"),
+        serde_json::to_string_pretty(&legacy_kit).unwrap(),
+    )
+    .unwrap();
+
+    // Commit schema 1 kit so memory check can baseline against HEAD cleanly.
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&f.project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", args);
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["add", "-A"]);
+    git(&["commit", "--no-gpg-sign", "-q", "-m", "baseline"]);
+
+    let status_out = Command::new(env!("CARGO_BIN_EXE_voktty-cli"))
+        .current_dir(&f.project)
+        .env("XDG_DATA_HOME", &f.data)
+        .args(["memory", "status", "--project"])
+        .arg(&f.project)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(result(&status_out)["scope"]["state"], "ready");
+
+    let check_out = Command::new(env!("CARGO_BIN_EXE_voktty-cli"))
+        .current_dir(&f.project)
+        .env("XDG_DATA_HOME", &f.data)
+        .args(["memory", "check", "--project"])
+        .arg(&f.project)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(check_out.status.success());
+
+    let upgrade_preview = result(&f.init(&["--upgrade-schema", "--preview"]));
+    let upgraded = result(&f.init(&[
+        "--upgrade-schema",
+        "--accept-plan",
+        upgrade_preview["planDigest"].as_str().unwrap(),
+    ]));
+    let updated_paths = upgraded["updated"].as_array().unwrap();
+    assert!(updated_paths.contains(&json!(".voktty/kit.json")));
+    assert!(updated_paths.contains(&json!(".voktty/kit.lock.json")));
+
+    let upgraded_kit: Value =
+        serde_json::from_slice(&fs::read(f.project.join(".voktty/kit.json")).unwrap()).unwrap();
+    assert_eq!(upgraded_kit["schema"], 2);
+    assert_eq!(upgraded_kit["policies"]["push"], "owner");
+    assert_eq!(upgraded_kit["policies"]["production"], "owner");
+    assert_eq!(upgraded_kit["plans"]["dir"], "plans");
+    assert_eq!(upgraded_kit["rules"]["mode"], "full");
+    assert_eq!(upgraded_kit["activation"], "active");
+
+    let upgraded_lock: Value =
+        serde_json::from_slice(&fs::read(f.project.join(".voktty/kit.lock.json")).unwrap())
+            .unwrap();
+    let expected_version = upgraded_kit["kitVersion"].as_str().unwrap();
+    assert!(upgraded_lock["bases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["path"] == ".voktty/RULES.md" && b["version"] == expected_version));
+}

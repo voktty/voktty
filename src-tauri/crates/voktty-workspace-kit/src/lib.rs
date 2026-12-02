@@ -11,6 +11,7 @@ mod memory;
 mod policy;
 mod preservation;
 mod protected;
+mod rules;
 mod scope;
 mod template;
 mod validation;
@@ -84,6 +85,11 @@ pub use protected::{
     snapshot_memory_protected, MemoryProtectedComparison, MemoryProtectedFile,
     MemoryProtectedSnapshot,
 };
+pub use rules::{
+    activate_kit_config, derive_policy_rules, detect_rule_overlaps, render_project_owned_rules,
+    render_template_with_options, ActivationMode, KitRenderOptions, PushPolicy, ResourcePolicy,
+    RuleOverlap, RulesMode,
+};
 pub use scope::{resolve_memory_scope, MemoryScope};
 pub use template::{render_template, FileKind, RenderedFile};
-pub use validation::{parse_agent_roster, parse_kit_config, PathCase};
+pub use validation::{migrate_kit_config_v1_to_v2, parse_agent_roster, parse_kit_config, PathCase};

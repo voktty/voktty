@@ -105,6 +105,7 @@ impl OwnedProjectInitializationPreview {
             request,
             control,
             InitializationPlacement::Resolved(uuid::Uuid::new_v4().to_string()),
+            voktty_workspace_kit::KitRenderOptions::default(),
         )
     }
 
@@ -114,13 +115,32 @@ impl OwnedProjectInitializationPreview {
         request: ProjectInitializationRequest,
         control: &DiscoveryControl,
     ) -> Result<Self, PublicationError> {
-        Self::prepare_with_placement(request, control, InitializationPlacement::ProjectRoot)
+        Self::prepare_with_placement(
+            request,
+            control,
+            InitializationPlacement::ProjectRoot,
+            voktty_workspace_kit::KitRenderOptions::default(),
+        )
+    }
+
+    pub fn prepare_at_project_root_with_options(
+        request: ProjectInitializationRequest,
+        options: voktty_workspace_kit::KitRenderOptions,
+        control: &DiscoveryControl,
+    ) -> Result<Self, PublicationError> {
+        Self::prepare_with_placement(
+            request,
+            control,
+            InitializationPlacement::ProjectRoot,
+            options,
+        )
     }
 
     fn prepare_with_placement(
         request: ProjectInitializationRequest,
         control: &DiscoveryControl,
         placement: InitializationPlacement,
+        options: voktty_workspace_kit::KitRenderOptions,
     ) -> Result<Self, PublicationError> {
         supported()?;
         control.read_control()?;
@@ -142,7 +162,16 @@ impl OwnedProjectInitializationPreview {
         let source = origin.borrow();
         let target = destination.borrow();
         check_placement_recovery(&placement, &source, &target, control)?;
-        let facts = target.observe_deployment(request.links, &control.read_control()?)?;
+        let effective_links = if options.activation == voktty_workspace_kit::ActivationMode::Pending
+        {
+            RootLinks {
+                agents: false,
+                claude: false,
+            }
+        } else {
+            request.links
+        };
+        let facts = target.observe_deployment(effective_links, &control.read_control()?)?;
         let detected = target.observe_detected_inputs(&control.read_control()?)?;
         let mut inputs = request.inputs;
         if matches!(placement, InitializationPlacement::ProjectRoot) {
@@ -172,7 +201,8 @@ impl OwnedProjectInitializationPreview {
             }
         }
         crate::template_inputs::validate_inputs(&inputs)?;
-        let mut files = render_template(&inputs).map_err(ReadError::Contract)?;
+        let mut files = voktty_workspace_kit::render_template_with_options(&inputs, &options)
+            .map_err(ReadError::Contract)?;
         if let Some(agents_path) = detected.agents_md_path.as_deref() {
             if let Some(tracking) = files
                 .iter_mut()
@@ -210,7 +240,7 @@ impl OwnedProjectInitializationPreview {
             manifest["version"].as_str().expect("manifest version"),
             &files,
             &facts,
-            request.links,
+            effective_links,
         )
         .map_err(ReadError::Contract)?;
         if !prepared.plan.can_publish {
@@ -221,7 +251,7 @@ impl OwnedProjectInitializationPreview {
             destination,
             prepared,
             template_values,
-            links: request.links,
+            links: effective_links,
             placement,
             created_at: Instant::now(),
             transaction: uuid::Uuid::new_v4().to_string(),
