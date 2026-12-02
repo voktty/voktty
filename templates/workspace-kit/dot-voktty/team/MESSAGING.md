@@ -25,9 +25,17 @@ paths, shared resources and UTC update time. For example:
   "task": "T-2: editor retry",
   "paths": ["src/editor/"],
   "resources": [],
+  "resourceSlots": {},
   "updatedAt": "2030-01-01T12:00:00Z"
 }
 ```
+
+Resources configured in `kit.json` (`policies.resources`) can declare multiple
+slots and an optional `minFreeMemGb` threshold (for example `browser` with
+`slots: 2`). Each reservation records the assigned 1-based slot under
+`resourceSlots` (or `<resource>#<slot>`); once all slots are occupied or free
+memory is below `minFreeMemGb`, the next requester is rejected with the
+current slot holders and exact reason instead of silently colliding.
 
 This is a coordination convention, not a permission grant or an implemented
 `voktty lock` command. Use a tool with exclusive file creation; an ordinary
@@ -95,9 +103,15 @@ in the plan or handoff for the next agent.
 
 The recipient reads its inbox at session start and before taking related work.
 After processing a note, move that exact file to its `done/` directory without
-overwriting an existing file or consuming a replacement. The mailbox does not
-wake an agent or promise delivery while it is busy. Runtime messaging may
-supplement the files when available, but it is not a dependency.
+overwriting an existing file or consuming a replacement.
+
+When the active runtime provides direct session messaging (such as Voktty's
+team bus), deliver the note through the runtime immediately AND always write
+the file record in `.voktty/mailbox/<recipient>/inbox/` so nothing is lost
+across idle sessions or restarts. Any optional cron idle-watch (for example a
+`vigia` script) lives outside base templates and stays **disabled by default**,
+because waking sessions starts paid turns and `INIT.md` forbids background cron
+turns without {owner_title}'s instruction.
 
 Mailboxes and locks stay out of Git. Put durable decisions, results and pending
 work in plans or `../continuity/handoffs/` so they survive another clone or machine.

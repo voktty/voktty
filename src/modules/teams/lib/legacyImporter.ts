@@ -67,6 +67,18 @@ export type LegacyAgent = {
   iniciar?: string;
   dueño_de?: string[];
   lee_tambien?: string[];
+  copias?: number | { max?: number; worktree?: boolean };
+  copies?: { max?: number; worktree?: boolean };
+  modelos_tarea?: Record<string, string>;
+  taskModels?: Record<string, string>;
+  mcp_config?: string;
+  mcpConfig?: string;
+  puertos?: number[];
+  ports?: number[];
+  supervised?: boolean;
+  puede_abrir_agentes?: boolean;
+  permisos?: { mode?: "supervised" | "automatic"; canOpenAgents?: boolean };
+  permissions?: { mode?: "supervised" | "automatic"; canOpenAgents?: boolean };
   [key: string]: unknown;
 };
 
@@ -312,6 +324,18 @@ export async function previewLegacyImport(
           "iniciar",
           "dueño_de",
           "lee_tambien",
+          "copias",
+          "copies",
+          "modelos_tarea",
+          "taskModels",
+          "mcp_config",
+          "mcpConfig",
+          "puertos",
+          "ports",
+          "supervised",
+          "puede_abrir_agentes",
+          "permisos",
+          "permissions",
         ].includes(k)
       ) {
         unmapped.push({ agent: name, field: k, value: v });
@@ -453,6 +477,64 @@ export async function previewLegacyImport(
 
     roles[targetRoleRel] = roleContent;
 
+    const rawCopies = agent.copies ?? agent.copias;
+    let copies: AgentDefinition["copies"];
+    if (typeof rawCopies === "number" && Number.isInteger(rawCopies) && rawCopies >= 1) {
+      copies = { max: rawCopies, worktree: true };
+    } else if (
+      rawCopies &&
+      typeof rawCopies === "object" &&
+      typeof rawCopies.max === "number" &&
+      Number.isInteger(rawCopies.max) &&
+      rawCopies.max >= 1
+    ) {
+      copies = { max: rawCopies.max, worktree: rawCopies.worktree ?? true };
+    }
+
+    const rawTaskModels = agent.taskModels ?? agent.modelos_tarea;
+    const taskModels =
+      rawTaskModels && typeof rawTaskModels === "object" && !Array.isArray(rawTaskModels)
+        ? Object.fromEntries(
+            Object.entries(rawTaskModels).filter(
+              ([, v]) => typeof v === "string" && v.trim().length > 0,
+            ),
+          )
+        : undefined;
+
+    const rawMcp = agent.mcpConfig ?? agent.mcp_config;
+    let mcpConfig: string | undefined;
+    if (typeof rawMcp === "string" && rawMcp.trim()) {
+      const normalizedMcp = rawMcp.trim().replace(/\\/g, "/");
+      if (normalizedMcp.startsWith(".voktty/state/") || normalizedMcp.startsWith(".local/")) {
+        mcpConfig = normalizedMcp;
+      } else {
+        mcpConfig = `.voktty/state/mcp-${name}.json`;
+        warnings.push({
+          agent: name,
+          type: "other",
+          detail: `Agent '${name}': relocated mcpConfig '${rawMcp}' outside Git to '${mcpConfig}'`,
+        });
+      }
+    }
+
+    const rawPorts = agent.ports ?? agent.puertos;
+    const ports = Array.isArray(rawPorts)
+      ? rawPorts.filter((p): p is number => typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 65535)
+      : undefined;
+
+    const rawPerms = agent.permissions ?? agent.permisos;
+    const permissions: AgentDefinition["permissions"] =
+      rawPerms || agent.supervised !== undefined || agent.puede_abrir_agentes !== undefined
+        ? {
+            mode:
+              rawPerms?.mode ??
+              (agent.supervised === false ? "automatic" : isOrchestrator ? "automatic" : "supervised"),
+            ...(rawPerms?.canOpenAgents !== undefined || agent.puede_abrir_agentes !== undefined || isOrchestrator
+              ? { canOpenAgents: rawPerms?.canOpenAgents ?? agent.puede_abrir_agentes ?? isOrchestrator }
+              : {}),
+          }
+        : undefined;
+
     const agentDef: AgentDefinition = {
       name,
       role: targetRoleRel,
@@ -460,14 +542,19 @@ export async function previewLegacyImport(
       runtime,
       ...(workdir ? { workdir } : {}),
       ...(validOwns.length > 0 ? { owns: validOwns } : {}),
-      ...(validReads.length > 0 ? { reads: validReads } : {}),
+      reads: validReads,
+      ...(permissions ? { permissions } : {}),
+      ...(copies ? { copies } : {}),
+      ...(taskModels && Object.keys(taskModels).length > 0 ? { taskModels } : {}),
+      ...(mcpConfig ? { mcpConfig } : {}),
+      ...(ports && ports.length > 0 ? { ports } : {}),
     };
 
     mappedAgents.push(agentDef);
   }
 
   const roster: AgentRoster = {
-    $schema: "./team.schema.json",
+    $schema: "./agents.schema.json",
     version: 1,
     defaults: {
       runtime: {

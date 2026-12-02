@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:voktty:workspace-kit:agents:1",
-  "title": "Voktty Workspace Kit agent roster",
-  "description": "Who the agents of a project are, which runtime and host each one uses and which folders each one owns. Shared through Git and edited from Voktty's agent board. Runtime-neutral: each adapter maps these fields to its own command line or session API. Session ids and live state are per machine and never stored here.",
+  "$id": "urn:voktty:agent-roster:1",
+  "title": "Voktty Workspace Kit unified agent roster",
+  "description": "Unified contract for project agent teams: roles, runtimes, hosts, permissions, worktree copies, task models, off-Git MCP configs and ports. Shared through Git while machine-local state, locks, mailbox notes and MCP secrets stay out of Git.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "agents"],
@@ -16,8 +16,15 @@
         "runtime": { "$ref": "#/$defs/runtime" },
         "host": { "$ref": "#/$defs/host" },
         "session": { "$ref": "#/$defs/sessionPolicy" },
-        "workspace": { "$ref": "#/$defs/workspacePolicy" }
+        "workspace": { "$ref": "#/$defs/workspacePolicy" },
+        "permissions": { "$ref": "#/$defs/permissions" }
       }
+    },
+    "forbiddenModels": {
+      "description": "Legacy alias for policies.forbiddenModels.",
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": "string", "minLength": 1, "maxLength": 128 }
     },
     "policies": {
       "type": "object",
@@ -56,7 +63,24 @@
   "$defs": {
     "slug": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["supervised", "automatic"] },
+        "canOpenAgents": { "type": "boolean" }
+      }
+    },
+    "copies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max", "worktree"],
+      "properties": {
+        "max": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "worktree": { "type": "boolean" }
+      }
     },
     "projectPath": {
       "description": "Path relative to the project root, with forward slashes. No '..' segments, no absolute paths. A trailing '/' marks a folder.",
@@ -153,8 +177,30 @@
         },
         "reads": {
           "type": "array",
+          "default": [],
           "maxItems": 16,
           "items": { "$ref": "#/$defs/readPath" }
+        },
+        "permissions": { "$ref": "#/$defs/permissions" },
+        "copies": { "$ref": "#/$defs/copies" },
+        "taskModels": {
+          "description": "Optional per-task model overrides (task kind -> model id).",
+          "type": "object",
+          "maxProperties": 32,
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "mcpConfig": {
+          "description": "Per-agent MCP config path kept strictly outside Git (under .voktty/state/ or .local/).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "ports": {
+          "description": "Reserved local service ports allocated to this agent.",
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 1024, "maximum": 65535 }
         }
       }
     }

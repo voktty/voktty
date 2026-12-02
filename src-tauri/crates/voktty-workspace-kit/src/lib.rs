@@ -48,9 +48,10 @@ pub use context::{
     InstructionFingerprint, InstructionRecord, MemoryContextPacket, MemoryContextResult,
 };
 pub use coordination::{
-    check_reservation_conflict, normalize_reservation_path, parse_mailbox_note,
-    parse_work_reservation, paths_overlap, validate_note, validate_reservation, ClaimsGuard,
-    MailboxNote, NoteKind, ReservationConflict, WorkReservation,
+    acquire_resource_slots, check_reservation_conflict, normalize_reservation_path,
+    parse_mailbox_note, parse_slotted_reservation, parse_work_reservation, paths_overlap,
+    validate_note, validate_reservation, ClaimsGuard, DetailedReservationConflict, MailboxNote,
+    NoteKind, ReservationConflict, ResourceSlotAssignment, SlottedWorkReservation, WorkReservation,
 };
 pub use deployment::{
     plan_deployment, DeploymentAction, DeploymentEntry, DeploymentPlan, DeploymentReason, PathFact,

@@ -483,16 +483,22 @@ Remote native approval and host-mapping keys combine the saved connection with t
 
 #### Roster contract (`.voktty/team/agents.json`)
 
-The team roster conforms to schema `urn:voktty:agent-roster:1` and defines the declarative capabilities of the workspace team:
-- `defaults`: optional fallback runtime settings (adapter, model, reasoning effort) and host target (`local` or `ssh:<alias>`).
-- `forbiddenModels`: global model blacklist enforced at launch and override time; an agent configured with or requested to use a forbidden model is refused before opening.
+The team roster conforms to unified schema `urn:voktty:agent-roster:1` (`./agents.schema.json`) and defines the declarative capabilities of the workspace team:
+- `defaults`: optional fallback runtime settings (adapter, model, reasoning effort), host target (`local` or `ssh:<alias>`), and default `permissions`.
+- `forbiddenModels` / `policies.forbiddenModels`: global model blacklist enforced at launch and override time; an agent configured with or requested to use a forbidden model stops before working.
+- `policies.resources` (declared in `.voktty/kit.json`): multi-slot resource limits with optional free-memory guards (e.g. `minFreeMemGb`), assigning explicit numbered slots (`1..N`) to concurrent agents.
 - `agents`: array of agent definitions:
   - `name`: unique identifier (letters, digits, dashes, underscores). Copies use `<name>-<n>`.
-  - `role`: relative path to a role Markdown file under `.voktty/team/roles/` containing specialized instructions.
+  - `role`: relative path to a role Markdown file under `.voktty/team/roles/` (with `roles/orchestrator.md` documenting coordinator self-succession handoff).
   - `start`: launch mode (`on-demand` or `always`).
   - `host`: execution target (`local` or `ssh:<alias>`).
-  - `runtime`: provider adapter (`claude-code`, `codex`, `antigravity`, `opencode`, `cursor`, `grok`, `pi`, `hermes`, `generic`), model identifier, reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`), and optional command string.
+  - `runtime`: provider adapter (`claude-code`, `codex`, `antigravity`, `opencode`, `cursor`, `grok`, `pi`, `hermes`, `generic`), model identifier, reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`), and optional command string (`generic` only).
   - `permissions`: supervisor mode (`supervised` or `automatic`) and `canOpenAgents` boolean flag.
+  - `copies`: `{ max, worktree }` bounding concurrent copies (`<name>-<n>`) and isolated Git worktree usage.
+  - `taskModels`: optional task-to-model overrides (subject to `forbiddenModels`).
+  - `mcpConfig`: optional relative path strictly outside Git under `.voktty/state/` or `.local/` so credentials and machine-local MCP config stay uncommitted.
+  - `ports`: optional list of reserved TCP ports validated to be unique across agents in the roster.
+  - `owns` / `reads`: exclusive writable paths (`owns`, non-overlapping across agents) and readable context paths (`reads`, defaults to `[]`).
 
 #### Operational state (`.voktty/state/agents.json`)
 
@@ -516,7 +522,8 @@ The control plane connects orchestrator agents and the bundled CLI (`voktty agen
 - **Ephemeral token authentication**: Every launched agent receives a cryptographically generated `VOKTTY_AGENT_TOKEN`. The token is held in-memory and validated natively by the control bridge. Tokens are strictly ephemeral: never saved to disk, team state, log streams, process arguments, or SSH transports.
 - **Supervisor mode enforcement**: Agents designated as `supervised` in the roster cannot be relaxed to `automatic` by subordinate calls or orchestrators; callers can only enforce stricter supervision.
 - **Rate limiting and recursion mitigation**: Inter-agent message exchanges are capped at 30 messages per minute. Each message decrements a hop counter (default 8) to prevent autonomous ping-pong loops.
-- **Git worktree isolation**: Agent copies (`<agent>-<n>`) run in dedicated Git worktrees located outside the repository root (`<parent>/<repo>-worktrees/<repo>-<agent>-<n>`). Rust validates that target worktree paths exist and are registered worktrees of the current repository before launch. Remote workspaces reject worktree copies.
+- **Git worktree isolation**: Agent copies (`<agent>-<n>`) run in dedicated Git worktrees located outside the repository root (`<parent>/<repo>-worktrees/<repo>-<agent>-<n>`). Rust validates that target worktree paths exist and are registered worktrees of the current repository before launch. Remote SSH workspaces continue to reject worktree copies unless `[Q-3]` remote worktree hardening is explicitly authorized and implemented.
+- **Runtime-first and mailbox messaging**: Team bus messages deliver into live agent sessions via Harness control bridges when active and always record a diagnostic JSON note under `.voktty/mailbox/<to>/inbox/`. Mailboxes remain read-only/diagnostic for delivery attribution (`S1`); verdicts and status transitions come strictly from authenticated live team RPC channels (`S3`).
 - **Native storage isolation**: Host mappings (`app_data_dir/team_hosts.json`) and command approvals (`app_data_dir/team_generic_approvals.json`) reside exclusively in desktop native storage outside workspace and Git boundaries. Workspace-forged `hosts.json` files concede zero authority.
 - **Atomic persistence and process Mutex**: Read-modify-write cycles in native stores execute under process-wide Mutex locks (`HOSTS_MUTEX`, `APPROVALS_MUTEX`) and atomic temporary-file replacement (`tempfile::NamedTempFile` + sync + persist). Corrupt JSON stores abort with explicit errors and are never overwritten in silence.
 - **Remote SSH host safety**: Host mappings require an explicit connection profile and a mandatory POSIX remote project path; the server root directory (`/`) is strictly prohibited. Turn-based message delivery operates via interactive PTY sessions. Remote mailbox files (`MESSAGING.md`) are strictly diagnostic and read-only; disk files never determine agent status or verdicts.

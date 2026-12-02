@@ -479,3 +479,81 @@ fn abandoned_and_corrupted_reservation_recovery_unblocks_subsequent_claims() {
     assert!(path.exists());
     release_reservation(root, "T-fresh", "owner-recovered-1").unwrap();
 }
+
+#[test]
+fn slotted_locks_allow_configured_resource_slots_from_kit_json_and_explain_exhaustion() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join(".voktty")).unwrap();
+    let files = voktty_workspace_kit::render_template_with_options(
+        serde_json::json!({
+            "project_name": "SlottedFixture",
+            "language": "en",
+            "created_at": "2026-12-02"
+        })
+        .as_object()
+        .unwrap(),
+        &voktty_workspace_kit::KitRenderOptions {
+            resources: vec![voktty_workspace_kit::ResourcePolicy {
+                name: "browser".into(),
+                slots: 2,
+                min_free_mem_gb: Some(4.0),
+            }],
+            ..voktty_workspace_kit::KitRenderOptions::default()
+        },
+    )
+    .unwrap();
+    let kit_json = files.into_iter().find(|f| f.path == ".voktty/kit.json").unwrap();
+    fs::write(root.join(".voktty/kit.json"), kit_json.text).unwrap();
+
+    let res1 = WorkReservation {
+        agent: "panel-crm".into(),
+        owner: "panel-1".into(),
+        task: "T-10: ui tests".into(),
+        paths: vec!["panel/".into()],
+        resources: vec!["browser".into()],
+        updated_at: "2030-01-01T12:00:00Z".into(),
+    };
+    let out1 = voktty_memory_local::acquire_slotted_reservation(root, "slot-1", &res1, Some(8.0)).unwrap();
+    assert_eq!(out1.assignments[0].slot, 1);
+
+    let res2 = WorkReservation {
+        agent: "web".into(),
+        owner: "web-1".into(),
+        task: "T-11: landing tests".into(),
+        paths: vec!["servicios/web/".into()],
+        resources: vec!["browser".into()],
+        updated_at: "2030-01-01T12:01:00Z".into(),
+    };
+    let out2 = voktty_memory_local::acquire_slotted_reservation(root, "slot-2", &res2, Some(8.0)).unwrap();
+    assert_eq!(out2.assignments[0].slot, 2);
+
+    let res3 = WorkReservation {
+        agent: "nodo".into(),
+        owner: "nodo-1".into(),
+        task: "T-12: overflow".into(),
+        paths: vec!["core/".into()],
+        resources: vec!["browser".into()],
+        updated_at: "2030-01-01T12:02:00Z".into(),
+    };
+    let err = voktty_memory_local::acquire_slotted_reservation(root, "slot-3", &res3, Some(8.0)).unwrap_err();
+    match err {
+        CoordinationError::DetailedConflict(boxed) => match *boxed {
+            voktty_memory_local::DetailedReservationConflict::Resource {
+                resource,
+                slots_total,
+                holders,
+                reason,
+                ..
+            } => {
+                assert_eq!(resource, "browser");
+                assert_eq!(slots_total, 2);
+                assert_eq!(holders, vec!["panel-crm", "web"]);
+                assert!(reason.contains("slot 1: panel-crm"));
+                assert!(reason.contains("slot 2: web"));
+            }
+            other => panic!("unexpected conflict variant: {other:?}"),
+        },
+        other => panic!("unexpected conflict: {other:?}"),
+    }
+}

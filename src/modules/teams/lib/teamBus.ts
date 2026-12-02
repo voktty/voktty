@@ -334,21 +334,29 @@ export async function sendMessage(
       }
     }
 
+    let mailboxRoot = projectPath;
     const targetHost = targetAgent?.host ?? targetDef.host ?? roster.defaults?.host;
     if (projectPath.startsWith("remote://") || targetHost?.startsWith("ssh:")) {
       try {
         const resolved = await resolveHostForAgent(targetDef, roster, projectPath);
         if (resolved.kind === "ssh") {
-          // S2: Mailbox copy in exact MESSAGING.md format.
-          // S1: Mailbox write is NEVER proof of delivery; delivery is strictly live session.
-          await writeRemoteMailboxMessage(resolved.sessionCwd, to, {
-            from: message.from,
-            to: message.to,
-            kind: message.kind,
-            text: message.text,
-            sentAt: message.timestamp,
-          });
+          mailboxRoot = resolved.sessionCwd;
         }
+      } catch {
+        // Best-effort remote host resolution; falls back to projectPath when appropriate
+      }
+    }
+    // Always write a structured mailbox copy in exact MESSAGING.md format for local and remote targets.
+    // S1: Mailbox write is NEVER proof of live delivery; delivery remains strictly live runtime session.
+    if (mailboxRoot) {
+      try {
+        await writeRemoteMailboxMessage(mailboxRoot, to, {
+          from: message.from,
+          to: message.to,
+          kind: message.kind,
+          text: message.text,
+          sentAt: message.timestamp,
+        });
       } catch {
         // Mailbox deposit best-effort
       }

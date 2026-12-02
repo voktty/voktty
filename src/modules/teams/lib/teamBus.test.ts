@@ -1067,4 +1067,72 @@ describe("teamBus", () => {
     expect(state.agents.developer.lastVerdict).toBeUndefined();
     expect(state.agents.developer.status).toBe("working");
   });
+
+  it("delivers via runtime when live and always writes a mailbox note in MESSAGING.md format", async () => {
+    const writtenFiles = new Map<string, string>();
+    const teamStateJson = JSON.stringify({
+      $schema: "urn:voktty:team-state:1",
+      version: 1,
+      updatedAt: "",
+      agents: {
+        orchestrator: { sessionId: "s_orch", status: "idle" },
+        developer: { sessionId: "s_dev", status: "idle" },
+      },
+    });
+    const busJson = JSON.stringify({ version: 1, updatedAt: "", messages: [] });
+
+    vi.mocked(readTextFile).mockImplementation(async (filePath: string) => {
+      if (filePath.includes("/team/agents.json")) return dummyRoster;
+      if (filePath.endsWith("bus.json")) return writtenFiles.get(filePath) ?? busJson;
+      if (filePath.endsWith("/state/agents.json")) return teamStateJson;
+      return "";
+    });
+    vi.mocked(writeTextFile).mockImplementation(
+      async (filePath: string, content: string) => {
+        writtenFiles.set(filePath, content);
+      },
+    );
+    vi.mocked(getHarnessSessionSnapshot).mockImplementation((sessionId: string) => ({
+      id: sessionId,
+      state: "idle",
+      pendingApproval: false,
+    }) as any);
+
+    const taskMsg = await sendMessage({
+      projectPath: "/project",
+      from: "orchestrator",
+      to: "developer",
+      kind: "task",
+      text: "Run fix and report verdict.",
+    });
+
+    const verdictMsg = await sendMessage({
+      projectPath: "/project",
+      from: "developer",
+      to: "orchestrator",
+      kind: "verdict",
+      text: "Suite green after fix.",
+      replyTo: taskMsg.id,
+    });
+
+    expect(verdictMsg.delivered).toBe(true);
+    expect(sendHarnessSessionMessage).toHaveBeenCalledWith(
+      "s_orch",
+      expect.stringContaining("Suite green after fix."),
+    );
+
+    const mailboxEntry = [...writtenFiles.entries()].find(([k]) =>
+      k.includes("/.voktty/mailbox/orchestrator/inbox/"),
+    );
+    expect(mailboxEntry).toBeDefined();
+    expect(mailboxEntry?.[0].endsWith(".json")).toBe(true);
+    const payload = JSON.parse(mailboxEntry?.[1] ?? "{}");
+    expect(payload).toMatchObject({
+      from: "developer",
+      to: "orchestrator",
+      kind: "verdict",
+      text: "Suite green after fix.",
+    });
+    expect(typeof payload.sentAt).toBe("string");
+  });
 });

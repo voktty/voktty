@@ -80,17 +80,17 @@
         {
           "path": ".voktty/team/agents.schema.json",
           "kind": "base",
-          "sha256": "9d5ee842d3d3be5a21fc8d34d7e6fa963b811dbf98663c227b4f42ff193213ce"
+          "sha256": "8b85a22a56ce90bd25a13592fa70719fa48d5505977a2563c94a87bfc470831d"
         },
         {
           "path": ".voktty/team/MESSAGING.md",
           "kind": "base",
-          "sha256": "e12f58c4e2e5e2302e39a2d1c23905321a4bca2890db1ba593d2110c9c06b916"
+          "sha256": "7202f3c76e58f4a960c63076be84eda5eeee0f3b6604d29a92414f3d8ff7f87d"
         },
         {
           "path": ".voktty/team/roles/orchestrator.md",
           "kind": "base",
-          "sha256": "0f6aaddefc62b24d3494dcf61053585d17d3f32dcfb5a6b4d681ce481aba7010"
+          "sha256": "59f62a0d168878fedc6d4272d25d9f9dce4e56260181b100755817eda66f67a1"
         },
         {
           "path": ".voktty/team/roles/developer.md",
@@ -287,17 +287,17 @@
         {
           "path": ".voktty/team/agents.schema.json",
           "kind": "base",
-          "sha256": "9d5ee842d3d3be5a21fc8d34d7e6fa963b811dbf98663c227b4f42ff193213ce"
+          "sha256": "8b85a22a56ce90bd25a13592fa70719fa48d5505977a2563c94a87bfc470831d"
         },
         {
           "path": ".voktty/team/MESSAGING.md",
           "kind": "base",
-          "sha256": "e12f58c4e2e5e2302e39a2d1c23905321a4bca2890db1ba593d2110c9c06b916"
+          "sha256": "7202f3c76e58f4a960c63076be84eda5eeee0f3b6604d29a92414f3d8ff7f87d"
         },
         {
           "path": ".voktty/team/roles/orchestrator.md",
           "kind": "base",
-          "sha256": "0f6aaddefc62b24d3494dcf61053585d17d3f32dcfb5a6b4d681ce481aba7010"
+          "sha256": "59f62a0d168878fedc6d4272d25d9f9dce4e56260181b100755817eda66f67a1"
         },
         {
           "path": ".voktty/team/roles/developer.md",

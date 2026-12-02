@@ -1,5 +1,6 @@
-use crate::{Issue, KitResult};
+use crate::{Issue, KitResult, ResourcePolicy};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +39,230 @@ pub struct MailboxNote {
     pub kind: NoteKind,
     pub text: String,
     pub sent_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlottedWorkReservation {
+    #[serde(flatten)]
+    pub reservation: WorkReservation,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resource_slots: BTreeMap<String, u32>,
+}
+
+impl From<WorkReservation> for SlottedWorkReservation {
+    fn from(reservation: WorkReservation) -> Self {
+        Self {
+            reservation,
+            resource_slots: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceSlotAssignment {
+    pub resource: String,
+    pub slot: u32,
+    pub slots_total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DetailedReservationConflict {
+    Resource {
+        resource: String,
+        slots_total: u32,
+        slots_occupied: u32,
+        occupied_slots: Vec<u32>,
+        holders: Vec<String>,
+        holder_owner: String,
+        reason: String,
+    },
+    InsufficientFreeMemory {
+        resource: String,
+        required_gb: u32,
+        available_gb: u32,
+        reason: String,
+    },
+    Path {
+        existing_path: String,
+        candidate_path: String,
+        holder_agent: String,
+        holder_owner: String,
+        reason: String,
+    },
+}
+
+fn resource_base_and_slot(raw: &str) -> (&str, Option<u32>) {
+    let trimmed = raw.trim();
+    if let Some((base, slot_str)) = trimmed.rsplit_once('#') {
+        if let Ok(slot) = slot_str.parse::<u32>() {
+            if slot >= 1 {
+                return (base.trim(), Some(slot));
+            }
+        }
+    }
+    (trimmed, None)
+}
+
+pub fn acquire_resource_slots(
+    existing: &[SlottedWorkReservation],
+    candidate: &mut SlottedWorkReservation,
+    policies: &[ResourcePolicy],
+    free_mem_gb: Option<f64>,
+) -> Result<Vec<ResourceSlotAssignment>, Box<DetailedReservationConflict>> {
+    for current in existing {
+        if current.reservation.owner == candidate.reservation.owner {
+            continue;
+        }
+        for cand_path in &candidate.reservation.paths {
+            for curr_path in &current.reservation.paths {
+                if paths_overlap(cand_path, curr_path) {
+                    return Err(Box::new(DetailedReservationConflict::Path {
+                        existing_path: curr_path.clone(),
+                        candidate_path: cand_path.clone(),
+                        holder_agent: current.reservation.agent.clone(),
+                        holder_owner: current.reservation.owner.clone(),
+                        reason: format!(
+                            "path '{}' overlaps '{}' held by {}",
+                            cand_path, curr_path, current.reservation.agent
+                        ),
+                    }));
+                }
+            }
+        }
+    }
+
+    let mut assignments = Vec::new();
+    let mut assigned_slots = BTreeMap::new();
+
+    for cand_raw in &candidate.reservation.resources {
+        let (cand_base, requested_slot) = resource_base_and_slot(cand_raw);
+        if cand_base.is_empty() {
+            continue;
+        }
+        let policy = policies
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(cand_base));
+        let slots_total = u32::from(policy.map(|p| p.slots.max(1)).unwrap_or(1));
+
+        if let (Some(req_gb), Some(avail)) = (policy.and_then(|p| p.min_free_mem_gb), free_mem_gb) {
+            if avail < req_gb {
+                let req_u32 = req_gb.ceil().max(0.0) as u32;
+                let avail_floor = avail.max(0.0).floor() as u32;
+                return Err(Box::new(DetailedReservationConflict::InsufficientFreeMemory {
+                    resource: cand_base.to_owned(),
+                    required_gb: req_u32,
+                    available_gb: avail_floor,
+                    reason: format!(
+                        "resource '{cand_base}' requires at least {req_gb} GB free memory (only {avail_floor} GB available)"
+                    ),
+                }));
+            }
+        }
+
+        let mut used: BTreeMap<u32, (String, String)> = BTreeMap::new();
+        let mut unslotted_holders: Vec<(String, String)> = Vec::new();
+
+        for current in existing {
+            if current.reservation.owner == candidate.reservation.owner {
+                continue;
+            }
+            let matching_res = current.reservation.resources.iter().find_map(|r| {
+                let (base, slot_opt) = resource_base_and_slot(r);
+                base.eq_ignore_ascii_case(cand_base).then_some(slot_opt)
+            });
+            let Some(inline_slot) = matching_res else {
+                continue;
+            };
+            let explicit = current
+                .resource_slots
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(cand_base))
+                .map(|(_, v)| *v)
+                .or(inline_slot);
+            if let Some(slot) = explicit {
+                if (1..=slots_total).contains(&slot) && !used.contains_key(&slot) {
+                    used.insert(
+                        slot,
+                        (
+                            current.reservation.agent.clone(),
+                            current.reservation.owner.clone(),
+                        ),
+                    );
+                    continue;
+                }
+            }
+            unslotted_holders.push((
+                current.reservation.agent.clone(),
+                current.reservation.owner.clone(),
+            ));
+        }
+
+        for holder in unslotted_holders {
+            if let Some(free) = (1..=slots_total).find(|s| !used.contains_key(s)) {
+                used.insert(free, holder);
+            }
+        }
+
+        let chosen = if let Some(req) = requested_slot {
+            if req <= slots_total && !used.contains_key(&req) {
+                Some(req)
+            } else {
+                None
+            }
+        } else {
+            (1..=slots_total).find(|s| !used.contains_key(s))
+        };
+
+        let Some(slot) = chosen else {
+            let occupied_slots: Vec<u32> = used.keys().copied().collect();
+            let mut holders = Vec::new();
+            let mut owner_ref = String::new();
+            let mut slot_descriptions = Vec::new();
+            for (s, (agent, owner)) in &used {
+                if owner_ref.is_empty() {
+                    owner_ref = owner.clone();
+                }
+                holders.push(agent.clone());
+                slot_descriptions.push(format!("slot {s}: {agent}"));
+            }
+            let reason = format!(
+                "all {slots_total} slot(s) of resource '{cand_base}' are occupied ({})",
+                slot_descriptions.join(", ")
+            );
+            return Err(Box::new(DetailedReservationConflict::Resource {
+                resource: cand_base.to_owned(),
+                slots_total,
+                slots_occupied: occupied_slots.len() as u32,
+                occupied_slots,
+                holders,
+                holder_owner: owner_ref,
+                reason,
+            }));
+        };
+
+        assigned_slots.insert(cand_base.to_owned(), slot);
+        assignments.push(ResourceSlotAssignment {
+            resource: cand_base.to_owned(),
+            slot,
+            slots_total,
+        });
+    }
+
+    candidate.resource_slots.extend(assigned_slots);
+    Ok(assignments)
+}
+
+pub fn parse_slotted_reservation(text: &str) -> KitResult<SlottedWorkReservation> {
+    if text.len() > 64 * 1024 {
+        return Err(vec![Issue::new("COORDINATION_DOCUMENT_TOO_LARGE", vec![])]);
+    }
+    let res: SlottedWorkReservation = serde_json::from_str(text)
+        .map_err(|_| vec![Issue::new("COORDINATION_JSON_PARSE_FAILED", vec![])])?;
+    validate_reservation(&res.reservation)?;
+    Ok(res)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,5 +585,94 @@ mod tests {
         assert_eq!(note.from, "developer-a");
         assert_eq!(note.to, "developer-b");
         assert_eq!(note.kind, NoteKind::Verdict);
+    }
+
+    #[test]
+    fn multi_slot_resources_assign_slots_and_explain_exhaustion_and_memory_limits() {
+        let policies = vec![ResourcePolicy {
+            name: "browser".into(),
+            slots: 2,
+            min_free_mem_gb: Some(4.0),
+        }];
+        let mut existing: Vec<SlottedWorkReservation> = Vec::new();
+
+        let mut cand1 = SlottedWorkReservation::from(WorkReservation {
+            agent: "panel-crm".into(),
+            owner: "owner-1".into(),
+            task: "T-10: ui suite".into(),
+            paths: vec!["panel/".into()],
+            resources: vec!["browser".into()],
+            updated_at: "2030-01-01T12:00:00Z".into(),
+        });
+        let assigned1 = acquire_resource_slots(&existing, &mut cand1, &policies, Some(8.0)).unwrap();
+        assert_eq!(assigned1[0].slot, 1);
+        assert_eq!(cand1.resource_slots.get("browser"), Some(&1));
+        existing.push(cand1);
+
+        let mut cand2 = SlottedWorkReservation::from(WorkReservation {
+            agent: "web".into(),
+            owner: "owner-2".into(),
+            task: "T-11: landing check".into(),
+            paths: vec!["servicios/web/".into()],
+            resources: vec!["browser".into()],
+            updated_at: "2030-01-01T12:01:00Z".into(),
+        });
+        let assigned2 = acquire_resource_slots(&existing, &mut cand2, &policies, Some(6.0)).unwrap();
+        assert_eq!(assigned2[0].slot, 2);
+        assert_eq!(cand2.resource_slots.get("browser"), Some(&2));
+        existing.push(cand2);
+
+        let mut cand3 = SlottedWorkReservation::from(WorkReservation {
+            agent: "nodo".into(),
+            owner: "owner-3".into(),
+            task: "T-12: extra browser".into(),
+            paths: vec!["core/".into()],
+            resources: vec!["browser".into()],
+            updated_at: "2030-01-01T12:02:00Z".into(),
+        });
+        let err = acquire_resource_slots(&existing, &mut cand3, &policies, Some(6.0)).unwrap_err();
+        match *err {
+            DetailedReservationConflict::Resource {
+                resource,
+                slots_total,
+                slots_occupied,
+                occupied_slots,
+                holders,
+                reason,
+                ..
+            } => {
+                assert_eq!(resource, "browser");
+                assert_eq!(slots_total, 2);
+                assert_eq!(slots_occupied, 2);
+                assert_eq!(occupied_slots, vec![1, 2]);
+                assert_eq!(holders, vec!["panel-crm", "web"]);
+                assert!(reason.contains("all 2 slot(s) of resource 'browser' are occupied"));
+                assert!(reason.contains("slot 1: panel-crm"));
+                assert!(reason.contains("slot 2: web"));
+            }
+            other => panic!("unexpected conflict variant: {other:?}"),
+        }
+
+        // Memory floor check rejects before granting slot 2 when free RAM is below minFreeMemGb.
+        let low_mem_existing = vec![existing[0].clone()];
+        let mut cand_low_mem = SlottedWorkReservation::from(WorkReservation {
+            agent: "web".into(),
+            owner: "owner-2".into(),
+            task: "T-11: landing check".into(),
+            paths: vec!["servicios/web/".into()],
+            resources: vec!["browser".into()],
+            updated_at: "2030-01-01T12:01:00Z".into(),
+        });
+        let mem_err =
+            acquire_resource_slots(&low_mem_existing, &mut cand_low_mem, &policies, Some(2.0))
+                .unwrap_err();
+        assert!(matches!(
+            *mem_err,
+            DetailedReservationConflict::InsufficientFreeMemory {
+                required_gb: 4,
+                available_gb: 2,
+                ..
+            }
+        ));
     }
 }

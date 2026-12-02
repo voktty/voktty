@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  acquireResourceSlots,
   checkReservationConflict,
   normalizeReservationPath,
   parseMailboxNote,
@@ -160,5 +161,70 @@ describe("workspace-kit coordination", () => {
         }),
       ),
     ).toThrow();
+  });
+
+  it("handles multi-slot resource acquisition and reports exhaustion reasons", () => {
+    const policies = [{ name: "browser", slots: 2, minFreeMemGb: 4 }];
+    const existing: WorkReservation[] = [];
+
+    const res1 = acquireResourceSlots(
+      existing,
+      {
+        agent: "panel-crm",
+        owner: "owner-1",
+        task: "T-10: ui suite",
+        paths: ["panel/"],
+        resources: ["browser"],
+        updatedAt: "2030-01-01T12:00:00Z",
+      },
+      policies,
+      8,
+    );
+    expect(res1.ok).toBe(true);
+    if (!res1.ok) return;
+    expect(res1.assignments[0].slot).toBe(1);
+    existing.push(res1.reservation);
+
+    const res2 = acquireResourceSlots(
+      existing,
+      {
+        agent: "web",
+        owner: "owner-2",
+        task: "T-11: landing check",
+        paths: ["servicios/web/"],
+        resources: ["browser"],
+        updatedAt: "2030-01-01T12:01:00Z",
+      },
+      policies,
+      6,
+    );
+    expect(res2.ok).toBe(true);
+    if (!res2.ok) return;
+    expect(res2.assignments[0].slot).toBe(2);
+    existing.push(res2.reservation);
+
+    const res3 = acquireResourceSlots(
+      existing,
+      {
+        agent: "nodo",
+        owner: "owner-3",
+        task: "T-12: extra browser",
+        paths: ["core/"],
+        resources: ["browser"],
+        updatedAt: "2030-01-01T12:02:00Z",
+      },
+      policies,
+      6,
+    );
+    expect(res3.ok).toBe(false);
+    if (res3.ok) return;
+    expect(res3.conflict.kind).toBe("resource");
+    if (res3.conflict.kind === "resource") {
+      expect(res3.conflict.slotsTotal).toBe(2);
+      expect(res3.conflict.occupiedSlots).toEqual([1, 2]);
+      expect(res3.conflict.holders).toEqual(["panel-crm", "web"]);
+      expect(res3.conflict.reason).toContain("slot 1: panel-crm");
+      expect(res3.conflict.reason).toContain("slot 2: web");
+    }
   });
 });

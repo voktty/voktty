@@ -25,6 +25,7 @@ import {
   resolveSafeTeamPath,
 } from "./legacyImporter";
 import { validateRoster } from "./rosterValidation";
+import { parseAgentRoster } from "@/modules/workspace-kit/lib/validation";
 import { dispatchAgentMethod } from "./agentControlBridge";
 import {
   clearLiveAgentRegistry,
@@ -758,6 +759,73 @@ describe("legacyImporter", () => {
       expect(waitNodo2Res.verdict).toBe("Worktree isolation confirmed.");
 
       // Clean up test temp dir
+      fs.rmSync(testProjectDir, { recursive: true, force: true });
+    });
+
+    it("imports unified roster fields (copies, taskModels, mcpConfig off-Git, ports, reads) matching kit parser", async () => {
+      const testProjectDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "voktty_unified_import_"),
+      );
+      const sessionsDir = path.join(testProjectDir, "PROMPTS", "sesiones");
+      fs.mkdirSync(path.join(sessionsDir, "roles"), { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionsDir, "roles", "orquestador.md"),
+        "# Orchestrator\n",
+      );
+      fs.writeFileSync(
+        path.join(sessionsDir, "roles", "nodo.md"),
+        "# Nodo\n",
+      );
+      fs.writeFileSync(
+        path.join(sessionsDir, "agentes.json"),
+        JSON.stringify({
+          agentes: [
+            {
+              nombre: "orquestador",
+              modelo: "claude-opus-5-5",
+              esfuerzo: "high",
+              inicio: "siempre",
+              rol: "roles/orquestador.md",
+              dueño_de: ["PROMPTS/"],
+              supervised: false,
+              puede_abrir_agentes: true,
+              puertos: [9101],
+            },
+            {
+              nombre: "nodo",
+              modelo: "claude-sonnet-5-5",
+              esfuerzo: "medium",
+              inicio: "bajo demanda",
+              rol: "roles/nodo.md",
+              dueño_de: ["core/"],
+              copias: 3,
+              modelos_tarea: { docs: "claude-haiku-4-5" },
+              mcp_config: "PROMPTS/sesiones/mcp-nodo.json",
+              puertos: [9102],
+            },
+          ],
+        }),
+      );
+
+      const preview = await previewLegacyImport(testProjectDir);
+      expect(preview.roster.$schema).toBe("./agents.schema.json");
+      const orch = preview.roster.agents.find((a) => a.name === "orquestador");
+      const nodo = preview.roster.agents.find((a) => a.name === "nodo");
+
+      expect(orch?.reads).toEqual([]);
+      expect(orch?.permissions).toEqual({ mode: "automatic", canOpenAgents: true });
+      expect(orch?.ports).toEqual([9101]);
+
+      expect(nodo?.copies).toEqual({ max: 3, worktree: true });
+      expect(nodo?.taskModels).toEqual({ docs: "claude-haiku-4-5" });
+      expect(nodo?.mcpConfig).toBe(".voktty/state/mcp-nodo.json");
+      expect(nodo?.ports).toEqual([9102]);
+      expect(nodo?.reads).toEqual([]);
+
+      const serialized = JSON.stringify(preview.roster);
+      expect(validateRoster(serialized).error).toBeUndefined();
+      expect(() => parseAgentRoster(serialized, "sensitive")).not.toThrow();
+
       fs.rmSync(testProjectDir, { recursive: true, force: true });
     });
   });

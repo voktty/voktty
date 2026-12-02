@@ -21,15 +21,24 @@ export function isModelForbidden(
   forbiddenOrRoster?:
     | readonly string[]
     | string[]
-    | { policies?: { forbiddenModels?: readonly string[] | string[] } },
+    | {
+        forbiddenModels?: readonly string[] | string[];
+        policies?: { forbiddenModels?: readonly string[] | string[] };
+      },
 ): boolean {
   if (!model || !forbiddenOrRoster) return false;
   const forbiddenModels = Array.isArray(forbiddenOrRoster)
     ? forbiddenOrRoster
-    : "policies" in forbiddenOrRoster
-      ? forbiddenOrRoster.policies?.forbiddenModels
-      : undefined;
-  if (!forbiddenModels || forbiddenModels.length === 0) return false;
+    : [
+        ...("forbiddenModels" in forbiddenOrRoster && forbiddenOrRoster.forbiddenModels
+          ? forbiddenOrRoster.forbiddenModels
+          : []),
+        ...("policies" in forbiddenOrRoster &&
+        forbiddenOrRoster.policies?.forbiddenModels
+          ? forbiddenOrRoster.policies.forbiddenModels
+          : []),
+      ];
+  if (forbiddenModels.length === 0) return false;
   const m = model.toLowerCase();
   return forbiddenModels.some((pattern) => {
     const p = pattern.toLowerCase();
@@ -147,6 +156,44 @@ export function validateRoster(raw: string): {
         error: "Field 'defaults.host': must be 'local' or 'ssh:<connection_name>'",
       };
     }
+    const defPerms = (obj.defaults as Record<string, unknown>).permissions;
+    if (defPerms !== undefined) {
+      if (!defPerms || typeof defPerms !== "object" || Array.isArray(defPerms)) {
+        return {
+          roster: null,
+          error: "Field 'defaults.permissions': must be an object",
+        };
+      }
+      const p = defPerms as Record<string, unknown>;
+      if (
+        p.mode !== undefined &&
+        p.mode !== "supervised" &&
+        p.mode !== "automatic"
+      ) {
+        return {
+          roster: null,
+          error: "Field 'defaults.permissions.mode': must be 'supervised' or 'automatic'",
+        };
+      }
+      if (p.canOpenAgents !== undefined && typeof p.canOpenAgents !== "boolean") {
+        return {
+          roster: null,
+          error: "Field 'defaults.permissions.canOpenAgents': must be a boolean",
+        };
+      }
+    }
+  }
+
+  if (obj.forbiddenModels !== undefined) {
+    if (
+      !Array.isArray(obj.forbiddenModels) ||
+      obj.forbiddenModels.some((m) => typeof m !== "string" || !m)
+    ) {
+      return {
+        roster: null,
+        error: "Field 'forbiddenModels': must be an array of non-empty strings",
+      };
+    }
   }
 
   const names = new Set<string>();
@@ -157,6 +204,7 @@ export function validateRoster(raw: string): {
       .filter(Boolean),
   );
   const ownershipEntries: Array<{ key: string; agentIndex: number; offset: number }> = [];
+  const usedPorts = new Map<number, number>();
 
   for (let index = 0; index < obj.agents.length; index++) {
     const agent = obj.agents[index];
@@ -296,6 +344,149 @@ export function validateRoster(raw: string): {
           }
         }
         ownershipEntries.push({ key, agentIndex: index, offset });
+      }
+    }
+
+    if (a.permissions !== undefined) {
+      if (
+        !a.permissions ||
+        typeof a.permissions !== "object" ||
+        Array.isArray(a.permissions)
+      ) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.permissions': must be an object`,
+        };
+      }
+      const p = a.permissions as Record<string, unknown>;
+      if (
+        p.mode !== undefined &&
+        p.mode !== "supervised" &&
+        p.mode !== "automatic"
+      ) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.permissions.mode': must be 'supervised' or 'automatic'`,
+        };
+      }
+      if (p.canOpenAgents !== undefined && typeof p.canOpenAgents !== "boolean") {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.permissions.canOpenAgents': must be a boolean`,
+        };
+      }
+    }
+
+    if (a.copies !== undefined) {
+      if (
+        !a.copies ||
+        typeof a.copies !== "object" ||
+        Array.isArray(a.copies)
+      ) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.copies': must be an object`,
+        };
+      }
+      const c = a.copies as Record<string, unknown>;
+      if (
+        typeof c.max !== "number" ||
+        !Number.isInteger(c.max) ||
+        c.max < 1 ||
+        c.max > 16
+      ) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.copies.max': must be an integer between 1 and 16`,
+        };
+      }
+      if (typeof c.worktree !== "boolean") {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.copies.worktree': must be a boolean`,
+        };
+      }
+    }
+
+    if (a.taskModels !== undefined) {
+      if (
+        !a.taskModels ||
+        typeof a.taskModels !== "object" ||
+        Array.isArray(a.taskModels)
+      ) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.taskModels': must be an object`,
+        };
+      }
+      for (const [taskKey, modelVal] of Object.entries(
+        a.taskModels as Record<string, unknown>,
+      )) {
+        if (
+          typeof modelVal !== "string" ||
+          !modelVal.trim() ||
+          /[\u0000-\u001f\u007f]/.test(modelVal)
+        ) {
+          return {
+            roster: null,
+            error: `Field 'agents.${index}.taskModels.${taskKey}': model must be a valid string`,
+          };
+        }
+      }
+    }
+
+    if (a.mcpConfig !== undefined) {
+      if (typeof a.mcpConfig !== "string" || !a.mcpConfig.trim()) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.mcpConfig': must be a non-empty path string`,
+        };
+      }
+      const cleanMcp = a.mcpConfig.replace(/\\/g, "/");
+      const safeMcp =
+        !/[\u0000-\u001f\u007f]/.test(a.mcpConfig) &&
+        !cleanMcp.startsWith("/") &&
+        !cleanMcp.includes(":") &&
+        cleanMcp
+          .split("/")
+          .every((part) => Boolean(part) && part !== "." && part !== "..") &&
+        (cleanMcp.startsWith(".voktty/state/") || cleanMcp.startsWith(".local/"));
+      if (!safeMcp) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.mcpConfig': must stay outside Git under '.voktty/state/' or '.local/'`,
+        };
+      }
+    }
+
+    if (a.ports !== undefined) {
+      if (!Array.isArray(a.ports)) {
+        return {
+          roster: null,
+          error: `Field 'agents.${index}.ports': must be an array of integers`,
+        };
+      }
+      for (let offset = 0; offset < a.ports.length; offset++) {
+        const port = a.ports[offset];
+        if (
+          typeof port !== "number" ||
+          !Number.isInteger(port) ||
+          port < 1 ||
+          port > 65535
+        ) {
+          return {
+            roster: null,
+            error: `Field 'agents.${index}.ports.${offset}': port must be an integer between 1 and 65535`,
+          };
+        }
+        const holder = usedPorts.get(port);
+        if (holder !== undefined && holder !== index) {
+          return {
+            roster: null,
+            error: `Field 'agents.${index}.ports.${offset}': port ${port} conflicts with another agent`,
+          };
+        }
+        usedPorts.set(port, index);
       }
     }
   }

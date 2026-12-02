@@ -53,6 +53,8 @@ export type KitValidationCode =
   | "KIT_LOCK_PATH_DUPLICATE"
   | "KIT_PLANS_DIR_INVALID"
   | "KIT_RESOURCE_DUPLICATE"
+  | "KIT_MCP_CONFIG_IN_GIT"
+  | "KIT_PORT_CONFLICT"
   | "KIT_SCHEMA_VALIDATION";
 
 type Issue = { code: "custom"; path: (string | number)[]; message: string };
@@ -292,6 +294,7 @@ export function parseAgentRoster(
   const issues: Issue[] = [];
   const names = new Set<string>();
   const ownership: { key: string; agent: number }[] = [];
+  const usedPorts = new Map<number, number>();
   roster.agents.forEach((agent, index) => {
     if (names.has(agent.name))
       issues.push(
@@ -326,6 +329,37 @@ export function parseAgentRoster(
           "command",
         ]),
       );
+    if (agent.mcpConfig !== undefined) {
+      const clean = agent.mcpConfig.replace(/\\/g, "/");
+      const safe =
+        !/[\x00-\x1f\x7f]/.test(agent.mcpConfig) &&
+        !clean.startsWith("/") &&
+        !clean.includes(":") &&
+        clean.split("/").every((s) => Boolean(s) && s !== "." && s !== "..") &&
+        (clean.startsWith(".voktty/state/") || clean.startsWith(".local/"));
+      if (!safe) {
+        issues.push(
+          makeIssue("KIT_MCP_CONFIG_IN_GIT", ["agents", index, "mcpConfig"]),
+        );
+      }
+    }
+    if (agent.ports) {
+      agent.ports.forEach((port, offset) => {
+        const holder = usedPorts.get(port);
+        if (holder !== undefined && holder !== index) {
+          issues.push(
+            makeIssue("KIT_PORT_CONFLICT", [
+              "agents",
+              index,
+              "ports",
+              offset,
+            ]),
+          );
+        } else {
+          usedPorts.set(port, index);
+        }
+      });
+    }
     for (const [key, value] of Object.entries(runtime)) {
       if (/[\u0000-\u001f\u007f]/.test(value))
         issues.push(
@@ -336,6 +370,18 @@ export function parseAgentRoster(
             key,
           ]),
         );
+    }
+    for (const [taskKey, modelName] of Object.entries(agent.taskModels ?? {})) {
+      if (/[\u0000-\u001f\u007f]/.test(modelName)) {
+        issues.push(
+          makeIssue("KIT_RUNTIME_CONTROL_CHAR", [
+            "agents",
+            index,
+            "taskModels",
+            taskKey,
+          ]),
+        );
+      }
     }
     const paths: { path: (string | number)[]; value: string }[] = [
       ...(agent.workdir === undefined

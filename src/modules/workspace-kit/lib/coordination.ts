@@ -13,7 +13,47 @@ export interface WorkReservation {
   readonly paths: readonly string[];
   readonly resources: readonly string[];
   readonly updatedAt: string;
+  readonly resourceSlots?: Readonly<Record<string, number>>;
 }
+
+export interface ResourcePolicySpec {
+  readonly name: string;
+  readonly slots: number;
+  readonly minFreeMemGb?: number;
+}
+
+export interface ResourceSlotAssignment {
+  readonly resource: string;
+  readonly slot: number;
+  readonly slotsTotal: number;
+}
+
+export type DetailedReservationConflict =
+  | {
+      readonly kind: "resource";
+      readonly resource: string;
+      readonly slotsTotal: number;
+      readonly slotsOccupied: number;
+      readonly occupiedSlots: readonly number[];
+      readonly holders: readonly string[];
+      readonly holderOwner: string;
+      readonly reason: string;
+    }
+  | {
+      readonly kind: "insufficientFreeMemory";
+      readonly resource: string;
+      readonly requiredGb: number;
+      readonly availableGb: number;
+      readonly reason: string;
+    }
+  | {
+      readonly kind: "path";
+      readonly existingPath: string;
+      readonly candidatePath: string;
+      readonly holderAgent: string;
+      readonly holderOwner: string;
+      readonly reason: string;
+    };
 
 export interface ClaimsGuard {
   readonly owner: string;
@@ -64,6 +104,167 @@ export function pathsOverlap(pathA: string, pathB: string): boolean {
   if (lowerA.startsWith(lowerB) && lowerA[lowerB.length] === "/") return true;
   if (lowerB.startsWith(lowerA) && lowerB[lowerA.length] === "/") return true;
   return false;
+}
+
+function resourceBaseAndSlot(raw: string): [string, number | null] {
+  const trimmed = raw.trim();
+  const hash = trimmed.lastIndexOf("#");
+  if (hash > 0) {
+    const slot = Number.parseInt(trimmed.slice(hash + 1), 10);
+    if (Number.isInteger(slot) && slot >= 1) {
+      return [trimmed.slice(0, hash).trim(), slot];
+    }
+  }
+  return [trimmed, null];
+}
+
+export function acquireResourceSlots(
+  existing: readonly WorkReservation[],
+  candidate: WorkReservation,
+  policies: readonly ResourcePolicySpec[],
+  freeMemGb?: number,
+):
+  | {
+      readonly ok: true;
+      readonly reservation: WorkReservation;
+      readonly assignments: readonly ResourceSlotAssignment[];
+    }
+  | { readonly ok: false; readonly conflict: DetailedReservationConflict } {
+  for (const current of existing) {
+    if (current.owner === candidate.owner) continue;
+    for (const candPath of candidate.paths) {
+      for (const currPath of current.paths) {
+        if (pathsOverlap(candPath, currPath)) {
+          return {
+            ok: false,
+            conflict: {
+              kind: "path",
+              existingPath: currPath,
+              candidatePath: candPath,
+              holderAgent: current.agent,
+              holderOwner: current.owner,
+              reason: `path '${candPath}' overlaps '${currPath}' held by ${current.agent}`,
+            },
+          };
+        }
+      }
+    }
+  }
+
+  const assignments: ResourceSlotAssignment[] = [];
+  const nextSlots: Record<string, number> = {
+    ...(candidate.resourceSlots ?? {}),
+  };
+
+  for (const candRaw of candidate.resources) {
+    const [candBase, requestedSlot] = resourceBaseAndSlot(candRaw);
+    if (!candBase) continue;
+    const policy = policies.find(
+      (p) => p.name.toLowerCase() === candBase.toLowerCase(),
+    );
+    const slotsTotal = Math.max(1, policy?.slots ?? 1);
+    if (policy?.minFreeMemGb !== undefined && freeMemGb !== undefined) {
+      if (freeMemGb < policy.minFreeMemGb) {
+        const availableGb = Math.max(0, Math.floor(freeMemGb));
+        return {
+          ok: false,
+          conflict: {
+            kind: "insufficientFreeMemory",
+            resource: candBase,
+            requiredGb: policy.minFreeMemGb,
+            availableGb,
+            reason: `resource '${candBase}' requires at least ${policy.minFreeMemGb} GB free memory (only ${availableGb} GB available)`,
+          },
+        };
+      }
+    }
+
+    const used = new Map<number, { agent: string; owner: string }>();
+    const unslotted: Array<{ agent: string; owner: string }> = [];
+
+    for (const current of existing) {
+      if (current.owner === candidate.owner) continue;
+      let matched = false;
+      let inlineSlot: number | null = null;
+      for (const r of current.resources) {
+        const [base, s] = resourceBaseAndSlot(r);
+        if (base.toLowerCase() === candBase.toLowerCase()) {
+          matched = true;
+          inlineSlot = s;
+          break;
+        }
+      }
+      if (!matched) continue;
+      const recordedSlot = Object.entries(current.resourceSlots ?? {}).find(
+        ([k]) => k.toLowerCase() === candBase.toLowerCase(),
+      )?.[1];
+      const slot = recordedSlot ?? inlineSlot;
+      if (slot !== null && slot !== undefined && slot >= 1 && slot <= slotsTotal && !used.has(slot)) {
+        used.set(slot, { agent: current.agent, owner: current.owner });
+      } else {
+        unslotted.push({ agent: current.agent, owner: current.owner });
+      }
+    }
+
+    for (const holder of unslotted) {
+      for (let s = 1; s <= slotsTotal; s += 1) {
+        if (!used.has(s)) {
+          used.set(s, holder);
+          break;
+        }
+      }
+    }
+
+    let chosen: number | null = null;
+    if (requestedSlot !== null) {
+      if (requestedSlot <= slotsTotal && !used.has(requestedSlot)) {
+        chosen = requestedSlot;
+      }
+    } else {
+      for (let s = 1; s <= slotsTotal; s += 1) {
+        if (!used.has(s)) {
+          chosen = s;
+          break;
+        }
+      }
+    }
+
+    if (chosen === null) {
+      const occupiedSlots = [...used.keys()].sort((a, b) => a - b);
+      const holders = occupiedSlots.map((s) => used.get(s)!.agent);
+      const holderOwner = used.get(occupiedSlots[0])?.owner ?? "";
+      const desc = occupiedSlots
+        .map((s) => `slot ${s}: ${used.get(s)!.agent}`)
+        .join(", ");
+      return {
+        ok: false,
+        conflict: {
+          kind: "resource",
+          resource: candBase,
+          slotsTotal,
+          slotsOccupied: occupiedSlots.length,
+          occupiedSlots,
+          holders,
+          holderOwner,
+          reason: `all ${slotsTotal} slot(s) of resource '${candBase}' are occupied (${desc})`,
+        },
+      };
+    }
+
+    nextSlots[candBase] = chosen;
+    assignments.push({ resource: candBase, slot: chosen, slotsTotal });
+  }
+
+  return {
+    ok: true,
+    reservation: {
+      ...candidate,
+      ...(Object.keys(nextSlots).length > 0
+        ? { resourceSlots: nextSlots }
+        : {}),
+    },
+    assignments,
+  };
 }
 
 export function checkReservationConflict(

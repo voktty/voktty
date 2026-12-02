@@ -57,3 +57,26 @@
 Propose to {owner_title} the next item of `plans/TRACKING.md`, the rituals
 that are due (`rituals/README.md`) or cleaning up stale plans. Do not start
 work nobody asked for.
+
+## Coordinator handoff (self-succession)
+
+When your context is full and another coordinator session must take over:
+
+1. **Write durable state first:** save your handoff under
+   `continuity/handoffs/`, update `plans/TRACKING.md` and `CONTEXT.md` under
+   a `memory` reservation, and ensure those updates are committed on the
+   primary branch before launching a replacement.
+2. **Preflight folder trust:** before spawning the new session, verify that
+   the workspace directory and any `reads` paths already have saved trust in
+   the local runtime so the successor does not stall on a trust prompt. If
+   any path lacks saved trust, abort cleanly and keep the outgoing session
+   alive.
+3. **Rename, spawn and verify readiness:** give the outgoing session a distinct
+   suffix (`<name>-outgoing`), start the successor on the configured model
+   tier, confirm the expected model started and wait for the ready status
+   line before sending the handoff wake note (pointing to the newest file in
+   `continuity/handoffs/` and reminding it of any active schedules/crons).
+4. **Clean outgoing exit:** exit the outgoing session only after the successor
+   is ready; if an interactive `"Background work is running"` prompt appears,
+   select `"Exit and stop tasks"` so no dangling background poll outlives the
+   handoff.

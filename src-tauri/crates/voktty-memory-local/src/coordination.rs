@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use voktty_workspace_kit::{
-    check_reservation_conflict, normalize_reservation_path, parse_mailbox_note,
-    parse_work_reservation, paths_overlap, validate_note, validate_reservation, ClaimsGuard,
-    MailboxNote, NoteKind, ReservationConflict, WorkReservation,
+    acquire_resource_slots, check_reservation_conflict, normalize_reservation_path,
+    parse_kit_config, parse_mailbox_note, parse_slotted_reservation, parse_work_reservation,
+    paths_overlap, validate_note, validate_reservation, ClaimsGuard, DetailedReservationConflict,
+    MailboxNote, NoteKind, ReservationConflict, ResourcePolicy, ResourceSlotAssignment,
+    SlottedWorkReservation, WorkReservation,
 };
 
 pub const CLAIMS_LOCK_FILE: &str = "claims.lock";
@@ -19,6 +21,7 @@ pub enum CoordinationError {
         acquired_at: String,
     },
     Conflict(ReservationConflict),
+    DetailedConflict(Box<DetailedReservationConflict>),
     NotFound,
     AlreadyExists,
     UnauthorizedOwner {
@@ -43,6 +46,7 @@ impl std::fmt::Display for CoordinationError {
                 current_owner, acquired_at
             ),
             Self::Conflict(c) => write!(f, "reservation conflict: {:?}", c),
+            Self::DetailedConflict(c) => write!(f, "reservation conflict: {:?}", c),
             Self::NotFound => write!(f, "coordination target not found"),
             Self::AlreadyExists => write!(f, "coordination target already exists"),
             Self::UnauthorizedOwner { expected, actual } => write!(
@@ -341,6 +345,168 @@ where
     let result = f()?;
     guard.release()?;
     Ok(result)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlottedReservationResult {
+    pub path: PathBuf,
+    pub assignments: Vec<ResourceSlotAssignment>,
+}
+
+fn load_resource_policies(root: &Path) -> Vec<ResourcePolicy> {
+    let kit_json = root.join(".voktty/kit.json");
+    let Ok(text) = read_bounded_file(&kit_json) else {
+        return Vec::new();
+    };
+    let Ok(cfg) = parse_kit_config(&text) else {
+        return Vec::new();
+    };
+    cfg.get("policies")
+        .and_then(|p| p.get("resources"))
+        .and_then(|r| r.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let name = item.get("name")?.as_str()?.to_owned();
+                    let slots = item.get("slots")?.as_u64()? as u16;
+                    let min_free_mem_gb = item.get("minFreeMemGb").and_then(|v| v.as_f64());
+                    Some(ResourcePolicy {
+                        name,
+                        slots,
+                        min_free_mem_gb,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn list_slotted_reservations(
+    root: &Path,
+) -> Result<Vec<SlottedWorkReservation>, CoordinationError> {
+    let locks_dir = root.join(".voktty").join("locks");
+    if !locks_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let entries = fs::read_dir(&locks_dir)
+        .map_err(|e| CoordinationError::Io(format!("{}: {}", locks_dir.display(), e)))?;
+    let mut list = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| CoordinationError::Io(e.to_string()))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        if file_name == CLAIMS_LOCK_FILE || file_name.starts_with('.') || !file_name.ends_with(".lock")
+        {
+            continue;
+        }
+        let content = read_bounded_file(&path)?;
+        let res = parse_slotted_reservation(&content).map_err(|issues| {
+            CoordinationError::Parse(format!(
+                "invalid reservation at {}: {:?}",
+                path.display(),
+                issues
+            ))
+        })?;
+        list.push(res);
+    }
+    Ok(list)
+}
+
+fn write_lock_payload(
+    target_path: &Path,
+    owner: &str,
+    json_bytes: &[u8],
+) -> Result<(), CoordinationError> {
+    if target_path.exists() {
+        let current_text = read_bounded_file(target_path)?;
+        let current_res = parse_work_reservation(&current_text).map_err(|issues| {
+            CoordinationError::Parse(format!(
+                "cannot update existing reservation {}: {:?}",
+                target_path.display(),
+                issues
+            ))
+        })?;
+        if current_res.owner != owner {
+            return Err(CoordinationError::UnauthorizedOwner {
+                expected: current_res.owner,
+                actual: owner.to_owned(),
+            });
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(target_path)
+            .map_err(|e| CoordinationError::Io(e.to_string()))?;
+        file.write_all(json_bytes)
+            .map_err(|e| CoordinationError::Io(e.to_string()))?;
+        file.write_all(b"\n")
+            .map_err(|e| CoordinationError::Io(e.to_string()))?;
+        file.flush()
+            .map_err(|e| CoordinationError::Io(e.to_string()))?;
+    } else {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target_path)
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    CoordinationError::AlreadyExists
+                } else {
+                    CoordinationError::Io(err.to_string())
+                }
+            })?;
+        file.write_all(json_bytes)
+            .map_err(|e| CoordinationError::Io(e.to_string()))?;
+        file.write_all(b"\n")
+            .map_err(|e| CoordinationError::Io(e.to_string()))?;
+        file.flush()
+            .map_err(|e| CoordinationError::Io(e.to_string()))?;
+    }
+    Ok(())
+}
+
+pub fn acquire_slotted_reservation(
+    root: &Path,
+    name: &str,
+    reservation: &WorkReservation,
+    free_mem_gb: Option<f64>,
+) -> Result<SlottedReservationResult, CoordinationError> {
+    let file_name = normalize_lock_filename(name)?;
+    validate_reservation(reservation)
+        .map_err(|issues| CoordinationError::Validation(format!("{:?}", issues)))?;
+
+    let _guard = AutoClaimsGuard::acquire_with_retry(
+        root,
+        &reservation.owner,
+        None,
+        50,
+        std::time::Duration::from_millis(10),
+    )?;
+
+    let locks_dir = root.join(".voktty").join("locks");
+    fs::create_dir_all(&locks_dir)
+        .map_err(|e| CoordinationError::Io(format!("{}: {}", locks_dir.display(), e)))?;
+    let target_path = locks_dir.join(&file_name);
+
+    let policies = load_resource_policies(root);
+    let existing = list_slotted_reservations(root)?;
+    let mut candidate = SlottedWorkReservation::from(reservation.clone());
+    let assignments =
+        acquire_resource_slots(&existing, &mut candidate, &policies, free_mem_gb)
+            .map_err(CoordinationError::DetailedConflict)?;
+
+    let json_bytes = serde_json::to_vec_pretty(&candidate)
+        .map_err(|e| CoordinationError::Parse(e.to_string()))?;
+    write_lock_payload(&target_path, &reservation.owner, &json_bytes)?;
+
+    Ok(SlottedReservationResult {
+        path: target_path,
+        assignments,
+    })
 }
 
 pub fn list_reservations(root: &Path) -> Result<Vec<ReservationEntry>, CoordinationError> {

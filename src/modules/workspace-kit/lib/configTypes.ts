@@ -72,6 +72,14 @@ export type AgentRuntime = Readonly<{
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
   command?: string;
 }>;
+export type AgentPermissions = Readonly<{
+  mode?: "supervised" | "automatic";
+  canOpenAgents?: boolean;
+}>;
+export type AgentCopies = Readonly<{
+  max: number;
+  worktree: boolean;
+}>;
 export type AgentDefinition = Readonly<{
   name: string;
   role: string;
@@ -84,6 +92,11 @@ export type AgentDefinition = Readonly<{
   workdir?: string;
   owns?: readonly string[];
   reads?: readonly string[];
+  permissions?: AgentPermissions;
+  copies?: AgentCopies;
+  taskModels?: Readonly<Record<string, string>>;
+  mcpConfig?: string;
+  ports?: readonly number[];
 }>;
 export type AgentRoster = Readonly<{
   $schema?: string;
@@ -93,7 +106,9 @@ export type AgentRoster = Readonly<{
     host?: string;
     session?: "new-per-task" | "resume";
     workspace?: "shared" | "worktree";
+    permissions?: AgentPermissions;
   }>;
+  forbiddenModels?: readonly string[];
   policies?: Readonly<{
     forbiddenModels?: readonly string[];
     heavyTestLock?: Readonly<{ name: string; staleAfterMinutes?: number }>;

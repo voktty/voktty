@@ -6,7 +6,7 @@ use jsonschema::paths::LocationSegment;
 use jsonschema::{Draft, Retrieve, Uri, Validator};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -308,6 +308,7 @@ pub fn parse_agent_roster(text: &str, path_case: PathCase) -> KitResult<Value> {
     let mut issues = Vec::new();
     let mut names = BTreeSet::new();
     let mut ownership: Vec<(String, usize)> = Vec::new();
+    let mut used_ports: BTreeMap<u64, usize> = BTreeMap::new();
     for (index, agent) in roster["agents"]
         .as_array()
         .into_iter()
@@ -354,6 +355,46 @@ pub fn parse_agent_roster(text: &str, path_case: PathCase) -> KitResult<Value> {
                     "KIT_RUNTIME_CONTROL_CHAR",
                     runtime_path(index, key),
                 ));
+            }
+        }
+        if let Some(task_models) = agent.get("taskModels").and_then(Value::as_object) {
+            for (task_key, model_val) in task_models {
+                if has_control(task_key) || model_val.as_str().is_some_and(has_control) {
+                    issues.push(Issue::new(
+                        "KIT_RUNTIME_CONTROL_CHAR",
+                        vec!["agents".into(), index.into(), "taskModels".into(), task_key.clone().into()],
+                    ));
+                }
+            }
+        }
+        if let Some(mcp_path) = agent.get("mcpConfig").and_then(Value::as_str) {
+            let clean = mcp_path.replace('\\', "/");
+            let safe_outside_git = !has_control(mcp_path)
+                && !clean.starts_with('/')
+                && !clean.contains(':')
+                && clean.split('/').all(|s| !s.is_empty() && !matches!(s, "." | ".."))
+                && (clean.starts_with(".voktty/state/") || clean.starts_with(".local/"));
+            if !safe_outside_git {
+                issues.push(Issue::new(
+                    "KIT_MCP_CONFIG_IN_GIT",
+                    vec!["agents".into(), index.into(), "mcpConfig".into()],
+                ));
+            }
+        }
+        if let Some(ports) = agent.get("ports").and_then(Value::as_array) {
+            for (offset, port_val) in ports.iter().enumerate() {
+                if let Some(port) = port_val.as_u64() {
+                    if let Some(&holder) = used_ports.get(&port) {
+                        if holder != index {
+                            issues.push(Issue::new(
+                                "KIT_PORT_CONFLICT",
+                                vec!["agents".into(), index.into(), "ports".into(), offset.into()],
+                            ));
+                        }
+                    } else {
+                        used_ports.insert(port, index);
+                    }
+                }
             }
         }
         if agent
