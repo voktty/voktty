@@ -96,6 +96,7 @@ export const es: TranslationSchema = {
     before: "Contenido actual", after: "Contenido propuesto", missingFile: "El archivo no existe", currentUnavailable: "No se pudo leer el contenido actual.",
     resuming: "Esta vista previa incluye un despliegue anterior interrumpido y sus archivos de recuperación.",
     deploymentFailed: "No se pudo instalar la memoria del proyecto.",
+    olderHelperWarning: "La versión del helper remoto no admite la detección automática del repositorio. Se usan los valores semilla por defecto; actualiza el helper remoto o revisa la rama principal y los comandos de verificación tras instalar.",
     partialWarning: "Algunos archivos pueden haber cambiado. Un fallo o una cancelación no deshacen escrituras. Inspecciona los cambios confirmados y los archivos de recuperación antes de reintentar.",
     fields: { project_name: "Nombre del proyecto", project_summary: "Resumen del proyecto", owner_title: "Cómo llamar al dueño", language: "Idioma del proyecto (BCP 47)", primary_branch: "Rama principal", verify_commands: "Comandos de verificación", default_runtime: "Adaptador de agente predeterminado", default_model: "Modelo predeterminado (vacío usa el del adaptador)" },
     actions: { create: "Crear", skip: "Conservar", conflict: "Conflicto", migrate: "Migrar" },

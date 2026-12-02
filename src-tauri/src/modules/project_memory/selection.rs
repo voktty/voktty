@@ -229,6 +229,15 @@ impl NativeMemorySelection {
         self.current(receipt)?.inspect_scope(control)
     }
 
+    pub fn detect_inputs(
+        &self,
+        receipt: &NativeMemorySelectionReceipt,
+        control: voktty_memory_local::ReadControl,
+    ) -> Result<NativeMemoryRead<voktty_workspace_kit::DetectedProjectDefaults>, MemoryWorkError>
+    {
+        self.current(receipt)?.detect_inputs(control)
+    }
+
     pub fn scope(
         &self,
         receipt: &NativeMemorySelectionReceipt,

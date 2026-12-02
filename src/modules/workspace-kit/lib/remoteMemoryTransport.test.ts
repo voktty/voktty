@@ -163,6 +163,13 @@ function operation(params: Record<string, unknown>): unknown {
         recoveryFiles: [],
         publicationBlocker: null,
       };
+    case "detectInputs":
+      return {
+        schema: 1,
+        primaryBranch: "main",
+        verifyCommands: null,
+        agentsMdPath: null,
+      };
     case "confirm":
       initialized = true;
       return publication;
@@ -247,7 +254,7 @@ beforeEach(() => {
     workspace_root: "/project",
     architecture: "x86_64",
     helper_version: "1",
-    capabilities: ["memory.manage"],
+    capabilities: ["memory.manage", "memory.detectInputs"],
   }));
   close = vi.fn(async () => {});
   pool = new RemoteSessionPool({
@@ -1039,4 +1046,68 @@ it("keeps failed native resource close retryable on its original helper", async 
     ),
   ).toHaveLength(2);
   expect(close).toHaveBeenCalledExactlyOnceWith(7);
+});
+
+it("forwards detected SSH repository defaults and falls back to seed values with warning on older helpers", async () => {
+  io.request.mockImplementation(async (_id: number, request: RemoteRequest) => {
+    const params = request.params ?? {};
+    if (params.operation === "detectInputs") {
+      return response(request, {
+        schema: 1,
+        primaryBranch: "master",
+        verifyCommands: "npm run lint\nnpm test",
+        agentsMdPath: "AGENTS.md",
+      });
+    }
+    return response(request, operation(params));
+  });
+  const states: MemoryPanelState[] = [];
+  const modern = createMemoryPanelController(target, (state) =>
+    states.push(state),
+  );
+  await modern.load();
+  await modern.configure();
+  const previewCall = io.request.mock.calls.find(
+    ([, request]) => request.params.operation === "preview",
+  );
+  expect(previewCall?.[1].params.inputs).toMatchObject({
+    primary_branch: "master",
+    verify_commands: "npm run lint\nnpm test",
+  });
+  expect(last(states)).toEqual({
+    status: "published",
+    root: target.path,
+    report: publication,
+  });
+  await modern.dispose();
+
+  // Simulate an older SSH helper without memory.detectInputs capability.
+  io.request.mockClear();
+  open.mockResolvedValueOnce({
+    session_id: nextSession++,
+    workspace_root: "/project",
+    architecture: "x86_64",
+    helper_version: "1",
+    capabilities: ["memory.manage"],
+  });
+  const olderStates: MemoryPanelState[] = [];
+  const legacy = createMemoryPanelController(target, (state) =>
+    olderStates.push(state),
+  );
+  await legacy.load();
+  await legacy.configure();
+  const legacyPreview = io.request.mock.calls.find(
+    ([, request]) => request.params.operation === "preview",
+  );
+  expect(legacyPreview?.[1].params.inputs).toMatchObject({
+    primary_branch: "main",
+  });
+  expect(legacyPreview?.[1].params.inputs).not.toHaveProperty("verify_commands");
+  expect(last(olderStates)).toEqual({
+    status: "published",
+    root: target.path,
+    report: publication,
+    warning: "olderHelper",
+  });
+  await legacy.dispose();
 });

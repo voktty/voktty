@@ -200,6 +200,21 @@ impl NativeMemorySource {
         })
     }
 
+    pub fn detect_inputs(
+        &self,
+        control: voktty_memory_local::ReadControl,
+    ) -> Result<NativeMemoryRead<voktty_workspace_kit::DetectedProjectDefaults>, MemoryWorkError>
+    {
+        Ok(NativeMemoryRead {
+            job: MemoryWorkers::default().detect_project_inputs(
+                self.requested.clone(),
+                self.access.clone(),
+                control,
+            )?,
+            access: self.access.clone(),
+        })
+    }
+
     pub fn scope(
         &self,
         store: Arc<LocalMemoryStore>,

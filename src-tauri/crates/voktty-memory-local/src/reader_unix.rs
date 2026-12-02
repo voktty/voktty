@@ -598,6 +598,37 @@ impl Directory {
         }
         Err(ReadError::InvalidInput)
     }
+
+    /// Reads only `.git/HEAD` from the already-opened root handle without bypassing
+    /// the lexical secret-path policy for general `.git/*` paths.
+    pub(crate) fn read_git_head(&self, control: &ReadControl) -> Result<Option<String>, ReadError> {
+        control.check()?;
+        let git_dir = match open_at(&self.file, OsStr::new(".git"), true) {
+            Ok(dir) => dir,
+            Err(_) => return Ok(None),
+        };
+        let head = match open_at(&git_dir, OsStr::new("HEAD"), false) {
+            Ok(file) => file,
+            Err(_) => return Ok(None),
+        };
+        let before = head.metadata().map_err(|_| ReadError::Io)?;
+        if !before.is_file() || before.nlink() != 1 || before.len() > 1024 {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        let mut bounded = head.take(1025);
+        if bounded.read_to_end(&mut bytes).is_err() {
+            return Ok(None);
+        }
+        control.check()?;
+        let after = bounded.get_ref().metadata().map_err(|_| ReadError::Io)?;
+        if !same_file(&before, &after) || bytes.len() > 1024 {
+            return Ok(None);
+        }
+        Ok(String::from_utf8(bytes)
+            .ok()
+            .filter(|text| !text.contains('\0')))
+    }
 }
 
 #[cfg(test)]

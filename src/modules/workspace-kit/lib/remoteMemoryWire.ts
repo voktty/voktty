@@ -36,6 +36,11 @@ export function remoteMemoryRequest(
         operation: "inspect",
         ...selected,
       };
+    case "project_memory_detect_inputs":
+      return {
+        operation: "detectInputs",
+        ...selected,
+      };
     case "project_memory_documents":
       return {
         operation: "documents",

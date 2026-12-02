@@ -1,6 +1,7 @@
 mod context;
 mod coordination;
 mod deployment;
+mod detect;
 mod document;
 mod git_exclude;
 mod handoff;
@@ -52,6 +53,10 @@ pub use coordination::{
 pub use deployment::{
     plan_deployment, DeploymentAction, DeploymentEntry, DeploymentPlan, DeploymentReason, PathFact,
     RootLinks,
+};
+pub use detect::{
+    annotate_tracking_for_existing_agents, detect_project_defaults, DetectedProjectDefaults,
+    ProjectFactInputs,
 };
 pub use git_exclude::{plan_git_memory_exclusion, GitMemoryExcludePlan};
 pub use handoff::handoff_created_at_ms;

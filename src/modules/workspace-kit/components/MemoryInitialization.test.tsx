@@ -459,3 +459,28 @@ it("keeps the authorized canonical selection through installation without local 
     invoke.mock.calls.filter(([command]) => command === "workspace_authorize"),
   ).toHaveLength(1);
 });
+
+it("forwards detected inputs into preview and shows a warning when falling back on older helpers", async () => {
+  const original = invoke.getMockImplementation();
+  invoke.mockImplementation(async (command, args) => {
+    if (command === "project_memory_detect_inputs") {
+      return {
+        schema: 1,
+        primaryBranch: "master",
+        verifyCommands: "npm run lint\nnpm test",
+        agentsMdPath: "AGENTS.md",
+        warning: "olderHelper",
+      };
+    }
+    return original?.(command, args);
+  });
+  await reviewFiles();
+  expect(container.textContent).toContain("projectMemory.olderHelperWarning");
+  const previewCall = invoke.mock.calls.find(
+    ([command]) => command === "project_memory_preview",
+  );
+  expect(previewCall?.[1].request.inputs).toMatchObject({
+    primary_branch: "master",
+    verify_commands: "npm run lint\nnpm test",
+  });
+});

@@ -110,6 +110,19 @@ export function createRemoteMemoryTransport(
           if (!cleanup) check();
           if (!captured.info.capabilities.includes("memory.manage"))
             memoryFailure("unsupported");
+          if (
+            command === "project_memory_detect_inputs" &&
+            !captured.info.capabilities.includes("memory.detectInputs")
+          ) {
+            if (!cleanup) check();
+            return {
+              schema: 1,
+              primaryBranch: "main",
+              verifyCommands: null,
+              agentsMdPath: null,
+              warning: "olderHelper",
+            } as T;
+          }
           if (!cleanup) source.bindRoot(captured.info.workspace_root);
           const mapped = remoteMemoryRequest(source, command, args);
           if (
@@ -130,7 +143,25 @@ export function createRemoteMemoryTransport(
             typeof response.ok !== "boolean"
           )
             memoryFailure("unavailable");
-          if (!response.ok) throw remoteMemoryError(response.error);
+          if (!response.ok) {
+            const mappedError = remoteMemoryError(response.error);
+            if (
+              command === "project_memory_detect_inputs" &&
+              "code" in mappedError &&
+              (mappedError.code === "unsupported" ||
+                mappedError.code === "invalidInput")
+            ) {
+              if (!cleanup) check();
+              return {
+                schema: 1,
+                primaryBranch: "main",
+                verifyCommands: null,
+                agentsMdPath: null,
+                warning: "olderHelper",
+              } as T;
+            }
+            throw mappedError;
+          }
           if (
             new TextEncoder().encode(JSON.stringify(response.result) ?? "")
               .length >

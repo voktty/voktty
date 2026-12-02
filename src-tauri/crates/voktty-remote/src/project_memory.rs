@@ -10,10 +10,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use voktty_memory_local::{
-    inspect_local_memory_scope, read_local_memory_documents, resolve_local_memory_directory,
-    DiscoveryControl, MemoryContextSession, OwnedProjectInitializationPreview,
-    OwnedProjectRecoveryPreview, ProjectInitializationRequest, ProjectRecoveryRequest,
-    PublicationError, ReadControl,
+    inspect_local_memory_scope, observe_local_detected_inputs, read_local_memory_documents,
+    resolve_local_memory_directory, DiscoveryControl, MemoryContextSession,
+    OwnedProjectInitializationPreview, OwnedProjectRecoveryPreview, ProjectInitializationRequest,
+    ProjectRecoveryRequest, PublicationError, ReadControl,
 };
 use voktty_remote_protocol::{RemoteRequest, RemoteResponse};
 use voktty_workspace_kit::RootLinks;
@@ -300,6 +300,20 @@ impl MemoryServer {
                 Ok(
                     json!({"schema":1,"scope":observed.scope,"root":memory,"blockedCount":observed.blocked_paths.len()}),
                 )
+            }
+            Request::DetectInputs { handle, selection } => {
+                let source = &self.selected(&handle, &selection)?.source;
+                let detected = observe_local_detected_inputs(
+                    &source.requested,
+                    source.as_ref(),
+                    &control.read_control()?,
+                )?;
+                Ok(json!({
+                    "schema": 1,
+                    "primaryBranch": detected.primary_branch,
+                    "verifyCommands": detected.verify_commands,
+                    "agentsMdPath": detected.agents_md_path,
+                }))
             }
             Request::Preview {
                 handle,

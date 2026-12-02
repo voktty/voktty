@@ -359,3 +359,34 @@ fn context_reads_keep_the_aggregate_byte_limit_before_parsing() {
         Err(ReadError::Limit)
     ));
 }
+
+#[test]
+fn detects_git_branch_package_scripts_and_agents_without_weakening_git_policy() {
+    let project = tempfile::tempdir().unwrap();
+    fs::create_dir_all(project.path().join(".git")).unwrap();
+    fs::write(project.path().join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+    fs::write(project.path().join(".git/config"), "[remote \"origin\"]\n").unwrap();
+    fs::write(
+        project.path().join("package.json"),
+        r#"{"scripts":{"lint":"eslint .","test":"vitest run"}}"#,
+    )
+    .unwrap();
+    fs::write(project.path().join("AGENTS.md"), "# Existing rules\n").unwrap();
+
+    let authority = access(project.path());
+    let detected = voktty_memory_local::observe_local_detected_inputs(
+        project.path(),
+        &authority,
+        &ReadControl::default(),
+    )
+    .unwrap();
+    assert_eq!(detected.primary_branch.as_deref(), Some("master"));
+    assert_eq!(
+        detected.verify_commands.as_deref(),
+        Some("npm run lint\nnpm test")
+    );
+    assert_eq!(detected.agents_md_path.as_deref(), Some("AGENTS.md"));
+    assert!(!voktty_memory_local::path_policy::readable(
+        project.path().join(".git/HEAD").to_str().unwrap()
+    ));
+}

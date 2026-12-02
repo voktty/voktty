@@ -526,6 +526,40 @@ async fn confirm(
     Ok(result?.into())
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedInputsReply {
+    schema: u8,
+    primary_branch: Option<String>,
+    verify_commands: Option<String>,
+    agents_md_path: Option<String>,
+}
+
+#[tauri::command]
+pub async fn project_memory_detect_inputs(
+    window: WebviewWindow,
+    app: State<'_, NativeMemoryApplication>,
+    handle: PresentationHandle,
+    selection: String,
+) -> Result<DetectedInputsReply, MemoryCommandError> {
+    let resource = presentation(&window, &handle)?;
+    let selected = resource.check(&app, &selection)?;
+    let pending = app.detect_inputs(
+        &resource.window,
+        &resource.receipt,
+        &selected,
+        voktty_memory_local::ReadControl::new(std::time::Duration::from_secs(5)),
+    )?;
+    let detected = pending.finish().await?;
+    resource.check(&app, &selection)?;
+    Ok(DetectedInputsReply {
+        schema: 1,
+        primary_branch: detected.primary_branch,
+        verify_commands: detected.verify_commands,
+        agents_md_path: detected.agents_md_path,
+    })
+}
+
 #[tauri::command]
 pub async fn project_memory_preview(
     window: WebviewWindow,

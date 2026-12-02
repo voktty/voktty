@@ -1,10 +1,11 @@
 use super::{validate_path, Control, Job, MemoryWorkError, MemoryWorkers};
 use crate::template_inputs::validate_inputs;
 use crate::{
-    DiscoveryControl, InitializationPreview, LocalMemoryStore, LocalMemoryWorkspace,
-    MemoryReadAccess, MemoryWriteAccess, OwnedInitializationPreview,
+    observe_local_detected_inputs, DiscoveryControl, InitializationPreview, LocalMemoryStore,
+    LocalMemoryWorkspace, MemoryReadAccess, MemoryWriteAccess, OwnedInitializationPreview,
     OwnedProjectInitializationPreview, OwnedProjectRecoveryPreview, ProjectInitializationRequest,
-    ProjectRecoveryRequest, PublicationError, PublicationFailure, PublicationReport, ReadError,
+    ProjectRecoveryRequest, PublicationError, PublicationFailure, PublicationReport, ReadControl,
+    ReadError,
 };
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -66,6 +67,19 @@ impl<T> MemoryDeploymentJob<T> {
 }
 
 impl MemoryWorkers {
+    pub fn detect_project_inputs(
+        &self,
+        requested: PathBuf,
+        access: Arc<dyn MemoryReadAccess>,
+        control: ReadControl,
+    ) -> Result<super::MemoryJob<voktty_workspace_kit::DetectedProjectDefaults>, MemoryWorkError>
+    {
+        validate_path(&requested)?;
+        self.spawn(Control::Read(control.clone()), move || {
+            observe_local_detected_inputs(&requested, access.as_ref(), &control)
+        })
+    }
+
     pub fn review_recovery(
         &self,
         request: ProjectRecoveryRequest,

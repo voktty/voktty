@@ -2,6 +2,7 @@ import type { WorkspaceEnv } from "@/modules/workspace/env";
 import { createMemoryClient } from "@/modules/workspace-kit/lib/memoryClient";
 import type {
   createNativeMemoryPresentation,
+  NativeDetectedMemoryInputs,
   NativeMemoryDeploymentError,
   NativeMemoryPublication,
   NativeMemoryReview,
@@ -22,10 +23,24 @@ export type MemoryPanelState =
   | { status: "loading" }
   | { status: "ready"; observation: NativeMemoryScope }
   | { status: "error"; code: string }
-  | { status: "configuring"; recovering?: boolean }
+  | {
+      status: "configuring";
+      recovering?: boolean;
+      detected?: NativeDetectedMemoryInputs | null;
+      warning?: string | null;
+    }
   | { status: "previewing" }
-  | { status: "review" | "publishing"; review: NativeMemoryReview }
-  | { status: "published"; root: string; report: NativeMemoryPublication }
+  | {
+      status: "review" | "publishing";
+      review: NativeMemoryReview;
+      warning?: string | null;
+    }
+  | {
+      status: "published";
+      root: string;
+      report: NativeMemoryPublication;
+      warning?: string | null;
+    }
   | { status: "deploymentError"; error: NativeMemoryDeploymentError };
 export type MemoryRecoveryState =
   | { status: "recoveryLoading" }
@@ -60,7 +75,8 @@ type Client = Pick<
   | "confirmRecovery"
   | "cancelRecovery"
   | "isRecoveryReviewCurrent"
->;
+> &
+  Partial<Pick<ReturnType<typeof createNativeMemoryPresentation>, "detectInputs">>;
 type Entry = {
   client: Client;
   retired: boolean;
@@ -115,6 +131,8 @@ export function createMemoryPanelController(
   let observation: NativeMemoryScope | null = null;
   let selectionPath = captured.path;
   let recoveringInitialization = false;
+  let detectedInputs: NativeDetectedMemoryInputs | null = null;
+  let detectionWarning: string | null = null;
   const current = () =>
     !entry.retired && selected !== null && entry.client.isCurrent(selected);
   const notify = (next: MemoryPanelState) => {
@@ -225,11 +243,20 @@ export function createMemoryPanelController(
     review: NativeMemoryReview,
   ) {
     if (!current() || !entry.client.isReviewCurrent(receipt, review)) return;
-    notify({ status: "publishing", review });
+    notify({
+      status: "publishing",
+      review,
+      ...(detectionWarning ? { warning: detectionWarning } : {}),
+    });
     if (!current() || !entry.client.isReviewCurrent(receipt, review)) return;
     const report = await entry.client.confirmPreview(receipt, review);
     if (current())
-      notify({ status: "published", root: review.snapshot.root, report });
+      notify({
+        status: "published",
+        root: review.snapshot.root,
+        report,
+        ...(detectionWarning ? { warning: detectionWarning } : {}),
+      });
   }
   return {
     load: () => run(),
@@ -242,11 +269,36 @@ export function createMemoryPanelController(
       )
         return;
       recoveringInitialization = true;
-      notify(
-        state.observation.scope.ancestryComplete
-          ? { status: "configuring", recovering: true }
-          : { status: "recoveryInspection" },
-      );
+      detectedInputs = null;
+      detectionWarning = null;
+      if (!state.observation.scope.ancestryComplete) {
+        notify({ status: "recoveryInspection" });
+        return;
+      }
+      notify({ status: "configuring", recovering: true });
+      const receipt = selected;
+      const detect = entry.client.detectInputs;
+      if (receipt && detect) {
+        void detect(receipt).then(
+          (detected) => {
+            if (
+              !current() ||
+              selected !== receipt ||
+              state.status !== "configuring"
+            )
+              return;
+            detectedInputs = detected;
+            detectionWarning = detected.warning;
+            notify({
+              status: "configuring",
+              recovering: true,
+              detected,
+              ...(detectionWarning ? { warning: detectionWarning } : {}),
+            });
+          },
+          () => {},
+        );
+      }
     },
     reviewRecovery() {
       if (
@@ -395,7 +447,7 @@ export function createMemoryPanelController(
         )
       )
         return Promise.resolve();
-      const inputs = {
+      const baseInputs: Record<string, string> = {
         project_name:
           selectionPath
             .replace(/[\\/]+$/, "")
@@ -406,8 +458,25 @@ export function createMemoryPanelController(
       };
       return deploy(async (receipt) => {
         recoveringInitialization = false;
+        detectedInputs = null;
+        detectionWarning = null;
         notify({ status: "previewing" });
         if (!current()) return;
+        const detected = entry.client.detectInputs
+          ? await entry.client.detectInputs(receipt)
+          : null;
+        if (!current()) return;
+        detectedInputs = detected;
+        detectionWarning = detected?.warning ?? null;
+        const inputs = {
+          ...baseInputs,
+          ...(detected?.primaryBranch
+            ? { primary_branch: detected.primaryBranch }
+            : {}),
+          ...(detected?.verifyCommands
+            ? { verify_commands: detected.verifyCommands }
+            : {}),
+        };
         const review = await entry.client.preview(receipt, {
           destination: selectionPath,
           environment: captured.environment,
@@ -423,7 +492,11 @@ export function createMemoryPanelController(
             (entry) => entry.action === "migrate",
           )
         ) {
-          notify({ status: "review", review });
+          notify({
+            status: "review",
+            review,
+            ...(detectionWarning ? { warning: detectionWarning } : {}),
+          });
           return;
         }
         await publishReview(receipt, review);
@@ -446,7 +519,11 @@ export function createMemoryPanelController(
           links: choices,
         });
         if (current() && entry.client.isReviewCurrent(receipt, review))
-          notify({ status: "review", review });
+          notify({
+            status: "review",
+            review,
+            ...(detectionWarning ? { warning: detectionWarning } : {}),
+          });
       });
     },
     confirm(accepted: NativeMemoryReview) {
@@ -473,6 +550,8 @@ export function createMemoryPanelController(
         notify({
           status: "configuring",
           ...(recoveringInitialization ? { recovering: true } : {}),
+          ...(detectedInputs ? { detected: detectedInputs } : {}),
+          ...(detectionWarning ? { warning: detectionWarning } : {}),
         });
         return Promise.resolve();
       }

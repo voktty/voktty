@@ -215,6 +215,49 @@ impl<'a> ProjectMemoryWorkspace<'a> {
         Ok(packet)
     }
 
+    pub fn observe_detected_inputs(
+        &self,
+        control: &ReadControl,
+    ) -> Result<voktty_workspace_kit::DetectedProjectDefaults, ReadError> {
+        let _permit = ReadPermit::acquire(control)?;
+        let directory = self.checked_root(control)?;
+        let mut total_bytes = 0usize;
+        let mut read_optional = |path: &str| -> Result<Option<String>, ReadError> {
+            control.check()?;
+            match directory.read_text(&self.root, path, self.access, control)? {
+                PathFact::File { text } => {
+                    total_bytes = total_bytes
+                        .checked_add(text.len())
+                        .filter(|bytes| *bytes <= 1024 * 1024)
+                        .ok_or(ReadError::Limit)?;
+                    Ok(Some(text))
+                }
+                PathFact::Absent | PathFact::Blocked => Ok(None),
+            }
+        };
+        let package_json = read_optional("package.json")?;
+        let cargo_toml = read_optional("Cargo.toml")?;
+        let pyproject_toml = read_optional("pyproject.toml")?;
+        let go_mod = read_optional("go.mod")?;
+        let agents_md_exists = read_optional("AGENTS.md")?.is_some();
+        let git_head = match directory.read_git_head(control)? {
+            Some(head) => Some(head),
+            None => worktree_git_head(&directory, &self.root, control)?,
+        };
+        let facts = voktty_workspace_kit::ProjectFactInputs {
+            git_head,
+            package_json,
+            cargo_toml,
+            pyproject_toml,
+            go_mod,
+            agents_md_exists,
+        };
+        let detected = voktty_workspace_kit::detect_project_defaults(&facts);
+        self.checked_root(control)?;
+        control.check()?;
+        Ok(detected)
+    }
+
     pub(crate) fn recovery_artifacts(
         &self,
         control: &ReadControl,
@@ -379,4 +422,38 @@ pub(super) fn collect_project_facts(
         facts.insert(path.clone(), fact);
     }
     Ok(facts)
+}
+
+fn worktree_git_head(
+    directory: &platform::Directory,
+    root: &Path,
+    control: &ReadControl,
+) -> Result<Option<String>, ReadError> {
+    control.check()?;
+    let Ok(Some(crate::discovery::EntryKind::File)) = directory.probe(std::ffi::OsStr::new(".git"))
+    else {
+        return Ok(None);
+    };
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["symbolic-ref", "--quiet", "HEAD"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(std::process::Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return Ok(None);
+    };
+    if !output.status.success() || output.stdout.len() > 1024 {
+        return Ok(None);
+    }
+    let Ok(text) = String::from_utf8(output.stdout) else {
+        return Ok(None);
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Ok(None);
+    }
+    Ok(Some(format!("ref: {trimmed}\n")))
 }

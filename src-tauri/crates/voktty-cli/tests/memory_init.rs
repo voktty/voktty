@@ -408,3 +408,69 @@ fn human_preview_escapes_terminal_and_direction_controls_in_repository_text() {
     assert!(text.contains("\\u{202e}"));
     assert!(!f.project.join(".voktty").exists());
 }
+
+#[test]
+fn preview_detects_master_branch_package_scripts_and_agents_path_with_seed_fallback() {
+    let detected = Fixture::new();
+    fs::create_dir_all(detected.project.join(".git")).unwrap();
+    fs::write(
+        detected.project.join(".git/HEAD"),
+        "ref: refs/heads/master\n",
+    )
+    .unwrap();
+    fs::write(
+        detected.project.join("package.json"),
+        r#"{"scripts":{"lint":"eslint .","test":"vitest run"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        detected.project.join("AGENTS.md"),
+        "# Existing instructions\n",
+    )
+    .unwrap();
+
+    let preview = result(&detected.init(&["--preview"]));
+    let entries = preview["deployment"]["entries"].as_array().unwrap();
+    let kit_entry = entries
+        .iter()
+        .find(|entry| entry["path"] == ".voktty/kit.json")
+        .unwrap();
+    let kit: Value = serde_json::from_str(kit_entry["proposed"].as_str().unwrap()).unwrap();
+    assert_eq!(kit["values"]["primary_branch"], "master");
+    assert_eq!(kit["values"]["verify_commands"], "npm run lint\nnpm test");
+
+    let rules_entry = entries
+        .iter()
+        .find(|entry| entry["path"] == ".voktty/RULES.md")
+        .unwrap();
+    assert!(rules_entry["proposed"]
+        .as_str()
+        .unwrap()
+        .contains("`master`"));
+
+    let tracking_entry = entries
+        .iter()
+        .find(|entry| entry["path"] == ".voktty/plans/TRACKING.md")
+        .unwrap();
+    let tracking = tracking_entry["proposed"].as_str().unwrap();
+    assert!(tracking.contains("[T-1]"));
+    assert!(tracking.contains("AGENTS.md"));
+    assert!(!detected.project.join(".voktty").exists());
+
+    // Without a manifest or git HEAD, seed defaults remain untouched.
+    let empty = Fixture::new();
+    let empty_preview = result(&empty.init(&["--preview"]));
+    let empty_kit_entry = empty_preview["deployment"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["path"] == ".voktty/kit.json")
+        .unwrap();
+    let empty_kit: Value =
+        serde_json::from_str(empty_kit_entry["proposed"].as_str().unwrap()).unwrap();
+    assert_eq!(empty_kit["values"]["primary_branch"], "main");
+    assert_eq!(
+        empty_kit["values"]["verify_commands"],
+        "# Add the type check, lint and test commands of this project here."
+    );
+}

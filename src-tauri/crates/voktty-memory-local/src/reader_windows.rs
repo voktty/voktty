@@ -739,6 +739,33 @@ impl Directory {
         }
         Err(ReadError::InvalidInput)
     }
+
+    pub(crate) fn read_git_head(&self, control: &ReadControl) -> Result<Option<String>, ReadError> {
+        control.check()?;
+        let parent = self.ancestors.last().ok_or(ReadError::InvalidInput)?;
+        let Ok((git_dir, _)) = open(Some(parent), OsStr::new(".git"), true) else {
+            return Ok(None);
+        };
+        let Ok((head, before)) = open(Some(&git_dir), OsStr::new("HEAD"), false) else {
+            return Ok(None);
+        };
+        if before.links != 1 || !(0..=1024).contains(&before.size) {
+            return Ok(None);
+        }
+        let mut bounded = head.take(1025);
+        let mut bytes = Vec::new();
+        if bounded.read_to_end(&mut bytes).is_err() {
+            return Ok(None);
+        }
+        control.check()?;
+        let after = state(bounded.get_ref()).map_err(|_| ReadError::Io)?;
+        if before != after || bytes.len() > 1024 {
+            return Ok(None);
+        }
+        Ok(String::from_utf8(bytes)
+            .ok()
+            .filter(|text| !text.contains('\0')))
+    }
 }
 
 #[cfg(test)]

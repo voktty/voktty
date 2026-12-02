@@ -1,5 +1,5 @@
 use super::*;
-use voktty_workspace_kit::FileKind;
+use voktty_workspace_kit::{annotate_tracking_for_existing_agents, FileKind};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -107,7 +107,13 @@ impl Record {
                     if file.expected.is_none()
                         && file.backup.is_none()
                         && (file.path == ".voktty/kit.lock.json"
-                            || file.proposed == hash(&entry.proposed)) => {}
+                            || file.proposed == hash(&entry.proposed)
+                            || (file.path == ".voktty/plans/TRACKING.md"
+                                && file.proposed
+                                    == hash(&annotate_tracking_for_existing_agents(
+                                        &entry.proposed,
+                                        "AGENTS.md",
+                                    )))) => {}
                 Action::Skip
                     if file.expected.as_ref() == Some(&file.proposed) && file.backup.is_none() => {}
                 Action::Migrate
@@ -201,6 +207,14 @@ impl RecoveryPlan {
                         }
                     } else if saved.action == Action::Skip {
                         return Err(PublicationError::Conflict);
+                    } else if saved.path == ".voktty/plans/TRACKING.md" {
+                        if let Some(content) = content {
+                            let annotated =
+                                annotate_tracking_for_existing_agents(&content.text, "AGENTS.md");
+                            if hash(&annotated) == saved.proposed {
+                                content.text = annotated;
+                            }
+                        }
                     }
                 }
                 Action::Migrate => {

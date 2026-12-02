@@ -8,7 +8,7 @@ import type {
   MemoryRecoveryState,
 } from "@/modules/workspace-kit/lib/memoryPanel";
 import type { NativeMemoryReview } from "@/modules/workspace-kit/lib/nativeMemory";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 type InitializationState = Exclude<
   MemoryPanelState,
@@ -43,8 +43,14 @@ export function MemoryInitialization({
         .slice(-1)[0] || "",
     project_summary: "",
     owner_title: "",
-    primary_branch: "main",
-    verify_commands: "",
+    primary_branch:
+      state.status === "configuring"
+        ? (state.detected?.primaryBranch ?? "main")
+        : "main",
+    verify_commands:
+      state.status === "configuring"
+        ? (state.detected?.verifyCommands ?? "")
+        : "",
     language: language ?? "en",
     default_runtime: "claude-code",
     default_model: "",
@@ -52,6 +58,30 @@ export function MemoryInitialization({
   }));
   const [links, setLinks] = useState({ agents: false, claude: false });
   const [accepted, setAccepted] = useState<NativeMemoryReview | null>(null);
+  const editedFields = useRef(new Set<string>());
+  const configuringDetected =
+    state.status === "configuring" ? state.detected : null;
+  useEffect(() => {
+    if (!configuringDetected) return;
+    setValues((previous) => {
+      let next = previous;
+      if (
+        configuringDetected.primaryBranch &&
+        !editedFields.current.has("primary_branch") &&
+        previous.primary_branch !== configuringDetected.primaryBranch
+      ) {
+        next = { ...next, primary_branch: configuringDetected.primaryBranch };
+      }
+      if (
+        configuringDetected.verifyCommands &&
+        !editedFields.current.has("verify_commands") &&
+        previous.verify_commands !== configuringDetected.verifyCommands
+      ) {
+        next = { ...next, verify_commands: configuringDetected.verifyCommands };
+      }
+      return next;
+    });
+  }, [configuringDetected]);
   if (state.status === "configuring")
     return (
       <form
@@ -77,6 +107,11 @@ export function MemoryInitialization({
               : "projectMemory.sharingTitle",
           )}
         </h3>
+        {state.warning === "olderHelper" ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t("projectMemory.olderHelperWarning")}
+          </p>
+        ) : null}
         {step === "values" ? (
           <div className="max-h-[45vh] space-y-3 overflow-y-auto pr-1">
             {state.recovering ? (
@@ -125,9 +160,10 @@ export function MemoryInitialization({
                     value={values[field]}
                     maxLength={8000}
                     rows={3}
-                    onChange={(event) =>
-                      setValues({ ...values, [field]: event.target.value })
-                    }
+                    onChange={(event) => {
+                      editedFields.current.add(field);
+                      setValues({ ...values, [field]: event.target.value });
+                    }}
                   />
                 ) : (
                   <Input
@@ -139,9 +175,10 @@ export function MemoryInitialization({
                     }
                     value={values[field]}
                     maxLength={field === "project_name" ? 200 : 256}
-                    onChange={(event) =>
-                      setValues({ ...values, [field]: event.target.value })
-                    }
+                    onChange={(event) => {
+                      editedFields.current.add(field);
+                      setValues({ ...values, [field]: event.target.value });
+                    }}
                   />
                 )}
               </label>
@@ -208,6 +245,11 @@ export function MemoryInitialization({
     return (
       <div role="status" className="space-y-3 text-sm">
         <p>{t("projectMemory.installed")}</p>
+        {state.warning === "olderHelper" ? (
+          <p className="text-xs text-muted-foreground">
+            {t("projectMemory.olderHelperWarning")}
+          </p>
+        ) : null}
         <p className="break-all font-mono text-xs" dir="auto">
           {state.root}
         </p>
@@ -270,6 +312,11 @@ export function MemoryInitialization({
       <p className="text-xs text-muted-foreground">
         {t("projectMemory.installDescription")}
       </p>
+      {state.warning === "olderHelper" ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("projectMemory.olderHelperWarning")}
+        </p>
+      ) : null}
       {!canPublish ? (
         <p role="alert" className="text-xs text-destructive">
           {t("projectMemory.conflicts")}

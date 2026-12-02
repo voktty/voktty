@@ -280,6 +280,21 @@ impl NativeMemoryApplication {
         })
     }
 
+    pub fn detect_inputs(
+        &self,
+        window: &NativeMemoryWindow,
+        presentation: &NativeMemoryPresentationReceipt,
+        selected: &NativeMemorySelectionReceipt,
+        control: voktty_memory_local::ReadControl,
+    ) -> Result<NativeMemoryRead<voktty_workspace_kit::DetectedProjectDefaults>, MemoryWorkError>
+    {
+        self.with_owners(window, |owners, receipt| {
+            owners
+                .selection(receipt, presentation)?
+                .detect_inputs(selected, control)
+        })
+    }
+
     pub fn shutdown(&self) {
         *self
             .owners

@@ -94,6 +94,7 @@ export const en = {
     before: "Current contents", after: "Proposed contents", missingFile: "File does not exist", currentUnavailable: "Current contents could not be read.",
     resuming: "This preview includes a previous interrupted deployment and its recovery files.",
     deploymentFailed: "Project memory could not be installed.",
+    olderHelperWarning: "The remote helper version does not support repository detection. Default seed values are used instead; update the remote helper or review main branch and verification commands after installation.",
     partialWarning: "Some files may already have changed. A failure or cancellation does not roll back writes. Inspect the acknowledged changes and recovery files before retrying.",
     fields: { project_name: "Project name", project_summary: "Project summary", owner_title: "How to refer to the owner", language: "Project language (BCP 47)", primary_branch: "Main branch", verify_commands: "Verification commands", default_runtime: "Default agent adapter", default_model: "Default model (empty uses the runtime default)" },
     actions: { create: "Create", skip: "Keep unchanged", conflict: "Conflict", migrate: "Migrate" },

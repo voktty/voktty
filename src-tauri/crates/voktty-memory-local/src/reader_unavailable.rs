@@ -60,4 +60,7 @@ impl Directory {
     ) -> Result<PathFact, ReadError> {
         match *self {}
     }
+    pub(crate) fn read_git_head(&self, _: &ReadControl) -> Result<Option<String>, ReadError> {
+        match *self {}
+    }
 }

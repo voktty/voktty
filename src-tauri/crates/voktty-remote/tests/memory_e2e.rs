@@ -17,7 +17,7 @@ use voktty_memory_local::{
 };
 use voktty_remote_protocol::{
     read_frame, write_frame, Frame, RemoteRequest, RemoteResponse, METHOD_HANDSHAKE,
-    METHOD_MEMORY_MANAGE, PROTOCOL_VERSION,
+    METHOD_MEMORY_DETECT_INPUTS, METHOD_MEMORY_MANAGE, PROTOCOL_VERSION,
 };
 
 struct Helper {
@@ -404,4 +404,52 @@ fn retired_global_requests_leave_legacy_state_and_project_operations_untouched()
     );
     assert!(!data.join("app.voktty.voktty").exists());
     assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
+fn handshake_advertises_detect_inputs_and_helper_matches_local_detection() {
+    let project = tempfile::tempdir_in("/dev/shm").unwrap();
+    let private = tempfile::tempdir().unwrap();
+    fs::set_permissions(private.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let root = project.path();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"lint":"eslint .","test":"vitest run"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("AGENTS.md"), "# Remote repo rules\n").unwrap();
+
+    let mut helper = Helper::start(private.path());
+    let response = helper.request(METHOD_HANDSHAKE, json!({"workspaceRoot":root}));
+    assert!(response.ok, "{:?}", response.error);
+    let capabilities = response.result.unwrap()["capabilities"].clone();
+    assert!(capabilities
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|cap| cap == METHOD_MEMORY_MANAGE));
+    assert!(capabilities
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|cap| cap == METHOD_MEMORY_DETECT_INPUTS));
+    let handle = helper.ok(json!({"operation":"open"}));
+    let selection = helper.ok(json!({
+        "operation": "select",
+        "handle": handle,
+        "path": root,
+        "revision": 1,
+        "inspectAncestors": true
+    }));
+    let detected = helper.ok(json!({
+        "operation": "detectInputs",
+        "handle": handle,
+        "selection": selection
+    }));
+    assert_eq!(detected["primaryBranch"], "master");
+    assert_eq!(detected["verifyCommands"], "npm run lint\nnpm test");
+    assert_eq!(detected["agentsMdPath"], "AGENTS.md");
+    helper.ok(json!({"operation":"close","handle":handle}));
 }

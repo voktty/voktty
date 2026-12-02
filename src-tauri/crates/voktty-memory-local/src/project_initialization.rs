@@ -143,6 +143,7 @@ impl OwnedProjectInitializationPreview {
         let target = destination.borrow();
         check_placement_recovery(&placement, &source, &target, control)?;
         let facts = target.observe_deployment(request.links, &control.read_control()?)?;
+        let detected = target.observe_detected_inputs(&control.read_control()?)?;
         let mut inputs = request.inputs;
         if matches!(placement, InitializationPlacement::ProjectRoot) {
             // Initialization repairs the existing project; supplied defaults
@@ -160,8 +161,29 @@ impl OwnedProjectInitializationPreview {
                 }
             }
         }
+        if !inputs.contains_key("primary_branch") {
+            if let Some(branch) = detected.primary_branch {
+                inputs.insert("primary_branch".into(), Value::String(branch));
+            }
+        }
+        if !inputs.contains_key("verify_commands") {
+            if let Some(commands) = detected.verify_commands {
+                inputs.insert("verify_commands".into(), Value::String(commands));
+            }
+        }
         crate::template_inputs::validate_inputs(&inputs)?;
         let mut files = render_template(&inputs).map_err(ReadError::Contract)?;
+        if let Some(agents_path) = detected.agents_md_path.as_deref() {
+            if let Some(tracking) = files
+                .iter_mut()
+                .find(|file| file.path == ".voktty/plans/TRACKING.md")
+            {
+                tracking.text = voktty_workspace_kit::annotate_tracking_for_existing_agents(
+                    &tracking.text,
+                    agents_path,
+                );
+            }
+        }
         let config = files
             .iter()
             .find(|file| file.path == ".voktty/kit.json")

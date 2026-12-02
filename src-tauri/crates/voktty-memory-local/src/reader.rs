@@ -225,6 +225,18 @@ pub fn resolve_local_memory_directory(
     resolve_memory_directory(requested, control)
 }
 
+/// Detects initial template defaults (`primary_branch`, `verify_commands`, and
+/// existing `AGENTS.md`) from bounded reads under native read authority without
+/// opening private application state.
+pub fn observe_local_detected_inputs(
+    requested: &Path,
+    access: &dyn MemoryReadAccess,
+    control: &ReadControl,
+) -> Result<voktty_workspace_kit::DetectedProjectDefaults, ReadError> {
+    let workspace = ProjectMemoryWorkspace::open(requested, access, control)?;
+    workspace.observe_detected_inputs(control)
+}
+
 fn resolve_memory_directory(requested: &Path, control: &ReadControl) -> Result<PathBuf, ReadError> {
     control.check()?;
     if !crate::path_policy::readable(requested.to_str().ok_or(ReadError::InvalidInput)?) {

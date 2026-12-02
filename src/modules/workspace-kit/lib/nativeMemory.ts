@@ -24,6 +24,13 @@ export type NativeMemoryScope = Readonly<{
   root: string | null;
   blockedCount: number;
 }>;
+export type NativeDetectedMemoryInputs = Readonly<{
+  schema: 1;
+  primaryBranch: string | null;
+  verifyCommands: string | null;
+  agentsMdPath: string | null;
+  warning: string | null;
+}>;
 const reviewBrand = Symbol("native-memory-review");
 export type NativeMemoryPreviewInput = Readonly<{
   destination: string;
@@ -281,6 +288,54 @@ export function createNativeMemoryPresentation(transport?: MemoryTransport) {
       return request<NativeMemoryScope>("project_memory_discover", receipt, {
         inspectionOnly: true,
       });
+    },
+    async detectInputs(
+      receipt: NativeMemorySelection,
+    ): Promise<NativeDetectedMemoryInputs> {
+      try {
+        const reply = await request<unknown>(
+          "project_memory_detect_inputs",
+          receipt,
+        );
+        if (!reply || typeof reply !== "object" || Array.isArray(reply)) {
+          return {
+            schema: 1,
+            primaryBranch: null,
+            verifyCommands: null,
+            agentsMdPath: null,
+            warning: null,
+          };
+        }
+        const data = reply as Record<string, unknown>;
+        return {
+          schema: 1,
+          primaryBranch:
+            typeof data.primaryBranch === "string" ? data.primaryBranch : null,
+          verifyCommands:
+            typeof data.verifyCommands === "string"
+              ? data.verifyCommands
+              : null,
+          agentsMdPath:
+            typeof data.agentsMdPath === "string" ? data.agentsMdPath : null,
+          warning: typeof data.warning === "string" ? data.warning : null,
+        };
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          (error as { code?: unknown }).code === "unsupported"
+        ) {
+          return {
+            schema: 1,
+            primaryBranch: "main",
+            verifyCommands: null,
+            agentsMdPath: null,
+            warning: "olderHelper",
+          };
+        }
+        throw error;
+      }
     },
     async documents(receipt: NativeMemorySelection, root: string) {
       capture(receipt);

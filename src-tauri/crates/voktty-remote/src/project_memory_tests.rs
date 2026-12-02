@@ -655,3 +655,57 @@ fn project_context_schema_unknown_fields_and_failed_binding_cannot_reuse_authori
     assert_eq!(fs::read_dir(private.path()).unwrap().count(), 0);
     assert_eq!(fs::read_dir(root).unwrap().count(), 0);
 }
+
+#[test]
+fn detect_inputs_and_preview_match_detected_branch_scripts_and_agents_task() {
+    let (project, private, mut server) = fixture();
+    let root = project.path();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"lint":"eslint .","test":"vitest run"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("AGENTS.md"), "# Existing instructions\n").unwrap();
+
+    let handle = ok(&mut server, root, json!({"operation":"open"}));
+    let selection = select(&mut server, root, &handle, 1);
+    let detected = ok(
+        &mut server,
+        root,
+        json!({"operation":"detectInputs","handle":handle,"selection":selection}),
+    );
+    assert_eq!(detected["primaryBranch"], "master");
+    assert_eq!(detected["verifyCommands"], "npm run lint\nnpm test");
+    assert_eq!(detected["agentsMdPath"], "AGENTS.md");
+
+    let review = ok(
+        &mut server,
+        root,
+        json!({
+            "operation": "preview",
+            "handle": handle,
+            "selection": selection,
+            "revision": 1,
+            "inputs": {"project_name":"Remote detected","language":"English","created_at":"2026-12-02"},
+            "links": {"agents": true, "claude": false}
+        }),
+    );
+    let entries = review["deployment"]["entries"].as_array().unwrap();
+    let kit_entry = entries
+        .iter()
+        .find(|entry| entry["path"] == ".voktty/kit.json")
+        .unwrap();
+    let kit: Value = serde_json::from_str(kit_entry["proposed"].as_str().unwrap()).unwrap();
+    assert_eq!(kit["values"]["primary_branch"], "master");
+    assert_eq!(kit["values"]["verify_commands"], "npm run lint\nnpm test");
+    let tracking_entry = entries
+        .iter()
+        .find(|entry| entry["path"] == ".voktty/plans/TRACKING.md")
+        .unwrap();
+    let tracking = tracking_entry["proposed"].as_str().unwrap();
+    assert!(tracking.contains("[T-1]"));
+    assert!(tracking.contains("AGENTS.md"));
+    assert_eq!(fs::read_dir(private.path()).unwrap().count(), 0);
+}

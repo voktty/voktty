@@ -46,6 +46,10 @@ pub(super) enum Request {
         handle: Handle,
         selection: String,
     },
+    DetectInputs {
+        handle: Handle,
+        selection: String,
+    },
     Preview {
         handle: Handle,
         selection: String,

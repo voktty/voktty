@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "empty workspace returns null defaults",
+      "facts": {
+        "gitHead": null,
+        "packageJson": null,
+        "cargoToml": null,
+        "pyprojectToml": null,
+        "goMod": null,
+        "agentsMdExists": false
+      },
+      "expected": {
+        "primaryBranch": null,
+        "verifyCommands": null,
+        "agentsMdPath": null
+      }
+    },
+    {
+      "name": "master branch and npm test and lint scripts",
+      "facts": {
+        "gitHead": "ref: refs/heads/master\n",
+        "packageJson": "{\"name\":\"app\",\"scripts\":{\"lint\":\"eslint .\",\"test\":\"vitest run\"}}",
+        "cargoToml": null,
+        "pyprojectToml": null,
+        "goMod": null,
+        "agentsMdExists": true
+      },
+      "expected": {
+        "primaryBranch": "master",
+        "verifyCommands": "npm run lint\nnpm test",
+        "agentsMdPath": "AGENTS.md"
+      }
+    },
+    {
+      "name": "pnpm packageManager and multiple manifests",
+      "facts": {
+        "gitHead": "ref: refs/heads/release/v2\r\n",
+        "packageJson": "{\"packageManager\":\"pnpm@9.0.0\",\"scripts\":{\"check-types\":\"tsc --noEmit\",\"test\":\"vitest run\"}}",
+        "cargoToml": "[workspace]\nmembers = [\"crates/*\"]\n",
+        "pyprojectToml": null,
+        "goMod": null,
+        "agentsMdExists": false
+      },
+      "expected": {
+        "primaryBranch": "release/v2",
+        "verifyCommands": "pnpm check-types\npnpm test\ncargo check\ncargo test",
+        "agentsMdPath": null
+      }
+    },
+    {
+      "name": "detached HEAD and invalid manifest are ignored safely",
+      "facts": {
+        "gitHead": "0123456789abcdef0123456789abcdef01234567\n",
+        "packageJson": "{not-json",
+        "cargoToml": null,
+        "pyprojectToml": "# comment ruff\n[project]\ndependencies = [\"pytest>=8\", \"ruff\"]\n",
+        "goMod": "module example.com/service\n\ngo 1.23\n",
+        "agentsMdExists": false
+      },
+      "expected": {
+        "primaryBranch": null,
+        "verifyCommands": "ruff check .\npytest\ngo test ./...",
+        "agentsMdPath": null
+      }
+    },
+    {
+      "name": "placeholder injection in branch or script is rejected",
+      "facts": {
+        "gitHead": "ref: refs/heads/{primary_branch}\n",
+        "packageJson": "{\"scripts\":{\"test\":\"echo {owner_title}\"}}",
+        "cargoToml": null,
+        "pyprojectToml": null,
+        "goMod": null,
+        "agentsMdExists": false
+      },
+      "expected": {
+        "primaryBranch": null,
+        "verifyCommands": "npm test",
+        "agentsMdPath": null
+      }
+    }
+  ]
+}
