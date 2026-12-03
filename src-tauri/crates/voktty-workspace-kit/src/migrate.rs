@@ -297,14 +297,15 @@ fn insert_unique_generated(
     desired_path: &str,
     content: String,
 ) -> String {
-    if !map.contains_key(desired_path) {
+    let occupied = |path: &str| map.keys().any(|key| key.eq_ignore_ascii_case(path));
+    if !occupied(desired_path) {
         map.insert(desired_path.to_owned(), content);
         return desired_path.to_owned();
     }
     let stem = desired_path.strip_suffix(".md").unwrap_or(desired_path);
     for index in 2..=999 {
         let candidate = format!("{stem}-{index}.md");
-        if !map.contains_key(&candidate) {
+        if !occupied(&candidate) {
             map.insert(candidate.clone(), content);
             return candidate;
         }
@@ -452,6 +453,8 @@ pub fn plan_legacy_migration(
     let mut assigned_d = 0usize;
     let mut assigned_q = 0usize;
 
+    let plans_dir_prefix = format!("{}/", options.plans_dir.trim_end_matches('/'));
+    let plans_dir_lower = plans_dir_prefix.to_ascii_lowercase();
     let mut tracking_items: Vec<ExtractedMigrationItem> = Vec::new();
     let mut decisions: Vec<ExtractedMigrationItem> = Vec::new();
     let mut owner_waiting: Vec<ExtractedMigrationItem> = Vec::new();
@@ -462,6 +465,7 @@ pub fn plan_legacy_migration(
         let is_live_plan_or_domain = (lower.starts_with("planes/")
             || lower.starts_with("plans/")
             || lower.starts_with("encargos/")
+            || (options.plans_dir != "plans" && lower.starts_with(&plans_dir_lower))
             || lower.starts_with("dominios/")
             || lower.starts_with("arquitectura/")
             || lower.starts_with("rituales/"))
@@ -859,11 +863,13 @@ pub fn plan_legacy_migration(
 
         if (lower.starts_with("planes/")
             || lower.starts_with("plans/")
-            || lower.starts_with("encargos/"))
+            || lower.starts_with("encargos/")
+            || (options.plans_dir != "plans" && lower.starts_with(&plans_dir_lower)))
             && lower.ends_with(".md")
         {
             let rel_under_plans = path
-                .strip_prefix("planes/")
+                .strip_prefix(&plans_dir_prefix)
+                .or_else(|| path.strip_prefix("planes/"))
                 .or_else(|| path.strip_prefix("plans/"))
                 .unwrap_or(path);
             let (dest, action, link_target) = if options.plans_dir == "plans" {
@@ -891,15 +897,19 @@ pub fn plan_legacy_migration(
                     .to_owned();
                 (final_dest, "copy", link)
             } else {
-                let candidate_from = if options.from_label.is_empty() {
+                let full_rel = if path.starts_with(&plans_dir_prefix) {
                     path.clone()
                 } else {
-                    format!("{}/{}", options.from_label.trim_end_matches('/'), path)
-                };
-                let full_rel = if candidate_from.starts_with(&format!("{}/", options.plans_dir)) {
-                    candidate_from
-                } else {
-                    format!("{}/{}", options.plans_dir, rel_under_plans)
+                    let candidate_from = if options.from_label.is_empty() {
+                        path.clone()
+                    } else {
+                        format!("{}/{}", options.from_label.trim_end_matches('/'), path)
+                    };
+                    if candidate_from.starts_with(&plans_dir_prefix) {
+                        candidate_from
+                    } else {
+                        format!("{}/{}", options.plans_dir, rel_under_plans)
+                    }
                 };
                 let link = format!("../../{full_rel}");
                 (full_rel, "link-in-place", link)
@@ -908,6 +918,12 @@ pub fn plan_legacy_migration(
                 crate::memory::inspect_memory_plan_text(b)
                     .map(|m| m.plan_state == "closed")
                     .unwrap_or(false)
+                    || b.lines().take(12).any(|line| {
+                        let lower_line = line.trim().to_ascii_lowercase();
+                        lower_line.strip_prefix("estado:").is_some_and(|state| {
+                            matches!(state.trim(), "cerrado" | "closed")
+                        })
+                    })
             });
             if !closed {
                 open_plan_links.push((filename.to_owned(), link_target));
@@ -1057,15 +1073,31 @@ pub fn plan_legacy_migration(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let context_extra = if context_snippets.is_empty() {
-        String::new()
-    } else {
-        format!("\n## Migrated notes\n\n{}", context_snippets.join("\n\n"))
-    };
-    let context_doc = sanitize_markdown_chunk(&format!(
-        "# Current context\n\nLast review: {}.\n\n## Decisions that shape the work\n\n{}{context_extra}",
+    let context_base = format!(
+        "# Current context\n\nLast review: {}.\n\n## Decisions that shape the work\n\n{}",
         options.today, decisions_block
-    ));
+    );
+    let context_doc = if context_snippets.is_empty() {
+        sanitize_markdown_chunk(&context_base)
+    } else {
+        let full = format!("{context_base}\n\n## Migrated notes\n\n{}", context_snippets.join("\n\n"));
+        if full.encode_utf16().count() <= 3800 {
+            sanitize_markdown_chunk(&full)
+        } else {
+            let mut bounded = format!(
+                "{context_base}\n\n## Migrated notes\n\nFull historical snapshots were archived under `archive/`."
+            );
+            for snippet in &context_snippets {
+                let candidate = format!("{bounded}\n\n{snippet}");
+                if candidate.encode_utf16().count() <= 3800 {
+                    bounded = candidate;
+                } else {
+                    break;
+                }
+            }
+            sanitize_markdown_chunk(&bounded)
+        }
+    };
     generated.insert(".voktty/CONTEXT.md".into(), context_doc);
 
     let tracking_up_next = if tracking_items.is_empty() {

@@ -252,7 +252,14 @@ function insertUniqueGenerated(
   desiredPath: string,
   content: string,
 ): string {
-  if (!map.has(desiredPath)) {
+  const occupied = (path: string) => {
+    const folded = path.toLowerCase();
+    for (const key of map.keys()) {
+      if (key.toLowerCase() === folded) return true;
+    }
+    return false;
+  };
+  if (!occupied(desiredPath)) {
     map.set(desiredPath, content);
     return desiredPath;
   }
@@ -261,7 +268,7 @@ function insertUniqueGenerated(
     : desiredPath;
   for (let index = 2; index <= 999; index += 1) {
     const candidate = `${stem}-${index}.md`;
-    if (!map.has(candidate)) {
+    if (!occupied(candidate)) {
       map.set(candidate, content);
       return candidate;
     }
@@ -406,6 +413,8 @@ export async function planLegacyMigration(
     assignedD = 0,
     assignedQ = 0;
 
+  const plansDirPrefix = `${options.plansDir.replace(/\/+$/g, "")}/`;
+  const plansDirLower = plansDirPrefix.toLowerCase();
   const seenLiveIds = new Set<string>();
   for (const item of sorted) {
     const lower = item.path.toLowerCase();
@@ -414,6 +423,7 @@ export async function planLegacyMigration(
       (lower.startsWith("planes/") ||
         lower.startsWith("plans/") ||
         lower.startsWith("encargos/") ||
+        (options.plansDir !== "plans" && lower.startsWith(plansDirLower)) ||
         lower.startsWith("dominios/") ||
         lower.startsWith("arquitectura/") ||
         lower.startsWith("rituales/")) &&
@@ -822,14 +832,17 @@ export async function planLegacyMigration(
     if (
       (lower.startsWith("planes/") ||
         lower.startsWith("plans/") ||
-        lower.startsWith("encargos/")) &&
+        lower.startsWith("encargos/") ||
+        (options.plansDir !== "plans" && lower.startsWith(plansDirLower))) &&
       lower.endsWith(".md")
     ) {
-      const relUnder = path.startsWith("planes/")
-        ? path.slice(7)
-        : path.startsWith("plans/")
-          ? path.slice(6)
-          : path;
+      const relUnder = path.startsWith(plansDirPrefix)
+        ? path.slice(plansDirPrefix.length)
+        : path.startsWith("planes/")
+          ? path.slice(7)
+          : path.startsWith("plans/")
+            ? path.slice(6)
+            : path;
       let dest: string;
       let action: LegacyClassification["action"];
       let linkTarget: string;
@@ -860,23 +873,36 @@ export async function planLegacyMigration(
         action = "copy";
         linkTarget = dest.startsWith(".voktty/plans/") ? dest.slice(14) : flat;
       } else {
-        const fromBase = options.fromLabel.replace(/\/+$/g, "");
-        const candidateFrom = fromBase ? `${fromBase}/${path}` : path;
-        dest = candidateFrom.startsWith(`${options.plansDir}/`)
-          ? candidateFrom
-          : `${options.plansDir}/${relUnder}`;
+        if (path.startsWith(plansDirPrefix)) {
+          dest = path;
+        } else {
+          const fromBase = options.fromLabel.replace(/\/+$/g, "");
+          const candidateFrom = fromBase ? `${fromBase}/${path}` : path;
+          dest = candidateFrom.startsWith(plansDirPrefix)
+            ? candidateFrom
+            : `${options.plansDir}/${relUnder}`;
+        }
         action = "link-in-place";
         linkTarget = `../../${dest}`;
       }
       const closed =
         body !== null &&
-        (() => {
+        ((() => {
           try {
             return inspectMemoryPlanText(body).planState === "closed";
           } catch {
             return false;
           }
-        })();
+        })() ||
+          body
+            .split("\n")
+            .slice(0, 12)
+            .some((line) => {
+              const lowerLine = line.trim().toLowerCase();
+              if (!lowerLine.startsWith("estado:")) return false;
+              const state = lowerLine.slice("estado:".length).trim();
+              return state === "cerrado" || state === "closed";
+            }));
       if (!closed) openPlanLinks.push([filename, linkTarget]);
       entries.push({
         sourcePath: path,
@@ -1017,16 +1043,26 @@ export async function planLegacyMigration(
     decisions.length === 0
       ? "- None migrated yet."
       : decisions.map((d) => `- ${d.text}`).join("\n");
-  const contextExtra =
-    contextSnippets.length === 0
-      ? ""
-      : `\n## Migrated notes\n\n${contextSnippets.join("\n\n")}`;
-  generated.set(
-    ".voktty/CONTEXT.md",
-    sanitizeMarkdownChunk(
-      `# Current context\n\nLast review: ${options.today}.\n\n## Decisions that shape the work\n\n${decisionsBlock}${contextExtra}`,
-    ),
-  );
+  const contextBase = `# Current context\n\nLast review: ${options.today}.\n\n## Decisions that shape the work\n\n${decisionsBlock}`;
+  let rawContext = contextBase;
+  if (contextSnippets.length > 0) {
+    const fullContext = `${contextBase}\n\n## Migrated notes\n\n${contextSnippets.join("\n\n")}`;
+    if (fullContext.length <= 3800) {
+      rawContext = fullContext;
+    } else {
+      let bounded = `${contextBase}\n\n## Migrated notes\n\nFull historical snapshots were archived under \`archive/\`.`;
+      for (const snippet of contextSnippets) {
+        const candidate = `${bounded}\n\n${snippet}`;
+        if (candidate.length <= 3800) {
+          bounded = candidate;
+        } else {
+          break;
+        }
+      }
+      rawContext = bounded;
+    }
+  }
+  generated.set(".voktty/CONTEXT.md", sanitizeMarkdownChunk(rawContext));
 
   const trackingUpNext =
     trackingItems.length === 0

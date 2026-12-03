@@ -23,6 +23,7 @@ use voktty_workspace_kit::{
 const MAX_CHECK_FILES: usize = MAX_PRESERVATION_FILES;
 const MAX_CHECK_BYTES: usize = MAX_PRESERVATION_BYTES;
 const MAX_PROTECTED_FILE_BYTES: usize = 256 * 1024;
+const MAX_DOC_BLOB_BYTES: usize = 2 * 1024 * 1024;
 const MAX_GIT_LIST_ENTRIES: usize = 20_000;
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -589,7 +590,7 @@ fn load_git_baseline(root: &Path, sha: &str, reference: &str) -> Result<GitBasel
     let mut sources = BTreeMap::new();
     for (repo_path, kit_rel) in doc_paths {
         let remaining = MAX_CHECK_BYTES.saturating_sub(total_bytes);
-        let limit = MAX_PROTECTED_FILE_BYTES.min(remaining);
+        let limit = MAX_DOC_BLOB_BYTES.min(remaining);
         let text = read_git_blob(root, sha, &repo_path, limit)?;
         total_bytes = total_bytes
             .checked_add(text.len())

@@ -1,4 +1,6 @@
-use super::{map_error, terminal_text, usage_error, CliError, MemoryCommand, EXIT_REQUEST, EXIT_UNAVAILABLE};
+use super::{
+    map_error, terminal_text, usage_error, CliError, MemoryCommand, EXIT_REQUEST, EXIT_UNAVAILABLE,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -83,18 +85,20 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
                     .next()
                     .and_then(|s| s.into_string().ok())
                     .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-                    .ok_or_else(|| usage_error("--accept-plan requires a 64-char sha256 hex digest"))?;
+                    .ok_or_else(|| {
+                        usage_error("--accept-plan requires a 64-char sha256 hex digest")
+                    })?;
                 accept_plan = Some(digest);
             }
             _ => return Err(usage_error("unknown memory migrate option")),
         }
     }
     if preview && accept_plan.is_some() {
-        return Err(usage_error("--preview cannot be combined with --accept-plan"));
+        return Err(usage_error(
+            "--preview cannot be combined with --accept-plan",
+        ));
     }
-    let from = from.ok_or_else(|| {
-        usage_error("memory migrate requires --from <folder>")
-    })?;
+    let from = from.ok_or_else(|| usage_error("memory migrate requires --from <folder>"))?;
     Ok(MemoryCommand::Migrate(MigrateOptions {
         from,
         project,
@@ -123,8 +127,12 @@ fn today_utc() -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
-fn collect_legacy_inputs(from_root: &Path) -> Result<Vec<LegacySourceInput>, CliError> {
-    let meta = fs::symlink_metadata(from_root).map_err(|_| {
+fn collect_legacy_inputs_with_prefix(
+    root: &Path,
+    initial_prefix: &str,
+    inputs: &mut Vec<LegacySourceInput>,
+) -> Result<(), CliError> {
+    let meta = fs::symlink_metadata(root).map_err(|_| {
         CliError::new(
             "memory_unavailable",
             "migration source folder is missing or unreadable",
@@ -138,8 +146,7 @@ fn collect_legacy_inputs(from_root: &Path) -> Result<Vec<LegacySourceInput>, Cli
             EXIT_UNAVAILABLE,
         ));
     }
-    let mut queue = vec![(from_root.to_path_buf(), String::new())];
-    let mut inputs = Vec::new();
+    let mut queue = vec![(root.to_path_buf(), initial_prefix.to_owned())];
     while let Some((dir, rel_prefix)) = queue.pop() {
         let mut entries: Vec<_> = fs::read_dir(&dir)
             .map_err(|_| map_error(ReadError::Io))?
@@ -208,6 +215,12 @@ fn collect_legacy_inputs(from_root: &Path) -> Result<Vec<LegacySourceInput>, Cli
             }
         }
     }
+    Ok(())
+}
+
+fn collect_legacy_inputs(from_root: &Path) -> Result<Vec<LegacySourceInput>, CliError> {
+    let mut inputs = Vec::new();
+    collect_legacy_inputs_with_prefix(from_root, "", &mut inputs)?;
     Ok(inputs)
 }
 
@@ -257,7 +270,10 @@ fn collect_project_files(project_root: &Path, skip_dir: &Path) -> Vec<ProjectFil
                 let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
-                if matches!(name.as_str(), "node_modules" | ".git" | "target" | "dist" | "__pycache__") {
+                if matches!(
+                    name.as_str(),
+                    "node_modules" | ".git" | "target" | "dist" | "__pycache__"
+                ) {
                     continue;
                 }
                 let rel = format!("{prefix}/{name}");
@@ -280,7 +296,10 @@ fn read_bounded_utf8(path: &Path, max_bytes: u64) -> std::io::Result<String> {
     let mut buf = Vec::new();
     file.take(max_bytes + 1).read_to_end(&mut buf)?;
     if buf.len() > max_bytes as usize {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "too large"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "too large",
+        ));
     }
     String::from_utf8(buf).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "utf8"))
 }
@@ -340,11 +359,13 @@ fn apply_migration(
         atomic_write_under_root(project_root, &file.path, &file.text)?;
     }
     if plan.plans_dir != "plans" {
-        let mut cfg_text = fs::read_to_string(&kit_json_path).map_err(|_| map_error(ReadError::Io))?;
+        let mut cfg_text =
+            fs::read_to_string(&kit_json_path).map_err(|_| map_error(ReadError::Io))?;
         let mut cfg = parse_kit_config(&cfg_text).map_err(|e| map_error(ReadError::Contract(e)))?;
         if cfg.get("schema").and_then(Value::as_u64) == Some(2) {
             cfg["plans"]["dir"] = json!(plan.plans_dir);
-            cfg_text = serde_json::to_string_pretty(&cfg).map_err(|_| map_error(ReadError::Io))? + "\n";
+            cfg_text =
+                serde_json::to_string_pretty(&cfg).map_err(|_| map_error(ReadError::Io))? + "\n";
             atomic_write_under_root(project_root, ".voktty/kit.json", &cfg_text)?;
         }
         let target_plans = project_root.join(&plan.plans_dir);
@@ -393,7 +414,10 @@ fn show_preview(plan: &LegacyMigrationPlan, as_json: bool) {
         );
     }
     if plan.entries.len() > 40 {
-        println!("  ... and {} more classified entries", plan.entries.len() - 40);
+        println!(
+            "  ... and {} more classified entries",
+            plan.entries.len() - 40
+        );
     }
     if !plan.legacy_references.is_empty() {
         println!("\nLegacy references to update or link:");
@@ -468,7 +492,41 @@ pub(super) fn run(options: MigrateOptions, as_json: bool) -> Result<ExitCode, Cl
         })
         .to_owned();
 
-    let inputs = collect_legacy_inputs(&from_root)?;
+    let mut inputs = collect_legacy_inputs(&from_root)?;
+    if plans_dir != "plans" {
+        let mut external_plans = project_root
+            .canonicalize()
+            .map_err(|_| map_error(ReadError::Io))?;
+        for component in plans_dir.split('/') {
+            if component.is_empty()
+                || matches!(component, "." | "..")
+                || component.contains(['\\', ':'])
+            {
+                return Err(map_error(ReadError::Unsupported));
+            }
+            external_plans.push(component);
+            if !external_plans.to_str().is_some_and(path_policy::readable)
+                || fs::symlink_metadata(&external_plans)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+            {
+                return Err(map_error(ReadError::Unsupported));
+            }
+        }
+        if external_plans.is_dir() {
+            if let (Ok(ext_canon), Ok(from_canon)) = (
+                fs::canonicalize(&external_plans),
+                fs::canonicalize(&from_root),
+            ) {
+                if !ext_canon.starts_with(&from_canon) {
+                    collect_legacy_inputs_with_prefix(
+                        &external_plans,
+                        plans_dir.trim_end_matches('/'),
+                        &mut inputs,
+                    )?;
+                }
+            }
+        }
+    }
     let project_files = collect_project_files(&project_root, &from_root);
     let plan = plan_legacy_migration(
         &inputs,
@@ -518,9 +576,12 @@ pub(super) fn run(options: MigrateOptions, as_json: bool) -> Result<ExitCode, Cl
                 true
             } else if interactive {
                 let mut stdout = std::io::stdout();
-                write!(stdout, "\nApply this reviewed migration plan? Type yes to continue [no]: ")
-                    .and_then(|_| stdout.flush())
-                    .map_err(|_| map_error(ReadError::Io))?;
+                write!(
+                    stdout,
+                    "\nApply this reviewed migration plan? Type yes to continue [no]: "
+                )
+                .and_then(|_| stdout.flush())
+                .map_err(|_| map_error(ReadError::Io))?;
                 let mut answer = String::new();
                 std::io::stdin()
                     .lock()

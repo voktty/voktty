@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "templateVersion": "1.4.0",
+  "templateVersion": "1.5.0",
   "values": {
     "project_name": "Conformance fixture",
     "language": "es",
@@ -35,7 +35,7 @@
         {
           "path": ".voktty/README.md",
           "kind": "base",
-          "sha256": "a1e388cf839635e1cdae6da585e8c4e20e417f4e8ce5816e0dbb8c5faa27d925"
+          "sha256": "652da6215126f48b3b1c413b46845093d5a33e035ecaf3143e1e41399bb2ae3f"
         },
         {
           "path": ".voktty/PROJECT.md",
@@ -50,7 +50,7 @@
         {
           "path": ".voktty/kit.json",
           "kind": "content",
-          "sha256": "3b48906e4f7c9aca02da5dbb595b435bf3ef771089739f684ebae17216eb320d"
+          "sha256": "7b60d191d51b8780ea58cd7e06b6539d31826f987d7f559a68d68e5889a2b8de"
         },
         {
           "path": ".voktty/kit.schema.json",
@@ -145,7 +145,7 @@
         {
           "path": ".voktty/continuity/CHANGELOG.md",
           "kind": "content",
-          "sha256": "f162fc86a370ee59f52b411c7fb03ab65427fa977d0856578c31bd31f382d9ab"
+          "sha256": "58b5dbd3e5f09d0542aa3203fda358a85982aa44e9868da492667e32a3796c6b"
         },
         {
           "path": ".voktty/continuity/handoffs/README.md",
@@ -242,7 +242,7 @@
         {
           "path": ".voktty/README.md",
           "kind": "base",
-          "sha256": "78cb331c4a6bfefd9eda6e68a441138842fc8acd3abf437636a5a15d029d1b48"
+          "sha256": "d2f382ed49a655318e4c1ef66cbc936b77211102456e17cdaa7d1ae8c3a8b331"
         },
         {
           "path": ".voktty/PROJECT.md",
@@ -257,7 +257,7 @@
         {
           "path": ".voktty/kit.json",
           "kind": "content",
-          "sha256": "79bcf1ece90f86c747374e3fa448409688a52011e8829479856c22075dca2833"
+          "sha256": "c52257b0fc040664610e22c1ffb39bed9e4de3ad2244e0fc7691c17c6854099a"
         },
         {
           "path": ".voktty/kit.schema.json",
@@ -352,7 +352,7 @@
         {
           "path": ".voktty/continuity/CHANGELOG.md",
           "kind": "content",
-          "sha256": "f162fc86a370ee59f52b411c7fb03ab65427fa977d0856578c31bd31f382d9ab"
+          "sha256": "58b5dbd3e5f09d0542aa3203fda358a85982aa44e9868da492667e32a3796c6b"
         },
         {
           "path": ".voktty/continuity/handoffs/README.md",
