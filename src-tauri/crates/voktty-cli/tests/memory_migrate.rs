@@ -206,20 +206,23 @@ fn migrate_preview_is_non_destructive_and_applies_396_file_fixture_then_passes_c
 }
 
 #[test]
-fn migrate_handles_voktty_real_prompts_subset_and_passes_check() {
+fn migrate_splits_oversized_legacy_startup_documents_and_passes_check() {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-b", "main"]);
     git(&root, &["config", "user.email", "test@example.com"]);
     git(&root, &["config", "user.name", "Test"]);
 
-    let repo_prompts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../PROMPTS");
     fs::create_dir_all(root.join("PROMPTS/continuidad")).unwrap();
     fs::create_dir_all(root.join("PROMPTS/planes")).unwrap();
-    for rel in ["iniciar.txt", "INDICE.md", "continuidad/SNAPSHOT_ACTUAL.md"] {
-        let src = repo_prompts.join(rel);
-        let dst = root.join("PROMPTS").join(rel);
-        fs::copy(&src, &dst).unwrap();
+    for (rel, lines) in [
+        ("iniciar.txt", 8_000),
+        ("INDICE.md", 20),
+        ("continuidad/SNAPSHOT_ACTUAL.md", 10_000),
+    ] {
+        let mut contents = String::from("# Legacy memory\n\n");
+        contents.push_str(&"A historical note kept for migration.\n".repeat(lines));
+        fs::write(root.join("PROMPTS").join(rel), contents).unwrap();
     }
     fs::write(
         root.join("PROMPTS/planes/PLAN_DEMO.md"),
@@ -285,7 +288,7 @@ fn migrate_handles_voktty_real_prompts_subset_and_passes_check() {
         "{}",
         String::from_utf8_lossy(&applied.stderr)
     );
-    // SNAPSHOT_ACTUAL.md (349 KB) and iniciar.txt (266 KB) must be split safely under 256 KiB.
+    // Both oversized startup files must be split below 256 KiB.
     for f in pjson["result"]["generatedFiles"].as_array().unwrap() {
         assert!(f["bytes"].as_u64().unwrap() <= 256 * 1024);
     }

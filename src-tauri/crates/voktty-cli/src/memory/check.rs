@@ -139,8 +139,9 @@ impl CheckAccess {
         let Some(text) = relative.to_str() else {
             return false;
         };
+        let text = text.replace(std::path::MAIN_SEPARATOR, "/");
         if matches!(
-            text,
+            text.as_str(),
             "plans"
                 | "domains"
                 | "architecture"
@@ -174,10 +175,11 @@ impl CheckAccess {
         if Self::is_skipped_runtime(relative) {
             return false;
         }
+        let text = text.replace(std::path::MAIN_SEPARATOR, "/");
         is_memory_protected_path(&format!(".voktty/{text}"))
             || (text.ends_with(".md")
                 && !matches!(
-                    relative.parent().and_then(|p| p.to_str()),
+                    text.rsplit_once('/').map(|(parent, _)| parent),
                     Some("capture" | "team" | "team/roles")
                 ))
     }
@@ -685,8 +687,9 @@ pub(super) fn run(options: CheckOptions, as_json: bool) -> Result<ExitCode, CliE
                 .map(str::to_owned)
         });
     let access = CheckAccess::new(execution.clone(), config_plans_dir.clone());
+    let read_control = DiscoveryControl::new(Duration::from_secs(15));
     let current =
-        observe_local_memory_preservation(&execution, &access, &control).map_err(map_error)?;
+        observe_local_memory_preservation(&execution, &access, &read_control).map_err(map_error)?;
     let config =
         parse_kit_config(current.config()).map_err(|e| map_error(ReadError::Contract(e)))?;
     let plans_dir = config
