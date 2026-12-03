@@ -169,13 +169,35 @@ fn k6_fixture_preserves_migrated_context_and_reports_startup_bytes() {
         - [Q-43] Piloto Holded y alta OAuth Contasimple\n",
     )
     .unwrap();
+    let legacy_tracking = root.join("PROMPTS/planes/SEGUIMIENTO.md");
+    let legacy_text = fs::read_to_string(&legacy_tracking).unwrap();
+    let overflow = (200..220)
+        .map(|id| format!("- [T-{id}] Follow-up task\n"))
+        .collect::<String>();
+    fs::write(
+        legacy_tracking,
+        legacy_text
+            .replace("- [T-118]", "- [T-18] SDK task\n- [T-118]")
+            .replace(
+                "## Pendiente dueno",
+                &format!("{overflow}\n## Pendiente dueno"),
+            ),
+    )
+    .unwrap();
     let mut legacy_index = String::from("# Indice de planes\n\n");
     // 335 external plans matching webserver scale under docs/planes/.
     for i in 0..335 {
         let state = if i < 325 { "closed" } else { "open" };
         fs::write(
             root.join(format!("docs/planes/2026-11-plan-{i:03}.md")),
-            format!("# Plan {i}\nState: {state}\n"),
+            format!(
+                "# Plan {i}\nState: {state}\n{}",
+                if i == 325 {
+                    "\n- [T-18] SDK plan definition\n"
+                } else {
+                    ""
+                }
+            ),
         )
         .unwrap();
         legacy_index.push_str(&format!(
@@ -589,7 +611,14 @@ fn k6_fixture_preserves_migrated_context_and_reports_startup_bytes() {
     let t96 = tracking_md.find("[T-96]").unwrap();
     let t118 = tracking_md.find("[T-118]").unwrap();
     let t119 = tracking_md.find("[T-119]").unwrap();
-    assert!(t95 < t96 && t96 < t118 && t118 < t119);
+    let t18 = tracking_md.find("`T-18`").unwrap();
+    assert!(t95 < t96 && t96 < t18 && t18 < t118 && t118 < t119);
+    let (active, backlog) = tracking_md.split_once("## Backlog").unwrap();
+    assert_eq!(
+        active.lines().filter(|line| line.starts_with("- ")).count(),
+        20
+    );
+    assert!(backlog.contains("[T-219]"));
 
     // (c) Owner pending queue [Q-n] preserved in TRACKING.md.
     assert!(tracking_md.contains("[Q-39]"));

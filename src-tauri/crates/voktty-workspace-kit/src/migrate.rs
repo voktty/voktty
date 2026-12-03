@@ -459,6 +459,7 @@ pub fn plan_legacy_migration(
     let mut decisions: Vec<ExtractedMigrationItem> = Vec::new();
     let mut owner_waiting: Vec<ExtractedMigrationItem> = Vec::new();
     let mut seen_live_ids = BTreeSet::new();
+    let mut seen_queue_ids = BTreeSet::new();
     for item in &sorted_inputs {
         let lower = item.path.to_ascii_lowercase();
         let file_name = lower.rsplit('/').next().unwrap_or(&lower);
@@ -601,8 +602,17 @@ pub fn plan_legacy_migration(
                                 format!("[{id}] {cleaned}")
                             };
                             target_vec.push(ExtractedMigrationItem {
-                                id,
+                                id: id.clone(),
                                 text: formatted,
+                                source_path: path.clone(),
+                                assigned: false,
+                            });
+                            seen_queue_ids.insert(id);
+                        } else if &cap[1] == "T" && seen_queue_ids.insert(id.clone()) {
+                            let cleaned = p.id.replace(bullet, "").trim().to_owned();
+                            tracking_items.push(ExtractedMigrationItem {
+                                text: format!("`{id}` {cleaned}"),
+                                id,
                                 source_path: path.clone(),
                                 assigned: false,
                             });
@@ -1100,14 +1110,27 @@ pub fn plan_legacy_migration(
     };
     generated.insert(".voktty/CONTEXT.md".into(), context_doc);
 
-    let tracking_up_next = if tracking_items.is_empty() {
+    let (up_next, backlog) = tracking_items.split_at(tracking_items.len().min(20));
+    let tracking_up_next = if up_next.is_empty() {
         "- None yet.".into()
     } else {
-        tracking_items
+        up_next
             .iter()
             .map(|t| format!("- {}", t.text))
             .collect::<Vec<_>>()
             .join("\n")
+    };
+    let backlog_block = if backlog.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n## Backlog\n\n{}\n",
+            backlog
+                .iter()
+                .map(|item| format!("- {}", item.text))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
     };
     let owner_block = if owner_waiting.is_empty() {
         "- None yet.".into()
@@ -1119,7 +1142,7 @@ pub fn plan_legacy_migration(
             .join("\n")
     };
     let tracking_doc = sanitize_markdown_chunk(&format!(
-        "# Tracking board\n\n## Up next\n\n{tracking_up_next}\n\n## Waiting on {}\n\n{owner_block}\n",
+        "# Tracking board\n\n## Up next\n\n{tracking_up_next}\n{backlog_block}\n## Waiting on {}\n\n{owner_block}\n",
         options.owner_title
     ));
     generated.insert(".voktty/plans/TRACKING.md".into(), tracking_doc);

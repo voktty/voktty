@@ -416,6 +416,7 @@ export async function planLegacyMigration(
   const plansDirPrefix = `${options.plansDir.replace(/\/+$/g, "")}/`;
   const plansDirLower = plansDirPrefix.toLowerCase();
   const seenLiveIds = new Set<string>();
+  const seenQueueIds = new Set<string>();
   for (const item of sorted) {
     const lower = item.path.toLowerCase();
     const fname = lower.split("/").pop() ?? lower;
@@ -580,6 +581,15 @@ export async function planLegacyMigration(
                 : `[${id}] ${cleaned}`;
               (cap[1] === "Q" ? ownerWaiting : trackingItems).push(
                 extractedItem(id, formatted, path, false),
+              );
+              seenQueueIds.add(id);
+            } else if (cap[1] === "T" && !seenQueueIds.has(id)) {
+              seenQueueIds.add(id);
+              const cleaned = jsTrim(
+                bullet.replace(/\[([TDQ])-([1-9][0-9]*)( done)?\]/, ""),
+              );
+              trackingItems.push(
+                extractedItem(id, `\`${id}\` ${cleaned}`, path, false),
               );
             }
           } else if (waitingSection) {
@@ -1067,7 +1077,11 @@ export async function planLegacyMigration(
   const trackingUpNext =
     trackingItems.length === 0
       ? "- None yet."
-      : trackingItems.map((t) => `- ${t.text}`).join("\n");
+      : trackingItems.slice(0, 20).map((t) => `- ${t.text}`).join("\n");
+  const backlog = trackingItems.slice(20);
+  const backlogBlock = backlog.length
+    ? `\n## Backlog\n\n${backlog.map((t) => `- ${t.text}`).join("\n")}\n`
+    : "";
   const ownerBlock =
     ownerWaiting.length === 0
       ? "- None yet."
@@ -1075,7 +1089,7 @@ export async function planLegacyMigration(
   generated.set(
     ".voktty/plans/TRACKING.md",
     sanitizeMarkdownChunk(
-      `# Tracking board\n\n## Up next\n\n${trackingUpNext}\n\n## Waiting on ${options.ownerTitle}\n\n${ownerBlock}\n`,
+      `# Tracking board\n\n## Up next\n\n${trackingUpNext}\n${backlogBlock}\n## Waiting on ${options.ownerTitle}\n\n${ownerBlock}\n`,
     ),
   );
 

@@ -559,7 +559,7 @@ fn load_git_baseline(root: &Path, sha: &str, reference: &str) -> Result<GitBasel
     if doc_paths.len() + protected_sources.len().max(protected_paths.len()) > MAX_CHECK_FILES {
         return Err(CliError::new(
             "memory_limit",
-            "baseline file count exceeds 128-file limit",
+            format!("baseline file count exceeds {MAX_CHECK_FILES}-file limit"),
             EXIT_UNAVAILABLE,
         ));
     }
@@ -575,7 +575,7 @@ fn load_git_baseline(root: &Path, sha: &str, reference: &str) -> Result<GitBasel
             .ok_or_else(|| {
                 CliError::new(
                     "memory_limit",
-                    "baseline exceeded 4 MiB total byte limit",
+                    format!("baseline exceeded {MAX_CHECK_BYTES}-byte limit"),
                     EXIT_UNAVAILABLE,
                 )
             })?;
@@ -584,7 +584,7 @@ fn load_git_baseline(root: &Path, sha: &str, reference: &str) -> Result<GitBasel
     if doc_paths.len() + protected_sources.len() > MAX_CHECK_FILES {
         return Err(CliError::new(
             "memory_limit",
-            "baseline file count exceeds 128-file limit",
+            format!("baseline file count exceeds {MAX_CHECK_FILES}-file limit"),
             EXIT_UNAVAILABLE,
         ));
     }
@@ -600,7 +600,7 @@ fn load_git_baseline(root: &Path, sha: &str, reference: &str) -> Result<GitBasel
             .ok_or_else(|| {
                 CliError::new(
                     "memory_limit",
-                    "baseline exceeded 4 MiB total byte limit",
+                    format!("baseline exceeded {MAX_CHECK_BYTES}-byte limit"),
                     EXIT_UNAVAILABLE,
                 )
             })?;
