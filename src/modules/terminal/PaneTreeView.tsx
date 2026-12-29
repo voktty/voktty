@@ -79,6 +79,7 @@ export const PaneTreeView = memo(function PaneTreeView(props: Props) {
           visible={tabVisible}
           focused={focused}
           initialCwd={node.cwd}
+          sshSessionName={node.sshSessionName}
           workspaceEnv={workspaceEnv}
           shellOverride={shellOverride}
           blocks={blocks}

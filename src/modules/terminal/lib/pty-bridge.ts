@@ -45,6 +45,7 @@ export async function openPty(
   shell?: string,
   paneId?: number,
   workspace?: WorkspaceEnv,
+  sshSessionName?: string,
 ): Promise<PtySession> {
   const owned =
     paneId === undefined
@@ -75,6 +76,7 @@ export async function openPty(
           shell,
           paneId,
           target.workspace,
+          sshSessionName,
         ),
       handlers,
     );
@@ -91,6 +93,7 @@ export async function openPty(
     shell,
     paneId,
     workspace,
+    sshSessionName,
   );
 }
 
@@ -103,6 +106,7 @@ async function openNativePty(
   shell?: string,
   paneId?: number,
   workspace?: WorkspaceEnv,
+  sshSessionName?: string,
 ): Promise<PtySession> {
   if (paneId !== undefined && isCollabGuestLeaf(paneId)) {
     return openCollabGuestPty(paneId, handlers);
@@ -217,9 +221,11 @@ async function openNativePty(
   const sshConnection =
     activeWorkspace.kind === "ssh" ? activeWorkspace.connection : undefined;
   const multiplexerMode = sshConnection?.multiplexerMode;
+  // Reattaching the source would mirror its shell or detach its existing client.
+  const independent = multiplexerMode !== "none" && sshSessionName;
   const tmuxSessionName =
-    sshConnection?.activeMultiplexerSession ?? sshConnection?.tmuxSessionName;
-  const multiplexerAction = sshConnection?.multiplexerAction;
+    independent || sshConnection?.activeMultiplexerSession || sshConnection?.tmuxSessionName;
+  const multiplexerAction = independent ? "auto" : sshConnection?.multiplexerAction;
 
   const openRemote = (sessionId: number) =>
     invoke<number>("remote_pty_open", {

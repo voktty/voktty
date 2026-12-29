@@ -380,6 +380,7 @@ it("duplicates and splits canonical project terminals with independent leases an
         undefined,
         id,
         tab.workspaceEnv,
+        tab.paneTree.kind === "leaf" ? tab.paneTree.sshSessionName : undefined,
       )
         .then((session) => opened.set(id, session))
         .catch(error);
@@ -418,7 +419,7 @@ it("duplicates and splits canonical project terminals with independent leases an
   if (!original) throw new Error("Expected the original terminal");
   let duplicateId = -1;
   await act(async () => {
-    const id = api.duplicateTab(original.id);
+    const id = api.duplicateTab(original.id, undefined, "/srv/app/fresh dir");
     if (id === null) throw new Error("Expected a duplicate terminal");
     duplicateId = id;
   });
@@ -426,7 +427,20 @@ it("duplicates and splits canonical project terminals with independent leases an
   const duplicate = api.getTab(duplicateId);
   if (!duplicate) throw new Error("Expected a duplicate terminal");
   expect(duplicate.kind).toBe("terminal");
-  expect(duplicate).toMatchObject({ projectCwd: uri });
+  expect(duplicate).toMatchObject({
+    projectCwd: uri,
+    cwd: "/srv/app/fresh dir",
+    paneTree: { cwd: "/srv/app/fresh dir", sshSessionName: duplicate.tabKey },
+  });
+  expect(mocks.invoke).toHaveBeenCalledWith(
+    "remote_pty_open",
+    expect.objectContaining({
+      sessionId: 8,
+      cwd: "/srv/app/fresh dir",
+      tmuxSessionName: duplicate.tabKey,
+      multiplexerAction: "auto",
+    }),
+  );
   await act(async () => {
     api.splitActivePane(original.id, "row");
   });

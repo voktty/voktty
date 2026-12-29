@@ -103,6 +103,7 @@ type Session = {
   ptyOpening: boolean;
   workspaceEnv: WorkspaceEnv;
   shellOverride?: string;
+  sshSessionName?: string;
   initialCwd: string | undefined;
   lastCwd: string | null;
   shellReportedCwd: boolean;
@@ -967,6 +968,7 @@ function ensureSession(
   blocks = false,
   workspaceEnv: WorkspaceEnv = LOCAL_WORKSPACE,
   shellOverride?: string,
+  sshSessionName?: string,
 ): Session {
   const existing = sessions.get(leafId);
   if (existing) {
@@ -987,6 +989,7 @@ function ensureSession(
     ptyOpening: false,
     workspaceEnv,
     shellOverride,
+    sshSessionName,
     initialCwd,
     lastCwd: null,
     shellReportedCwd: false,
@@ -1244,6 +1247,7 @@ async function openPtyForSession(
       undefined,
     leafId,
     s.workspaceEnv,
+    s.sshSessionName,
   );
   // Only resize if the bound dims changed during the spawn: a same-size
   // ResizePseudoConsole during conhost warmup is a known ConPTY trigger for
@@ -1606,6 +1610,7 @@ type Options = {
   initialCwd?: string;
   workspaceEnv?: WorkspaceEnv;
   shellOverride?: string;
+  sshSessionName?: string;
   blocks?: boolean;
   onSearchReady?: (addon: SearchAddon) => void;
   onExit?: (code: number) => void;
@@ -1621,6 +1626,7 @@ export function useTerminalSession({
   initialCwd,
   workspaceEnv = LOCAL_WORKSPACE,
   shellOverride,
+  sshSessionName,
   blocks = false,
   onSearchReady,
   onExit,
@@ -1644,6 +1650,7 @@ export function useTerminalSession({
       blocks,
       workspaceEnv,
       shellOverride,
+      sshSessionName,
     );
     s.ready.then(() => {
       if (cancelled || s.disposed) return;
@@ -1661,7 +1668,7 @@ export function useTerminalSession({
       cancelled = true;
       detachSession(leafId);
     };
-  }, [leafId, container, blocks, workspaceEnv, shellOverride]);
+  }, [leafId, container, blocks, workspaceEnv, shellOverride, sshSessionName]);
 
   const [blockMode, setBlockMode] = useState<BlockMode>("prompt");
   useEffect(() => {
@@ -1672,6 +1679,7 @@ export function useTerminalSession({
       blocks,
       workspaceEnv,
       shellOverride,
+      sshSessionName,
     );
     setBlockMode(s.blockMode);
     const cb = () => setBlockMode(sessions.get(leafId)?.blockMode ?? "prompt");
@@ -1679,7 +1687,7 @@ export function useTerminalSession({
     return () => {
       s.blockListeners.delete(cb);
     };
-  }, [leafId, blocks, workspaceEnv]);
+  }, [leafId, blocks, workspaceEnv, shellOverride, sshSessionName]);
 
   const { fontFamily, fontWeight, fontSize } = useTerminalFont();
   const zoomLevel = usePreferencesStore((p) => p.zoomLevel);
@@ -2057,9 +2065,10 @@ function followRemoteCwds(): void {
   if (document.hidden) return;
   const now = Date.now();
   for (const [leafId, s] of sessions) {
+    if (s.workspaceEnv.kind !== "ssh" || !s.focusedNow || !s.visibleNow) continue;
     if (
       !shouldFollowRemoteCwd({
-        ssh: s.workspaceEnv.kind === "ssh",
+        ssh: true,
         hasPty: s.pty !== null,
         shellExited: s.shellExited,
         visible: s.visibleNow,

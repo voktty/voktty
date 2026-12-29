@@ -186,6 +186,7 @@ type Props = {
   initialCwd?: string;
   workspaceEnv?: WorkspaceEnv;
   shellOverride?: string;
+  sshSessionName?: string;
   /** Enable command-block decorations (OSC 133) for this terminal. */
   blocks?: boolean;
   onSearchReady?: (leafId: number, addon: SearchAddon) => void;
@@ -203,6 +204,7 @@ export const TerminalPane = memo(
       initialCwd,
       workspaceEnv,
       shellOverride,
+      sshSessionName,
       blocks = false,
       onSearchReady,
       onExit,
@@ -233,6 +235,7 @@ export const TerminalPane = memo(
       initialCwd,
       workspaceEnv,
       shellOverride,
+      sshSessionName,
       blocks,
       onSearchReady: (a) => onSearchReady?.(leafId, a),
       onExit: (c) => onExit?.(leafId, c),

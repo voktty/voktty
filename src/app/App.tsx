@@ -2902,9 +2902,24 @@ function DesktopApp() {
   }, [newEditorOpen, editorSplit.request, editorSplit.close]);
 
   const handleDuplicateTab = useCallback(
-    (id: number) => {
+    async (id: number) => {
+      const original = getTab(id);
+      if (original?.kind !== "terminal" || original.collaboration) return;
+      const leaf = original.activeLeafId;
+      const liveEnv = getLeafWorkspaceEnv(leaf);
+      const spaceEnv = useSpaces.getState().spaces.find(
+        (space) => space.id === original.spaceId,
+      )?.env;
+      const env = liveEnv ?? original.workspaceEnv ?? spaceEnv ?? LOCAL_WORKSPACE;
+      const cwd = env.kind === "ssh" ? await getLiveLeafCwd(leaf) : undefined;
       const source = getTab(id);
-      if (source?.kind !== "terminal") return;
+      if (
+        source?.kind !== "terminal" ||
+        source.activeLeafId !== leaf ||
+        source.spaceId !== original.spaceId ||
+        source.workspaceEnv !== original.workspaceEnv ||
+        getLeafWorkspaceEnv(leaf) !== liveEnv
+      ) return;
 
       if (!hasRoomToSplit(source, spaceViewLimit)) {
         playErrorTone();
@@ -2912,13 +2927,8 @@ function DesktopApp() {
         return;
       }
 
-      const spacesState = useSpaces.getState();
-      const spaceEnv = spacesState.spaces.find(
-        (space) => space.id === source.spaceId,
-      )?.env;
-      const env = source.workspaceEnv ?? spaceEnv ?? LOCAL_WORKSPACE;
       setWorkspaceEnv(env);
-      const newTabId = duplicateTab(id, env);
+      const newTabId = duplicateTab(id, env, cwd ?? undefined);
       if (newTabId === null) return;
 
       const newTab = getTab(newTabId);

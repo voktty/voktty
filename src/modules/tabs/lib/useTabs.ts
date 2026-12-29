@@ -1272,7 +1272,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
   );
 
   const duplicateTab = useCallback(
-    (id: number, workspaceEnv?: WorkspaceEnv): number | null => {
+    (id: number, workspaceEnv?: WorkspaceEnv, liveCwd?: string): number | null => {
       const source = tabsRef.current.find((tab) => tab.id === id);
       if (!source || source.kind !== "terminal" || source.collaboration) {
         return null;
@@ -1281,6 +1281,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
       const leafId = nextIdRef.current++;
       const env = workspaceEnv ?? source.workspaceEnv ?? LOCAL_WORKSPACE;
       const identity = createTabIdentity(source.spaceId);
+      const cwd = liveCwd ?? findLeafCwd(source.paneTree, source.activeLeafId) ?? source.cwd;
       const newTab: TerminalTab = {
         id: tabId,
         ...identity,
@@ -1288,8 +1289,13 @@ export function useTabs(initial?: Partial<TerminalTab>) {
         spaceId: source.spaceId,
         title: source.title,
         customTitle: source.customTitle,
-        cwd: source.cwd,
-        paneTree: { kind: "leaf", id: leafId, cwd: source.cwd },
+        cwd,
+        paneTree: {
+          kind: "leaf",
+          id: leafId,
+          cwd,
+          ...(env.kind === "ssh" && { sshSessionName: identity.tabKey }),
+        },
         activeLeafId: leafId,
         blocks: source.blocks,
         workspaceEnv: env,
