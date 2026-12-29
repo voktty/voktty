@@ -92,6 +92,14 @@ export function useWhisperRecording({
     const view = current.current;
     if (view?.binding === captureCurrent) view.recording.stop();
   }, [captureCurrent]);
+  const cancel = useCallback(() => {
+    const view = current.current;
+    if (view?.binding === captureCurrent) view.recording.cancel();
+  }, [captureCurrent]);
+  const stream = useCallback(() => {
+    const view = current.current;
+    return view?.binding === captureCurrent ? view.recording.stream() : undefined;
+  }, [captureCurrent]);
 
   return {
     state,
@@ -99,6 +107,8 @@ export function useWhisperRecording({
     transcribing: state === "transcribing",
     start,
     stop,
+    cancel,
+    stream,
     supported: state !== "idle" || supportsProvider(sttProvider),
     hasKey: state !== "idle" || hasProviderKey(sttProvider, apiKeys),
     sttProvider,

@@ -196,6 +196,12 @@ export function createVoiceRecording(
         }
       }
     },
+    stream() {
+      return current?.stream;
+    },
+    cancel() {
+      if (current) cancel(current);
+    },
     stop() {
       const capture = current;
       if (!capture) return;

@@ -139,6 +139,22 @@ it("suppresses a late transcript after its original conversation retires", async
   expect(fixture.error).not.toHaveBeenCalled();
 });
 
+it("discards audio on cancel and allows a new recording", async () => {
+  const stop = vi.fn();
+  const stream = { getTracks: () => [{ stop }] };
+  fixture.media.mockResolvedValue(stream);
+  await render(() => () => true);
+  await act(async () => { void voice.start(); });
+  expect(voice.stream()).toBe(stream);
+  fixture.records[0].data();
+  await act(async () => voice.cancel());
+  expect(voice.stream()).toBeUndefined();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(fixture.transcribe).not.toHaveBeenCalled();
+  await act(async () => { void voice.start(); });
+  expect(fixture.records).toHaveLength(2);
+});
+
 it("coalesces microphone starts before permission returns", async () => {
   const permission = deferred<unknown>();
   const stop = vi.fn();
