@@ -3,14 +3,13 @@ import { toast } from "sonner";
 import { STT_PROVIDER_LABELS } from "@/modules/ai/config";
 import { useWhisperRecording } from "@/modules/ai/hooks/useWhisperRecording";
 import { t } from "@/modules/i18n";
-import { pasteIntoLeaf } from "../lib/rendererPool";
+import { pasteDictation } from "./delivery";
 import { type Dictation, dismissDictation, useDictation } from "./dictation";
 
 export default function DictationSession({ job }: { job: Dictation }) {
   const captureCurrent = useCallback(() => job.current, [job]);
   const onResult = useCallback((text: string) => {
-    const line = text.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ").trim();
-    if (line && job.current()) pasteIntoLeaf(job.target.leafId, line);
+    pasteDictation(job, text);
   }, [job]);
   const { start, stop, cancel, state, supported, hasKey, sttProvider } =
     useWhisperRecording({ captureCurrent, onResult });

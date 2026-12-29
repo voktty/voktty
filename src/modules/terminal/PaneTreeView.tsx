@@ -21,8 +21,16 @@ function DictationMount({ leafId }: { leafId: number }) {
   useLayoutEffect(() => bindDictation(leafId, () => {
     const target = captureTerminalInputTarget(leafId);
     const env = getLeafWorkspaceEnv(leafId);
-    if (!target || !env || env.kind === "serial" || !captureTerminalSubmissionTarget(leafId)) return null;
-    return { target, destination: env.kind === "ssh" ? env.connection.host : env.kind };
+    const connection = captureTerminalSubmissionTarget(leafId);
+    if (!target || !env || env.kind === "serial" || !connection) return null;
+    return {
+      target: {
+        ...target,
+        isAvailable: () => target.isAvailable() && connection.isAvailable() &&
+          getLeafWorkspaceEnv(leafId) === env,
+      },
+      destination: env.kind === "ssh" ? env.connection.host : env.kind,
+    };
   }), [leafId]);
   return job ? <Suspense fallback={null}><DictationSession job={job} /></Suspense> : null;
 }
