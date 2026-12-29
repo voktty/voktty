@@ -29,6 +29,7 @@ import {
 import {
   remoteDelete,
   remoteReadDir,
+  remoteWriteFile,
   withLostSessionRecovery,
 } from "./filesystem";
 
@@ -126,6 +127,93 @@ it("recovers but does not repeat a delete that may already have run", async () =
   );
   expect(mocks.request).toHaveBeenCalledTimes(1);
   expect(liveRemoteSessionId(5)).toBe(6);
+});
+
+it("does not disconnect a replacement when a slower directory read fails", async () => {
+  mocks.open.mockResolvedValueOnce(info(40)).mockResolvedValueOnce(info(41));
+  await openHeldRemoteSession("workspace", "p1", connection, "/srv/app");
+  let reject!: (reason: Error) => void;
+  const slow = vi.fn()
+    .mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce("ok");
+  const pending = withLostSessionRecovery(env(40), true, slow);
+  await recoverLostRemoteSession(40, "p1", connection, "/srv/app");
+  reject(lost());
+  await expect(pending).resolves.toBe("ok");
+  expect(mocks.open).toHaveBeenCalledTimes(2);
+  expect(mocks.close).not.toHaveBeenCalledWith(41);
+  await closeRemoteSessionById("workspace", 40);
+});
+
+it("recovers a second loss through an environment with the first ID", async () => {
+  mocks.open.mockResolvedValueOnce(info(50)).mockResolvedValueOnce(info(51))
+    .mockResolvedValueOnce(info(52));
+  await openHeldRemoteSession("workspace", "p1", connection, "/srv/app");
+  await recoverLostRemoteSession(50, "p1", connection, "/srv/app");
+  const read = vi.fn().mockRejectedValueOnce(lost()).mockResolvedValueOnce("ok");
+  await expect(withLostSessionRecovery(env(50), true, read)).resolves.toBe("ok");
+  expect(liveRemoteSessionId(50)).toBe(52);
+  await closeRemoteSessionById("workspace", 50);
+});
+
+it("keeps the original holders after an unsuccessful attempt and cooldown", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    mocks.open.mockResolvedValueOnce(info(60)).mockRejectedValueOnce(lost())
+      .mockResolvedValueOnce(info(61));
+    await openHeldRemoteSession("harness", "p1", connection, ".");
+    await openHeldRemoteSession("workspace", "p1", connection, ".");
+    await expect(recoverLostRemoteSession(60, "p1", connection, "/srv/app")).rejects.toThrow();
+    clock.mockReturnValue(12000);
+    await recoverLostRemoteSession(60, "p1", connection, "/srv/app");
+    expect(mocks.open).toHaveBeenLastCalledWith(connection, ".");
+    await closeRemoteSessionById("workspace", 60);
+    expect(mocks.close).not.toHaveBeenCalledWith(61);
+    await closeRemoteSessionById("harness", 60);
+    expect(mocks.close).toHaveBeenCalledWith(61);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("keeps conflicting profiles, directories and hosts out of an in-flight recovery", async () => {
+  mocks.open.mockResolvedValueOnce(info(90)).mockResolvedValueOnce(info(91));
+  await openHeldRemoteSession("workspace", "p1", connection, "/srv/app");
+  await expect(recoverLostRemoteSession(90, "p1", { host: "other.test" }, "/srv/app")).rejects.toThrow();
+  await expect(recoverLostRemoteSession(90, "p1", connection, "/srv/other")).rejects.toThrow();
+  expect(mocks.close).not.toHaveBeenCalled();
+  const recovery = recoverLostRemoteSession(90, "p1", connection, "/srv/app");
+  await Promise.all([
+    expect(recoverLostRemoteSession(90, "p2", connection, "/srv/app")).rejects.toThrow(),
+    expect(recoverLostRemoteSession(90, "p1", connection, "/srv/other")).rejects.toThrow(),
+    expect(recoverLostRemoteSession(90, "p1", { host: "other.test" }, "/srv/app")).rejects.toThrow(),
+  ]);
+  await recovery;
+  await closeRemoteSessionById("workspace", 90);
+});
+
+it("honors a Harness close while its replacement is opening", async () => {
+  mocks.open.mockResolvedValueOnce(info(70)).mockResolvedValueOnce(info(71));
+  await openHeldRemoteSession("harness", "p1", connection, "/srv/app");
+  const recovery = recoverLostRemoteSession(70, "p1", connection, "/srv/app");
+  await Promise.all([recovery, closeRemoteSessionById("harness", 70)]);
+  expect(remoteSessions.snapshot()).toEqual([]);
+  expect(mocks.close).toHaveBeenCalledWith(71);
+});
+
+it("does not replay a save when its acknowledgement is lost", async () => {
+  mocks.open.mockResolvedValueOnce(info(80)).mockResolvedValueOnce(info(81));
+  await openHeldRemoteSession("workspace", "p1", connection, "/srv/app");
+  mocks.request.mockRejectedValueOnce(lost());
+  await expect(remoteWriteFile(env(80), "/srv/app/file", "test")).rejects.toThrow("not found");
+  expect(mocks.request).toHaveBeenCalledOnce();
+  expect(liveRemoteSessionId(80)).toBe(81);
+  await closeRemoteSessionById("workspace", 80);
+});
+
+it("keeps the original ID usable after repeated reconnects", () => {
+  for (let id = 100; id < 140; id++) recordRemoteSessionReplacement(id, id + 1);
+  expect(liveRemoteSessionId(100)).toBe(140);
 });
 
 it("leaves other failures alone", async () => {

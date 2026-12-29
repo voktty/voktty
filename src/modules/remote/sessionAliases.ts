@@ -10,17 +10,10 @@
  */
 
 const MAX_ALIASES = 256;
-const MAX_HOPS = 16;
 const aliases = new Map<number, number>();
 
 export function liveRemoteSessionId(sessionId: number): number {
-  let current = sessionId;
-  for (let hop = 0; hop < MAX_HOPS; hop += 1) {
-    const next = aliases.get(current);
-    if (next === undefined || next === current) return current;
-    current = next;
-  }
-  return current;
+  return aliases.get(sessionId) ?? sessionId;
 }
 
 export function recordRemoteSessionReplacement(
@@ -34,9 +27,14 @@ export function recordRemoteSessionReplacement(
   )
     return;
   // A replacement can never point back into its own chain.
-  if (liveRemoteSessionId(replacementId) === lostId) return;
+  const live = liveRemoteSessionId(replacementId);
+  if (live === lostId) return;
+  // Recovery is rare. Flatten here so every directory or Git read needs one lookup.
+  for (const [source, target] of aliases) {
+    if (target === lostId) aliases.set(source, live);
+  }
   aliases.delete(lostId);
-  aliases.set(lostId, replacementId);
+  aliases.set(lostId, live);
   while (aliases.size > MAX_ALIASES) {
     const oldest = aliases.keys().next().value;
     if (oldest === undefined) break;

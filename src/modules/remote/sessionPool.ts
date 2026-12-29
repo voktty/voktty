@@ -124,6 +124,25 @@ export class RemoteSessionPool {
     }));
   }
 
+  /** Match the requested root or its canonical path without exposing the binding. */
+  recoveryKey(
+    sessionId: number,
+    requested: RemoteSessionKey,
+    connection: RemoteSshConnection,
+  ): RemoteSessionKey | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.info?.session_id !== sessionId) continue;
+      if (
+        entry.key.profileId !== requested.profileId ||
+        (entry.key.root !== requested.root && entry.info.workspace_root !== requested.root) ||
+        !sameRemoteSessionConnection(entry.binding, connection)
+      ) throw new RemoteSessionConnectionChangedError();
+      if (entry.closing) throw new RemoteSessionAdmissionBlockedError("retired");
+      return entry.key;
+    }
+    return undefined;
+  }
+
   async acquire(
     key: RemoteSessionKey,
     connection: RemoteSshConnection,

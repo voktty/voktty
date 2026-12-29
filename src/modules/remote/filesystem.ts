@@ -9,6 +9,7 @@ import { toDirEntries, toFileStat } from "@/modules/ssh-native/adapt";
 import { nativeHandleFor } from "@/modules/ssh-native/handles";
 import { SshNativeCallError } from "@/modules/ssh-native/client";
 import { parseRemotePath } from "@/modules/connections/model/remoteProjects";
+import { liveRemoteSessionId } from "./sessionAliases";
 import { recoverLostRemoteSession } from "./sessionManager";
 import { isSessionLostError } from "./sessionPool";
 import {
@@ -215,14 +216,16 @@ export async function withLostSessionRecovery<T>(
   retry: boolean,
   run: () => Promise<T>,
 ): Promise<T> {
+  const attempted = env.sessionId === undefined
+    ? undefined
+    : liveRemoteSessionId(env.sessionId);
   try {
     return await run();
   } catch (reason) {
-    if (env.sessionId === undefined || !isSessionLostError(reason))
-      throw reason;
+    if (attempted === undefined || !isSessionLostError(reason)) throw reason;
     try {
       await recoverLostRemoteSession(
-        env.sessionId,
+        attempted,
         env.connection.id,
         env.connection,
         env.root,
@@ -413,6 +416,7 @@ export const remoteWriteFile = withRemoteBackend(
     return (await sftpStat(handle, norm)).modifiedMs ?? 0;
   },
   helperWriteFile,
+  false,
 );
 
 function helperStat(
