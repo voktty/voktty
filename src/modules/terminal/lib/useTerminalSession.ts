@@ -109,7 +109,7 @@ type Session = {
   shellReportedCwd: boolean;
   lastShellCwdAt: number | null;
   openedAt: number;
-  cwdLookupInFlight: boolean;
+  cwdLookup?: Promise<string | null>;
   pendingExit: number | null;
   shellExited: boolean;
   callbacks: Callbacks;
@@ -995,7 +995,6 @@ function ensureSession(
     shellReportedCwd: false,
     lastShellCwdAt: null,
     openedAt: Date.now(),
-    cwdLookupInFlight: false,
     pendingExit: null,
     shellExited: false,
     callbacks: {},
@@ -1206,20 +1205,26 @@ async function openPtyForSession(
 ): Promise<PtySession> {
   const startCols = s.cols > 0 ? s.cols : 80;
   const startRows = s.rows > 0 ? s.rows : 24;
+  const isCurrent = () =>
+    !s.disposed &&
+    s.connectionState.attempt === attempt &&
+    s.connectionState.phase !== "cancelling";
   const pty = await openPty(
     startCols,
     startRows,
     {
-      onData: (bytes) => deliverPtyBytes(leafId, bytes),
+      onData: (bytes) => {
+        if (isCurrent()) deliverPtyBytes(leafId, bytes);
+      },
       onResize: (cols, rows) => {
-        if (cols <= 0 || rows <= 0) return;
+        if (!isCurrent() || cols <= 0 || rows <= 0) return;
         s.fixedGrid = true;
         s.cols = cols;
         s.rows = rows;
         setLeafCanonicalGrid(leafId, cols, rows);
       },
       onExit: (code) => {
-        if (s.connectionState.attempt !== attempt) return;
+        if (!isCurrent()) return;
         s.shellExited = true;
         s.pty = null;
         s.pendingInput = "";
@@ -1460,6 +1465,12 @@ export async function respawnSession(
   const s = sessions.get(leafId);
   if (!s || s.disposed) return;
   const reconnectPty = capturePtyReconnect(leafId);
+  const remote = s.workspaceEnv.kind === "ssh";
+  const folder = cwd ?? (remote ? s.lastCwd : null) ?? s.initialCwd;
+  s.cwdLookup = undefined;
+  s.shellReportedCwd = false;
+  s.lastShellCwdAt = null;
+  s.openedAt = Date.now();
   const previousPty = s.pty;
   s.pty = null;
   s.snapshot = null;
@@ -1492,12 +1503,12 @@ export async function respawnSession(
       s.connectionState.attempt === attempt &&
       s.connectionState.phase !== "cancelling";
     if (reconnectPty) {
-      await reconnectPty(cwd ?? s.initialCwd, isCurrent);
+      await reconnectPty(folder, isCurrent);
       if (!isCurrent()) throw new Error("Terminal reconnect was retired.");
     } else {
       void previousPty?.close();
     }
-    pty = await openPtyWithRetry(leafId, s, cwd ?? s.initialCwd, attempt);
+    pty = await openPtyWithRetry(leafId, s, folder, attempt);
   } catch (e) {
     if (s.connectionState.attempt !== attempt) return;
     s.ptyOpening = false;
@@ -1524,6 +1535,10 @@ export async function respawnSession(
   s.ptyOpening = false;
   s.pty = pty;
   s.workspaceEnv = pty.workspace ?? s.workspaceEnv;
+  if (remote && cwd && !s.shellReportedCwd && s.lastCwd !== cwd) {
+    s.lastCwd = cwd;
+    s.callbacks.onCwd?.(cwd);
+  }
   settleLeafConnection(leafId, s, attempt, "ready");
   if (s.pendingInput) {
     void pty.write(s.pendingInput);
@@ -2044,32 +2059,37 @@ export function getLeafTerminalStats(leafId: number): {
 export async function getLiveLeafCwd(leafId: number): Promise<string | null> {
   const s = sessions.get(leafId);
   if (!s) return null;
-  if (
-    s.workspaceEnv.kind === "ssh" &&
-    s.workspaceEnv.sessionId !== undefined &&
-    s.pty
-  ) {
-    const pty = s.pty;
-    const attempt = s.connectionState.attempt;
-    try {
-      const cwd = await getRemotePtyCwd(s.workspaceEnv.sessionId, pty.id);
+  const pty = s.pty;
+  if (s.workspaceEnv.kind !== "ssh" || !pty) return s.lastCwd;
+  const sessionId = pty.remoteSessionId ?? s.workspaceEnv.sessionId;
+  if (sessionId === undefined) return s.lastCwd;
+  if (s.cwdLookup) return s.cwdLookup;
+
+  const attempt = s.connectionState.attempt;
+  const lastReport = s.lastShellCwdAt;
+  const lookup = getRemotePtyCwd(sessionId, pty.id)
+    .then((cwd) => {
       if (
-        s.disposed ||
-        sessions.get(leafId) !== s ||
-        s.pty !== pty ||
-        s.connectionState.attempt !== attempt
-      )
-        return s.lastCwd;
-      if (cwd) {
-        if (s.lastCwd !== cwd) {
-          s.lastCwd = cwd;
-          s.callbacks.onCwd?.(cwd);
-        }
-        return cwd;
+        cwd &&
+        !s.disposed &&
+        sessions.get(leafId) === s &&
+        s.pty === pty &&
+        s.connectionState.attempt === attempt &&
+        s.lastShellCwdAt === lastReport &&
+        s.lastCwd !== cwd
+      ) {
+        s.lastCwd = cwd;
+        s.callbacks.onCwd?.(cwd);
       }
-    } catch {}
+      return s.lastCwd;
+    })
+    .catch(() => s.lastCwd);
+  s.cwdLookup = lookup;
+  try {
+    return await lookup;
+  } finally {
+    if (s.cwdLookup === lookup) s.cwdLookup = undefined;
   }
-  return s.lastCwd;
 }
 
 let remoteCwdTimer: number | undefined;
@@ -2091,17 +2111,12 @@ function followRemoteCwds(): void {
         openedForMs: now - s.openedAt,
         lastReportAgoMs:
           s.lastShellCwdAt === null ? undefined : now - s.lastShellCwdAt,
-        lookupInFlight: s.cwdLookupInFlight,
+        lookupInFlight: s.cwdLookup !== undefined,
       })
     ) {
       continue;
     }
-    s.cwdLookupInFlight = true;
-    void getLiveLeafCwd(leafId)
-      .catch(() => null)
-      .finally(() => {
-        s.cwdLookupInFlight = false;
-      });
+    void getLiveLeafCwd(leafId);
   }
 }
 

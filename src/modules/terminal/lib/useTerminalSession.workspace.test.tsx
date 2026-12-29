@@ -11,6 +11,10 @@ import {
   waitForLeafConnection,
 } from "@/modules/terminal/lib/useTerminalSession";
 import type { WorkspaceEnv } from "@/modules/workspace";
+import {
+  getLiveSlotForLeaf,
+  setLeafCanonicalGrid,
+} from "@/modules/terminal/lib/rendererPool";
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -108,6 +112,24 @@ it("uses the resolved helper for cwd reads and the next connection instead of th
   });
   await getLiveLeafCwd(1);
   expect(mocks.cwd).toHaveBeenLastCalledWith(9, 92);
+});
+
+it("ignores delayed data and size events from the previous connection", async () => {
+  await act(async () => root.render(<Leaf />));
+  await waitForLeafConnection(1);
+  const old = mocks.open.mock.calls[0][2];
+  await act(async () => respawnSession(1));
+  const current = mocks.open.mock.calls[1][2];
+  vi.mocked(getLiveSlotForLeaf).mockClear();
+  vi.mocked(setLeafCanonicalGrid).mockClear();
+  old.onData(new Uint8Array([65]));
+  old.onResize(100, 40);
+  expect(getLiveSlotForLeaf).not.toHaveBeenCalled();
+  expect(setLeafCanonicalGrid).not.toHaveBeenCalled();
+  current.onData(new Uint8Array([66]));
+  current.onResize(90, 30);
+  expect(getLiveSlotForLeaf).toHaveBeenCalledWith(1);
+  expect(setLeafCanonicalGrid).toHaveBeenCalledWith(1, 90, 30);
 });
 
 it("uses the captured transport probe and retains confirmation on probe failure", async () => {

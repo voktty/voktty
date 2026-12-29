@@ -125,6 +125,7 @@ describe("PTY bridge", () => {
     const session = await openPty(80, 24, { onData: vi.fn() }, undefined, false, undefined, undefined, sshEnv(7));
 
     expect(session.id).toBe(92);
+    expect(session.remoteSessionId).toBe(9);
     expect(recoverMock).toHaveBeenCalledWith(
       7,
       "server-1",
@@ -136,6 +137,29 @@ describe("PTY bridge", () => {
     expect(opens[0][1].onData).not.toBe(opens[1][1].onData);
     await session.close();
     expect(invokeMock).toHaveBeenCalledWith("remote_pty_close", { sessionId: 9, ptyId: 92 });
+  });
+
+  it("retires the failed channels while waiting for SSH recovery", async () => {
+    const onData = vi.fn();
+    const onExit = vi.fn();
+    invokeMock.mockRejectedValueOnce("remote helper closed the SSH channel");
+    recoverMock.mockImplementationOnce(async () => {
+      const failed = invokeMock.mock.calls[0][1];
+      failed.onData.onmessage(new ArrayBuffer(1));
+      failed.onExit.onmessage(1);
+      return { session_id: 9 };
+    });
+    const session = await openPty(
+      80, 24, { onData, onExit }, undefined, false, undefined, undefined, sshEnv(7),
+    );
+    expect(onData).not.toHaveBeenCalled();
+    expect(onExit).not.toHaveBeenCalled();
+    const current = invokeMock.mock.calls[1][1];
+    current.onData.onmessage(new ArrayBuffer(1));
+    expect(onData).toHaveBeenCalledOnce();
+    await session.close();
+    current.onData.onmessage(new ArrayBuffer(1));
+    expect(onData).toHaveBeenCalledOnce();
   });
 
   it("reports the original failure when the host stays unreachable", async () => {

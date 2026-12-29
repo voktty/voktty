@@ -198,6 +198,7 @@ export function createOwnedPtyTargets(limit = 256) {
         }
         return {
           id: session.id,
+          remoteSessionId: session.remoteSessionId,
           workspace: target?.workspace,
           inspectActivity: async (kind) => {
             if (!isCurrent()) return true;

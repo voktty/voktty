@@ -29,6 +29,8 @@ export type PtyHandlers = {
 
 export type PtySession = {
   id: number;
+  /** Native helper that owns this PTY, fixed even if the workspace reconnects. */
+  remoteSessionId?: number;
   workspace?: WorkspaceEnv;
   write: (data: string) => Promise<void>;
   resize: (cols: number, rows: number) => Promise<void>;
@@ -227,8 +229,8 @@ async function openNativePty(
     independent || sshConnection?.activeMultiplexerSession || sshConnection?.tmuxSessionName;
   const multiplexerAction = independent ? "auto" : sshConnection?.multiplexerAction;
 
-  const openRemote = (sessionId: number) =>
-    invoke<number>("remote_pty_open", {
+  const openRemote = async (sessionId: number) => {
+    const args = {
       sessionId,
       cols,
       rows,
@@ -238,7 +240,14 @@ async function openNativePty(
       tmuxSessionName: tmuxSessionName ?? null,
       multiplexerAction: multiplexerAction ?? null,
       ...channels(),
-    });
+    };
+    try {
+      return await invoke<number>("remote_pty_open", args);
+    } catch (error) {
+      releaseChannels();
+      throw error;
+    }
+  };
 
   let id: number;
   if (remoteWorkspace && remoteSessionId !== undefined) {
@@ -292,6 +301,7 @@ async function openNativePty(
 
   return {
     id,
+    remoteSessionId,
     inspectActivity: (kind) => {
       if (activityRetired || released) return Promise.resolve(true);
       const existing = activityReads.get(kind);

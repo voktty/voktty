@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
 import { act, useRef } from "react";
+import {
+  clearRemoteSessionAliases,
+  recordRemoteSessionReplacement,
+} from "@/modules/remote/sessionAliases";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -110,6 +114,7 @@ afterEach(async () => {
   await ownedPtyTargets.close(1);
   expect(ownedPtyTargets.size()).toBe(0);
   container.remove();
+  clearRemoteSessionAliases();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -284,6 +289,44 @@ it("retires an initial pending native open before reconnecting the same leaf", a
   });
   expect(source.release).toHaveBeenCalledOnce();
   expect(opens()[1][1]).toMatchObject({ sessionId: 8 });
+});
+
+it("reads from the helper that opened the PTY even after further replacements", async () => {
+  recordRemoteSessionReplacement(7, 17);
+  await mount();
+  expect(opens()[0][1]).toMatchObject({ sessionId: 17 });
+  recordRemoteSessionReplacement(17, 18);
+  await getLiveLeafCwd(1);
+  expect(mocks.invoke).toHaveBeenCalledWith("remote_pty_get_cwd", {
+    sessionId: 17,
+    ptyId: 91,
+  });
+});
+
+it("reconnects in the last reported SSH directory unless explicitly overridden", async () => {
+  await mount();
+  await getLiveLeafCwd(1);
+  await act(async () => respawnSession(1));
+  expect(acquire).toHaveBeenCalledWith("/srv/app/current");
+  expect(opens()[1][1]).toMatchObject({ cwd: "/srv/app/current" });
+  await act(async () => respawnSession(1, "/srv/app/manual"));
+  expect(opens()[2][1]).toMatchObject({ cwd: "/srv/app/manual" });
+  await act(async () => respawnSession(1));
+  expect(opens()[3][1]).toMatchObject({ cwd: "/srv/app/manual" });
+});
+
+it("shares overlapping directory reads and releases the lookup after failure", async () => {
+  await mount();
+  const read = deferred<string>();
+  mocks.invoke.mockClear().mockReturnValueOnce(read.promise);
+  const first = getLiveLeafCwd(1);
+  const second = getLiveLeafCwd(1);
+  read.resolve("/srv/app/shared");
+  expect(await Promise.all([first, second])).toEqual(["/srv/app/shared", "/srv/app/shared"]);
+  expect(mocks.invoke).toHaveBeenCalledOnce();
+  mocks.invoke.mockRejectedValueOnce(new Error("offline"));
+  expect(await getLiveLeafCwd(1)).toBe("/srv/app/shared");
+  expect(await getLiveLeafCwd(1)).toBe("/srv/app/current");
 });
 
 it("discards a cwd reply from the retired PTY after the replacement publishes its directory", async () => {
