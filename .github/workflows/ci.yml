@@ -72,6 +72,9 @@ jobs:
           - os: windows-latest
             node: 24
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: ${{ startsWith(matrix.os, 'macos') && format('desktop-macos-{0}', github.ref) || format('frontend-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -157,6 +160,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: ${{ startsWith(matrix.os, 'macos') && format('desktop-macos-{0}', github.ref) || format('rust-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     steps:
       - uses: actions/checkout@v7
 

@@ -118,6 +118,9 @@ jobs:
 
     name: Build ${{ matrix.label }} packages
     runs-on: ${{ matrix.platform }}
+    concurrency:
+      group: ${{ startsWith(matrix.platform, 'macos') && format('desktop-macos-{0}', github.ref) || format('package-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

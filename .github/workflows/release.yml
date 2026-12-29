@@ -100,6 +100,11 @@ jobs:
               }
               const gate = ciGate(runs, source);
               if (gate.state === 'failed') {
+                await core.summary
+                  .addHeading('Release blocked by CI')
+                  .addLink('Open the CI run for ' + source, gate.url)
+                  .addRaw(' and choose Re-run failed jobs. Wait for CI to pass before retrying Release.')
+                  .write();
                 throw new Error(`CI for ${source} ended as ${gate.conclusion}: ${gate.url}. Fix or rerun it, or release a newer commit.`);
               }
               ciUrl = gate.url;
@@ -267,6 +272,9 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare-release.outputs.matrix) }}
 
     runs-on: ${{ matrix.platform }}
+    concurrency:
+      group: ${{ startsWith(matrix.platform, 'macos') && format('desktop-macos-{0}', github.ref) || format('release-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     steps:
       - uses: actions/checkout@v7
         with:
@@ -759,6 +767,11 @@ jobs:
                 break;
               }
               if (gate.state === 'failed') {
+                await core.summary
+                  .addHeading('Release blocked by CI')
+                  .addLink('Open the CI run for ' + source, gate.url)
+                  .addRaw(' and choose Re-run failed jobs. Wait for CI to pass before retrying Release.')
+                  .write();
                 throw new Error(`CI for ${source} ended as ${gate.conclusion}: ${gate.url}. The release stays a draft. A newer push to main cancels this CI; release the newest commit instead.`);
               }
               if (gate.state === 'missing' && check > 15) {
