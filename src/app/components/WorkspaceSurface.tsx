@@ -6,7 +6,7 @@ import { HarnessStack } from "@/modules/harness/components/HarnessStack";
 import { TeamStackLazy } from "@/modules/teams/components/TeamStackLazy";
 import { MarkdownStack } from "@/modules/markdown";
 import { PreviewStackLazy } from "@/modules/preview/PreviewStackLazy";
-import { RdpStack } from "@/modules/rdp";
+import { RdpStack } from "@/modules/rdp/RdpStack";
 import type { WorkspacePlacement } from "@/modules/spaces";
 import type { Tab } from "@/modules/tabs";
 import { TerminalStack } from "@/modules/terminal";

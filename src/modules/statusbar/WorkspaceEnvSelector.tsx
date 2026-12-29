@@ -20,7 +20,8 @@ import { useHarnessProjectEnvStore } from "@/modules/harness/lib/harnessEnvStore
 import { harnessProfileStatus } from "@/modules/connections/model/harnessProfileStatus";
 import { useRemoteSessionSnapshots } from "@/modules/remote/useRemoteSessions";
 import { useTranslation } from "@/modules/i18n";
-import { type RdpConnectionProfile, useRdpConnections } from "@/modules/rdp";
+import { useRdpConnections } from "@/modules/rdp/rdpStore";
+import type { RdpConnectionProfile } from "@/modules/rdp/types";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import { InlineRename } from "@/modules/spaces/components/InlineRename";
 import {

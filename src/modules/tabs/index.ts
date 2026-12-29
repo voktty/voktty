@@ -1,8 +1,13 @@
+import { lazyDialog } from "@/components/lazyDialog";
+
+export const ActiveTabsLaunchpad = lazyDialog(
+  async () => (await import("./ActiveTabsLaunchpad")).ActiveTabsLaunchpad,
+);
+
 export { TabBar, TabIcon } from "./TabBar";
 export { VerticalTabBar } from "./VerticalTabBar";
 export { TabColorBubbles, TAB_PALETTE } from "./TabColorBubbles";
 export { TabSwitcherHud } from "./TabSwitcherHud";
-export { ActiveTabsLaunchpad } from "./ActiveTabsLaunchpad";
 export {
   useTabSwitcher,
   type TabSwitcherState,

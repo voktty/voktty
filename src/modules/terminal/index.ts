@@ -51,7 +51,6 @@ export {
 } from "./lib/useTerminalSession";
 export { TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
 export { TerminalStack } from "./TerminalStack";
-export { CommandHistoryModal } from "./history/CommandHistoryModal";
 export { useCommandHistoryStore } from "./history/commandHistoryStore";
 export { TerminalInlineSuggest } from "./TerminalInlineSuggest";
 export { useTerminalSuggestStore } from "./lib/terminalSuggestStore";

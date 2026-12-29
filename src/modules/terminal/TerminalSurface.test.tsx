@@ -47,7 +47,7 @@ vi.mock("@/modules/markdown", () => ({ MarkdownStack: () => null }));
 vi.mock("@/modules/preview/PreviewStackLazy", () => ({
   PreviewStackLazy: () => null,
 }));
-vi.mock("@/modules/rdp", () => ({ RdpStack: () => null }));
+vi.mock("@/modules/rdp/RdpStack", () => ({ RdpStack: () => null }));
 vi.mock("@/modules/terminal", async () => ({
   TerminalStack: (await import("@/modules/terminal/TerminalStack"))
     .TerminalStack,

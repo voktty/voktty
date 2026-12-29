@@ -83,8 +83,8 @@ import {
   HostShareDialog,
   type HostShareTarget,
 } from "@/modules/collab";
+import { lazyDialog, useFirstOpen } from "@/components/lazyDialog";
 import { CommandPalette, createCommandItems } from "@/modules/command-palette";
-import { ConnectionsLaunchpad } from "@/modules/connections/ConnectionsLaunchpad";
 import { useSshDisconnection } from "@/modules/connections/hooks/useSshDisconnection";
 import {
   createLauncherItems,
@@ -147,7 +147,7 @@ import { useTranslation } from "@/modules/i18n";
 import { setLspNavigator } from "@/modules/lsp";
 import type { MarkdownSearchHandle } from "@/modules/markdown";
 import { KanbanAgentBridge } from "@/modules/notes-board";
-import { OnboardingWizard } from "@/modules/onboarding";
+import { useSettingsModalStore } from "@/modules/settings/settingsModalStore";
 import {
   type DevServerCapture,
   extractLocalPort,
@@ -272,7 +272,6 @@ import {
   waitForLeafConnection,
   whenSessionReady,
   writeToSession,
-  CommandHistoryModal,
   useCommandHistoryStore,
 } from "@/modules/terminal";
 import { useTerminalCopilotStore } from "@/modules/terminal/copilot/terminalCopilotStore";
@@ -302,7 +301,6 @@ import {
   type WorkspaceSearchHit,
   WorkspaceSearchPanel,
 } from "@/modules/workspace-search";
-import { SettingsModal } from "@/settings/SettingsModal";
 import { BootstrapLoader } from "@/modules/mobile";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -423,12 +421,27 @@ function readRightPanelWidth(): number {
   }
 }
 
+const ConnectionsLaunchpad = lazyDialog(
+  async () => (await import("@/modules/connections/ConnectionsLaunchpad")).ConnectionsLaunchpad,
+);
+const LazySettingsModal = lazy(() =>
+  import("@/settings/SettingsModal").then((m) => ({ default: m.SettingsModal })),
+);
+const LazyCommandHistoryModal = lazy(() =>
+  import("@/modules/terminal/history/CommandHistoryModal").then((m) => ({
+    default: m.CommandHistoryModal,
+  })),
+);
+const LazyOnboardingWizard = lazy(() =>
+  import("@/modules/onboarding/OnboardingWizard").then((m) => ({
+    default: m.OnboardingWizard,
+  })),
+);
+
 // Lazy: pulls in the harness icon catalog (chrome/icons.tsx), which must
 // stay out of the main window's eager graph (see eager-budget.test.ts).
-const LazyBroadcastToAgentsDialog = lazy(() =>
-  import("@/modules/harness/components/BroadcastToAgentsDialog").then((m) => ({
-    default: m.BroadcastToAgentsDialog,
-  })),
+const BroadcastToAgentsDialog = lazyDialog(
+  async () => (await import("@/modules/harness/components/BroadcastToAgentsDialog")).BroadcastToAgentsDialog,
 );
 
 // Lazy and mounted only while open: the team communications log polls the
@@ -925,18 +938,15 @@ function DesktopApp() {
   const presentChat = useChatStore((s) => s.presentChat);
   const [aiSidebarMounted, setAiSidebarMounted] = useState(panelOpen);
   const agentHistoryOpen = useAgentHistoryStore((state) => state.isOpen);
-  const [agentHistoryMounted, setAgentHistoryMounted] =
-    useState(agentHistoryOpen);
+  const agentHistoryMounted = useFirstOpen(agentHistoryOpen);
+  const settingsMounted = useFirstOpen(useSettingsModalStore((s) => s.open));
+  const historyMounted = useFirstOpen(useCommandHistoryStore((s) => s.isOpen));
   const setLive = useChatStore((s) => s.setLive);
   const respondToApproval = useChatStore((s) => s.respondToApproval);
 
   useEffect(() => {
     if (panelOpen) setAiSidebarMounted(true);
   }, [panelOpen]);
-
-  useEffect(() => {
-    if (agentHistoryOpen) setAgentHistoryMounted(true);
-  }, [agentHistoryOpen]);
 
   useEffect(() => {
     const panel = verticalTabsPanelRef.current;
@@ -5688,15 +5698,20 @@ function DesktopApp() {
           />
 
           <UpdaterDialog />
-          <SettingsModal />
-          <CommandHistoryModal />
+          <Suspense fallback={null}>
+            {settingsMounted && <LazySettingsModal />}
+          </Suspense>
+          <Suspense fallback={null}>
+            {historyMounted && <LazyCommandHistoryModal />}
+          </Suspense>
           <Suspense fallback={null}>
             {agentHistoryMounted && <LazyAgentHistoryModal />}
           </Suspense>
-          <OnboardingWizard
-            open={onboardingOpen}
-            onOpenChange={setOnboardingOpen}
-          />
+          <Suspense fallback={null}>
+            {onboardingOpen && (
+              <LazyOnboardingWizard open onOpenChange={setOnboardingOpen} />
+            )}
+          </Suspense>
 
           <GitCloneModal
             open={gitCloneModalOpen}
@@ -5707,12 +5722,10 @@ function DesktopApp() {
             }}
           />
 
-          <Suspense fallback={null}>
-            <LazyBroadcastToAgentsDialog
-              open={broadcastToAgentsOpen}
-              onOpenChange={setBroadcastToAgentsOpen}
-            />
-          </Suspense>
+          <BroadcastToAgentsDialog
+            open={broadcastToAgentsOpen}
+            onOpenChange={setBroadcastToAgentsOpen}
+          />
 
           <Suspense fallback={null}>
             <LazyAgentFeedWatcher

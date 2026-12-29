@@ -3,10 +3,59 @@ import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import path from "node:path";
 import { defineConfig, type PluginOption, type UserConfig } from "vite";
-import Inspect from "vite-plugin-inspect";
 
 const host = process.env.TAURI_DEV_HOST;
 const rootDir = import.meta.dirname;
+
+// Shared by the desktop shell and deferred views. Group only modules already
+// needed at startup so optional features stay behind their dynamic imports.
+const startupModules = new Set([
+  "agent-feed/lib/attentionStore.ts",
+  "agent-history/lib/agentHistoryBridge.ts",
+  "agent-history/store/agentHistoryStore.ts",
+  "ai/lib/errors.ts",
+  "ai/lib/fileAttachmentRequest.ts",
+  "ai/lib/harnessCatalog.ts",
+  "ai/lib/keyring.ts",
+  "ai/lib/redact.ts",
+  "ai/lib/security.ts",
+  "ai/store/planStore.ts",
+  "ai/store/snippetsStore.ts",
+  "connections/model/remoteProjectRegistration.ts",
+  "connections/model/remoteSshProfiles.ts",
+  "editor/lib/diagnosticsStore.ts",
+  "explorer/lib/path.ts",
+  "harness/hooks/harnessRestoreContext.ts",
+  "harness/hooks/useHarnessProjectSelection.ts",
+  "harness/lib/harnessControlBridge.ts",
+  "harness/lib/notchStore.ts",
+  "lifecycle/windowCloseParticipants.ts",
+  "lifecycle/windowSessionState.ts",
+  "lsp/lib/uri.ts",
+  "quick-open/lib/quickOpen.ts",
+  "quick-open/lib/recentFiles.ts",
+  "remote/projectFileSource.ts",
+  "settings/openSettingsWindow.ts",
+  "settings/settingsModalStore.ts",
+  "source-control/gitHistoryRequest.ts",
+  "source-control/repositoryTarget.ts",
+  "ssh-native/transferBridge.ts",
+  "ssh/multiplexerSelection.ts",
+  "surfaces/lib/fileActionTarget.ts",
+  "surfaces/lib/harnessProjectRequest.ts",
+  "surfaces/lib/pathOpeningRequest.ts",
+  "surfaces/lib/tabDirectoryTarget.ts",
+  "surfaces/lib/tabPreviewTarget.ts",
+  "tabs/lib/tabIdentity.ts",
+  "tabs/lib/terminalProject.ts",
+  "terminal/lib/panes.ts",
+  "terminal/lib/projectTerminalRequest.ts",
+  "workspace-kit/lib/memoryConversation.ts",
+  "workspace-kit/lib/memoryConversations.ts",
+  "workspace-kit/lib/memoryIndicatorRefresh.ts",
+  "workspace-kit/lib/nativeMemoryContext.ts",
+  "workspace-kit/lib/remoteMemorySource.ts",
+]);
 
 // Bundle/treemap analysis is opt-in: `ANALYZE=true pnpm build` emits stats.html.
 const analyze = process.env.ANALYZE === "true";
@@ -26,7 +75,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
     // Module-graph inspector at /__inspect (who-imports-what, per-plugin
     // transforms). Opt-in via `pnpm dev:inspect`, never in a production build.
     ...(mode === "development" && inspectGraph
-      ? [Inspect() as PluginOption]
+      ? [(await import("vite-plugin-inspect")).default() as PluginOption]
       : []),
     ...(analyze
       ? [
@@ -85,6 +134,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
           // splitting the Harness cannot turn one cached startup payload into
           // four extra preload requests.
           if (
+            startupModules.has(id.split("/src/modules/")[1]) ||
             id.endsWith("/modules/preview/devServerStore.ts") ||
             id.endsWith("/modules/source-control/useSourceControl.ts") ||
             id.endsWith("/modules/terminal/lib/pty-bridge.ts") ||

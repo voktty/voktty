@@ -198,7 +198,7 @@ export function SettingsModal() {
   const setModalPosition = useSettingsModalStore((s) => s.setModalPosition);
   const init = usePreferencesStore((s) => s.init);
   const headerId = useId();
-  const previousOpenRef = React.useRef(open);
+  const previousOpenRef = React.useRef(false);
   const scrollContainerRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [initialSize] = React.useState(readStoredSize);
@@ -242,12 +242,6 @@ export function SettingsModal() {
     }
     if (!open && previousOpen) playVokttySound("close");
     previousOpenRef.current = open;
-  }, [open, init]);
-
-  useEffect(() => {
-    if (open) {
-      void init();
-    }
   }, [open, init]);
 
   // Restore scroll position whenever active tab changes or modal opens

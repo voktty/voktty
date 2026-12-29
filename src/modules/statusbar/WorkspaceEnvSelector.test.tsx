@@ -18,7 +18,7 @@ vi.mock("@/lib/platform", () => ({ IS_WINDOWS: false }));
 vi.mock("@/modules/i18n", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@/modules/rdp", () => ({ useRdpConnections: () => [] }));
+vi.mock("@/modules/rdp/rdpStore", () => ({ useRdpConnections: () => [] }));
 vi.mock("@/modules/harness/lib/harnessEnvStore", () => ({
   useHarnessProjectEnvStore: (select: (state: unknown) => unknown) =>
     select({ projects: mocks.projects }),

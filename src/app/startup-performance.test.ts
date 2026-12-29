@@ -18,6 +18,18 @@ function functionBody(file: string, name: string, nextName: string): string {
 }
 
 describe("startup performance invariants", () => {
+  it("defers optional desktop dialogs until requested", () => {
+    const app = source("app/App.tsx");
+    for (const [gate, component] of [
+      ["settingsMounted", "LazySettingsModal"],
+      ["historyMounted", "LazyCommandHistoryModal"],
+      ["onboardingOpen", "LazyOnboardingWizard"],
+    ]) {
+      expect(app).toContain(`const ${component} = lazy(`);
+      expect(app).toMatch(new RegExp(`${gate} && [\\s(]*<${component}\\b`));
+    }
+  });
+
   it("starts the PTY without awaiting renderer fonts", () => {
     const file = source("modules/terminal/lib/useTerminalSession.ts");
     const ensure = functionBody(file, "ensureSession", "deliverPtyBytes");

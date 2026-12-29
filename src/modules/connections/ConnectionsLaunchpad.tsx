@@ -4,7 +4,8 @@ import { IS_WINDOWS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useDockerStore } from "@/modules/docker";
 import { useTranslation } from "@/modules/i18n";
-import { type RdpConnectionProfile, useRdpConnections } from "@/modules/rdp";
+import { useRdpConnections } from "@/modules/rdp/rdpStore";
+import type { RdpConnectionProfile } from "@/modules/rdp/types";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   formatSshSubtitle,

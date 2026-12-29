@@ -1,7 +1,11 @@
 import { cn } from "@/lib/utils";
 import type { WorkspacePlacement } from "@/modules/spaces";
 import type { RdpTab, Tab } from "@/modules/tabs";
-import { RdpPane } from "./components/RdpPane";
+import { lazy, Suspense } from "react";
+
+const RdpPane = lazy(() =>
+  import("./components/RdpPane").then((m) => ({ default: m.RdpPane })),
+);
 
 type Props = {
   tabs: Tab[];
@@ -44,13 +48,15 @@ export function RdpStack({ tabs, activeId, placements }: Props) {
             }
             aria-hidden={!isActive}
           >
-            <RdpPane
-              host={tab.host}
-              port={tab.port}
-              username={tab.username}
-              domain={tab.domain}
-              autoConnect={tab.autoConnect ?? true}
-            />
+            <Suspense fallback={null}>
+              <RdpPane
+                host={tab.host}
+                port={tab.port}
+                username={tab.username}
+                domain={tab.domain}
+                autoConnect={tab.autoConnect ?? true}
+              />
+            </Suspense>
           </div>
         );
       })}
