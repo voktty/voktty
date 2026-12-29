@@ -162,9 +162,121 @@ pub async fn terminal_upload_attachment(
     .await
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn encode_png(image: &tauri::image::Image<'_>) -> Result<Vec<u8>, String> {
+    if image.rgba().len() > 64 * 1024 * 1024 {
+        return Err(DENIED.into());
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, image.width(), image.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|_| DENIED)?;
+    writer.write_image_data(image.rgba()).map_err(|_| DENIED)?;
+    writer.finish().map_err(|_| DENIED)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(DENIED.into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn clipboard_png(app: &AppHandle) -> Result<Option<Vec<u8>>, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let Ok(image) = app.clipboard().read_image() else {
+        return Ok(None);
+    };
+    encode_png(&image).map(Some)
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn clipboard_png(_app: &AppHandle) -> Result<Option<Vec<u8>>, String> {
+    Ok(None)
+}
+
+fn save_capture(dir: &Path, data: &[u8]) -> Result<String, String> {
+    fs::create_dir_all(dir).map_err(|_| DENIED)?;
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(DENIED.into());
+    }
+    let mut file = tempfile::Builder::new()
+        .prefix("capture-")
+        .suffix(".png")
+        .tempfile_in(dir)
+        .map_err(|_| DENIED)?;
+    file.write_all(data).map_err(|_| DENIED)?;
+    let path = file.path().to_str().ok_or(DENIED)?.to_owned();
+    file.keep().map_err(|_| DENIED)?;
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn terminal_clipboard_attachment(
+    window: tauri::Window,
+    state: State<'_, RemoteState>,
+    session_id: Option<u64>,
+) -> Result<Option<String>, String> {
+    if window.label() != "main" {
+        return Err(DENIED.into());
+    }
+    let slot = TRANSFERS
+        .try_acquire()
+        .map_err(|_| "Attachment queue busy")?;
+    let app = window.app_handle().clone();
+    if let Some(id) = session_id {
+        let session = remote_session(&state, id)?;
+        let permit = state.reserve_bootstrap(&session.connection)?;
+        let state = state.inner().clone();
+        return run_bootstrap_task(permit, move |permit| {
+            let _slot = slot;
+            let Some(data) = clipboard_png(&app)? else {
+                return Ok(None);
+            };
+            upload(
+                &app,
+                &state,
+                &session,
+                permit,
+                &file_name(Path::new("capture.png"), &data),
+                &data,
+            )
+            .map(Some)
+        })
+        .await;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _slot = slot;
+        let Some(data) = clipboard_png(&app)? else {
+            return Ok(None);
+        };
+        let dir = app
+            .path()
+            .app_cache_dir()
+            .map_err(|_| DENIED)?
+            .join("terminal-attachments");
+        save_capture(&dir, &data).map(Some)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn clipboard_pixels_become_unique_png_files() {
+        let image = tauri::image::Image::new(&[0, 100, 50, 255], 1, 1);
+        let bytes = encode_png(&image).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let first = save_capture(dir.path(), &bytes).unwrap();
+        let second = save_capture(dir.path(), &bytes).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first).unwrap(), bytes);
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
 
     #[test]
     fn exact_drop_grant_does_not_authorize_siblings_or_secrets() {

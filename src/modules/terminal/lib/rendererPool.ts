@@ -831,11 +831,22 @@ function createSlot(): Slot {
     }
     if (isTerminalPaste(event)) {
       if (event.type === "keydown") {
-        const targetLeafId = slot.currentLeafId;
+        const target = captureLeafAttachment(leafId);
+        const current = () => slot.currentLeafId === leafId && (target?.current() ?? true);
         void pasteClipboardIntoTerminal(
           slot.term,
-          readTerminalClipboard,
-          () => slot.currentLeafId === targetLeafId,
+          async () => {
+            const text = await readTerminalClipboard();
+            if (text || !target || !current() || IS_ANDROID) return text;
+            try {
+              const { clipboardAttachment } = await import("./terminalAttachments");
+              return await clipboardAttachment(target.env, current);
+            } catch {
+              toast.error(t("feedback.copyFailed", { error: t("common.error") }));
+              return "";
+            }
+          },
+          current,
         );
       }
       event.preventDefault();
@@ -1958,11 +1969,8 @@ function isTerminalCopy(e: KeyboardEvent): boolean {
 
 function isTerminalPaste(e: KeyboardEvent): boolean {
   return (
-    !IS_MAC &&
-    e.ctrlKey &&
-    e.shiftKey &&
     !e.altKey &&
-    !e.metaKey &&
+    (IS_MAC ? e.metaKey && !e.ctrlKey && !e.shiftKey : e.ctrlKey && !e.metaKey) &&
     (e.code === "KeyV" || e.key === "v" || e.key === "V")
   );
 }

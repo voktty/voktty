@@ -1,10 +1,24 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { uploadAttachments } from "./terminalAttachments";
+import { clipboardAttachment, uploadAttachments } from "./terminalAttachments";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const file = "/tmp/voktty-attachments-123/" + "a".repeat(64) + ".png";
 beforeEach(() => invoke.mockReset().mockResolvedValue(file));
+
+it("keeps local screenshots local and uploads only to the captured SSH session", async () => {
+  invoke.mockResolvedValueOnce("/tmp/capture.png");
+  expect(await clipboardAttachment({ kind: "local" }, () => true)).toBe("/tmp/capture.png ");
+  expect(invoke).toHaveBeenLastCalledWith("terminal_clipboard_attachment", { sessionId: null });
+  const ssh = {
+    kind: "ssh" as const, root: "/", sessionId: 8,
+    connection: { id: "fixture", host: "test.invalid", name: "test" },
+  };
+  expect(await clipboardAttachment(ssh, () => true)).toBe(file + " ");
+  expect(invoke).toHaveBeenLastCalledWith("terminal_clipboard_attachment", { sessionId: 8 });
+  expect(await clipboardAttachment(ssh, () => false)).toBe("");
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
 
 it("pastes only complete remote paths once, in drop order and without Enter", async () => {
   const paste = vi.fn(() => true);

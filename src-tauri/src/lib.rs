@@ -228,7 +228,7 @@ pub fn run() {
         let request = launch::parse_argv(launch::LaunchSource::SecondInstance, args, Some(cwd));
         launch::enqueue_and_emit(app, request);
     }));
-    #[cfg(target_os = "linux")]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_clipboard_manager::init());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder
@@ -427,6 +427,7 @@ pub fn run() {
             remote::ssh_fetch_metrics,
             remote::ssh_upload_files,
             remote::attachments::terminal_upload_attachment,
+            remote::attachments::terminal_clipboard_attachment,
             remote::ssh_download_files,
             remote::ssh_list_multiplexer_sessions,
             remote::host_local_metrics,

@@ -165,14 +165,12 @@ objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NS
 objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationCenter", "block2"] }
 window-vibrancy = "0.8"
 
-# WebKitGTK can't read external clipboard copies; mac/win webviews can.
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
 keyring = { version = "3.6", default-features = false, features = [
 	"crypto-rust",
 	"sync-secret-service",
 ] }
-tauri-plugin-clipboard-manager = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = [
@@ -198,6 +196,8 @@ nix = { version = "0.30", features = ["term", "process", "signal", "fs"] }
 zip = { version = "4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+png = "0.18"
+tauri-plugin-clipboard-manager = "2"
 rfd = "0.15"
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2.4.3"
