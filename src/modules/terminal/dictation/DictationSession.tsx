@@ -4,6 +4,7 @@ import { STT_PROVIDER_LABELS } from "@/modules/ai/config";
 import { useWhisperRecording } from "@/modules/ai/hooks/useWhisperRecording";
 import { t } from "@/modules/i18n";
 import { pasteDictation } from "./delivery";
+import { DictationOverlay } from "./DictationOverlay";
 import { type Dictation, dismissDictation, useDictation } from "./dictation";
 
 export default function DictationSession({ job }: { job: Dictation }) {
@@ -11,7 +12,7 @@ export default function DictationSession({ job }: { job: Dictation }) {
   const onResult = useCallback((text: string) => {
     pasteDictation(job, text);
   }, [job]);
-  const { start, stop, cancel, state, supported, hasKey, sttProvider } =
+  const { start, stop, cancel, stream, state, supported, hasKey, sttProvider } =
     useWhisperRecording({ captureCurrent, onResult });
 
   useLayoutEffect(() => {
@@ -45,5 +46,7 @@ export default function DictationSession({ job }: { job: Dictation }) {
       useDictation.setState({ phase: state, stop: state === "recording" ? stop : undefined });
     }
   }, [job, state, stop]);
-  return null;
+  return state === "idle" ? null : (
+    <DictationOverlay job={job} stream={stream} stop={stop} recording={state === "recording"} />
+  );
 }
