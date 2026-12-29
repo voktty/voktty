@@ -5,7 +5,10 @@ import { LOCAL_WORKSPACE, type WorkspaceEnv } from "@/modules/workspace";
 import { useEffect } from "react";
 import { useTerminalDropStore } from "./dropStore";
 import { formatDroppedPaths } from "./quoteShellPath";
-import { pasteIntoLeaf } from "./rendererPool";
+import { captureLeafAttachment, pasteIntoLeaf } from "./rendererPool";
+import { attachmentRoute } from "./attachmentRoute";
+import { toast } from "sonner";
+import { t } from "@/modules/i18n";
 
 export type TerminalPathDropTarget = {
   updateTarget: (clientX: number, clientY: number) => boolean;
@@ -19,6 +22,7 @@ export type TerminalPathDropTarget = {
 export type TerminalPathDropDeps = {
   leafIdAtPoint: (clientX: number, clientY: number) => number | null;
   paste: (leafId: number, text: string) => boolean;
+  attach?: (leafId: number, paths: string[], source: WorkspaceEnv, valid?: () => boolean) => void;
   setTarget: (leafId: number | null) => void;
   isAiChatAtPoint?: (clientX: number, clientY: number) => boolean;
   isExplorerAtPoint?: (clientX: number, clientY: number) => boolean;
@@ -107,6 +111,7 @@ function leafIdAt(x: number, y: number): number | null {
 export function createTerminalPathDropTarget({
   leafIdAtPoint,
   paste,
+  attach = (leafId, paths) => paste(leafId, formatDroppedPaths(paths)),
   setTarget,
   isAiChatAtPoint = isAiChatAt,
   isExplorerAtPoint = isExplorerAt,
@@ -146,7 +151,7 @@ export function createTerminalPathDropTarget({
       }
       const leafId = leafIdAtPoint(clientX, clientY);
       if (leafId !== null) {
-        paste(leafId, formatDroppedPaths([path]));
+        attach(leafId, [path], LOCAL_WORKSPACE);
         return true;
       }
       return openDroppedPath(path);
@@ -164,7 +169,7 @@ export function createTerminalPathDropTarget({
       const leafId = leafIdAtPoint(clientX, clientY);
       if (leafId === null) return false;
       if (isCurrent && !isCurrent()) return false;
-      paste(leafId, formatDroppedPaths([path]));
+      attach(leafId, [path], workspace, isCurrent);
       return true;
     },
     clearTarget() {
@@ -174,9 +179,29 @@ export function createTerminalPathDropTarget({
   };
 }
 
+function attachPaths(leafId: number, paths: string[], source: WorkspaceEnv, valid = () => true) {
+  const target = captureLeafAttachment(leafId);
+  const route = attachmentRoute(source, target?.env, paths);
+  const fail = () => toast.error(t("feedback.sshUploadFailed", { error: t("common.error") }));
+  if (!target || route.kind === "blocked") {
+    fail();
+    return;
+  }
+  const current = () => valid() && target.current();
+  const paste = (text: string) => current() && pasteIntoLeaf(leafId, text);
+  if (route.kind === "paste") {
+    paste(route.text);
+    return;
+  }
+  void import("./terminalAttachments")
+    .then(({ uploadAttachments }) => uploadAttachments(route.sessionId, paths, current, paste))
+    .catch(fail);
+}
+
 const terminalPathDropTarget = createTerminalPathDropTarget({
   leafIdAtPoint: leafIdAt,
   paste: pasteIntoLeaf,
+  attach: attachPaths,
   setTarget: (leafId) => useTerminalDropStore.getState().setTarget(leafId),
 });
 
@@ -229,7 +254,7 @@ export function useTerminalFileDrop(): TerminalPathDropTarget {
           }
           const leafId = leafIdAt(p.position.x, p.position.y);
           if (leafId !== null) {
-            pasteIntoLeaf(leafId, formatDroppedPaths(p.paths));
+            attachPaths(leafId, p.paths, LOCAL_WORKSPACE, () => !disposed);
           } else {
             for (const path of p.paths) {
               requestPathOpening(path, LOCAL_WORKSPACE, "unknown");

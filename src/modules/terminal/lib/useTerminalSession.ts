@@ -883,6 +883,18 @@ ensureAgentActivityListener((ptyId) => {
 });
 
 configureRendererPool({
+  captureAttachment(leafId) {
+    const session = sessions.get(leafId);
+    const target = captureTerminalSubmissionTarget(leafId);
+    if (!session?.pty || !target || !session.visibleNow) return null;
+    const env = session.workspaceEnv;
+    const sessionId = session.pty.remoteSessionId;
+    if ((env.kind === "ssh") !== (sessionId !== undefined)) return null;
+    return {
+      env: env.kind === "ssh" ? { ...env, sessionId } : env,
+      current: () => target.isAvailable() && session.visibleNow && session.workspaceEnv === env,
+    };
+  },
   resolveLeaf(leafId) {
     const s = sessions.get(leafId);
     if (!s) return null;

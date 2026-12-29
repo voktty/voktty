@@ -71,6 +71,7 @@ export type LeafSessionInfo = {
 };
 
 export type SlotAdapter = {
+  captureAttachment?(leafId: number): { env: WorkspaceEnv; current: () => boolean } | null;
   resolveLeaf(leafId: number): LeafBridge | null;
   evictLeaf(leafId: number): void;
   isLeafFocused(leafId: number): boolean;
@@ -215,6 +216,10 @@ export function poolSlotStats(): PoolSlotStat[] {
 export function pasteIntoLeaf(leafId: number, text: string): boolean {
   const slot = slots.find((s) => s.currentLeafId === leafId);
   return pasteIntoTerminal(slot?.term ?? null, text);
+}
+
+export function captureLeafAttachment(leafId: number) {
+  return adapter?.captureAttachment?.(leafId);
 }
 
 function getRecycler(): HTMLDivElement {
