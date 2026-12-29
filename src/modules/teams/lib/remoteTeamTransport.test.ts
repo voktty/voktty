@@ -68,6 +68,7 @@ describe("remote team security (E8.3)", () => {
       { profileId: "mini", root: "/srv/alias" },
       expect.objectContaining({ host: "mini.example.test" }),
       expect.any(Function),
+      "mutation",
     );
     expect(requestRemoteResult).toHaveBeenCalledWith(7, "team.fs", {
       operation: "write",

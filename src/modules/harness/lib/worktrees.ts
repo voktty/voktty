@@ -56,6 +56,7 @@ type OpenWorkspace = {
 async function withGitWorkspace<T>(
   cwd: string,
   operation: (workspace: OpenWorkspace) => Promise<T>,
+  mode: "read" | "mutation" = "mutation",
 ): Promise<T> {
   const remoteProject = parseRemotePath(cwd);
   if (remoteProject) {
@@ -93,6 +94,7 @@ async function withGitWorkspace<T>(
           },
           environmentId: project.environmentId,
         }),
+      mode,
     );
   }
 
@@ -149,6 +151,7 @@ async function withGitWorkspace<T>(
           },
         },
       }),
+    mode,
   );
 }
 
@@ -186,6 +189,7 @@ export const listWorktrees = (cwd: string): Promise<Worktrees> =>
       cwd: nativeCwd,
       ...workspaceArgs(workspace),
     }).then((result) => remapWorktrees(result, environmentId)),
+    "read",
   ).catch((error: unknown) => {
     if (isNotARepositoryError(error)) return { worktrees: [], defaultRoot: cwd };
     throw error;

@@ -202,20 +202,21 @@ export class RemoteSessionPool {
     }
   }
 
-  /** Runs `task` on a leased session and retries once on a lost session. */
+  /** Reads can retry once. A lost acknowledgement cannot prove a mutation failed. */
   async use<T>(
     key: RemoteSessionKey,
     connection: RemoteSshConnection,
     task: (info: RemoteSessionInfo) => Promise<T>,
+    operation: "read" | "mutation" = "read",
   ): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
       const lease = await this.acquire(key, connection);
       try {
         return await task(lease.info);
       } catch (reason) {
-        if (attempt === 0 && isSessionLostError(reason)) {
+        if (isSessionLostError(reason)) {
           this.invalidate(key, lease.info.session_id);
-          continue;
+          if (operation === "read" && attempt === 0) continue;
         }
         throw reason;
       } finally {

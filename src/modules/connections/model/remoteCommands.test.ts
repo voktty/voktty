@@ -2676,6 +2676,17 @@ it("rejects oversized line previews from an SSH helper", async () => {
   expect(closeRemoteWorkspace).toHaveBeenCalledWith(9);
 });
 
+it("does not replay a saved-profile write after losing the helper", async () => {
+  const { environmentId } = registerNativeProfileProject();
+  const lost = new Error("remote SSH session closed");
+  requestRemoteResult.mockRejectedValueOnce(lost);
+  await expect(runRemoteCommand("write_text_file", {
+    path: remotePath(environmentId, "/srv/app/a.txt"),
+    content: "edited",
+  })).rejects.toBe(lost);
+  expect(requestRemoteResult).toHaveBeenCalledOnce();
+});
+
 it("sends expected text to the native helper for conflict-safe remote writes", async () => {
   const { environmentId } = registerNativeProfileProject();
   requestRemoteResult.mockResolvedValueOnce({ path: "/srv/app/a.txt" });

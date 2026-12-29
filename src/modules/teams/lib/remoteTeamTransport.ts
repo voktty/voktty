@@ -49,6 +49,9 @@ export async function remoteTeamFile<T>(
           ...(content === undefined ? {} : { content }),
         });
       },
+      operation === "read" || operation === "list" || operation === "identity"
+        ? "read"
+        : "mutation",
     );
   } finally {
     pending--;

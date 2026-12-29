@@ -157,6 +157,20 @@ describe("remote Harness worktrees", () => {
     expect(mocks.closeRemoteWorkspace).toHaveBeenCalledWith(session.session_id);
   });
 
+  it("retries a lost worktree list but never repeats a creation", async () => {
+    const path = "remote://machine-1/srv/app";
+    const lost = new Error("remote SSH session closed");
+    mocks.invoke.mockRejectedValueOnce(lost).mockResolvedValueOnce({
+      worktrees: [],
+      defaultRoot: "/srv/app",
+    });
+    await listWorktrees(path);
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    mocks.invoke.mockClear().mockRejectedValueOnce(lost);
+    await expect(createWorktree(path, "topic", "HEAD", false)).rejects.toBe(lost);
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+  });
+
   it("creates on the remote machine and closes the temporary agent session", async () => {
     mocks.invoke.mockResolvedValueOnce(tree);
 

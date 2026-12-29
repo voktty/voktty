@@ -582,6 +582,18 @@ describe("RemoteSessionPool", () => {
     expect(task.mock.calls.map(([value]) => value.session_id)).toEqual([1, 2]);
   });
 
+  it("retires a lost mutation session without replaying the operation", async () => {
+    const { pool, open } = harness();
+    const failure = new Error("remote SSH session closed");
+    const save = vi.fn().mockRejectedValue(failure);
+    await expect(pool.use(key, connection, save, "mutation")).rejects.toBe(failure);
+    expect(save).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+    const next = await pool.acquire(key, connection);
+    expect(next.info.session_id).toBe(2);
+    next.release();
+  });
+
   it("does not retry ordinary task failures or retry twice", async () => {
     const { pool, open } = harness();
     await expect(
@@ -599,6 +611,9 @@ describe("RemoteSessionPool", () => {
     );
     expect(alwaysLost).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenCalledTimes(2);
+    const next = await pool.acquire(key, connection);
+    expect(next.info.session_id).toBe(3);
+    next.release();
   });
 
   it("closes the sessions of a disconnected profile and ignores stale leases", async () => {

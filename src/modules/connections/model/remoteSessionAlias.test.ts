@@ -86,7 +86,11 @@ it("keeps Harness session storage inside its leased helper and returns the saved
     { profileId: "session-alias", root: "/alias/project" },
     expect.objectContaining({ host: "host.invalid" }),
     expect.any(Function),
+    "read",
   );
+  expect(io.use.mock.calls.map((call) => call[3])).toEqual([
+    "read", "read", "mutation", "read", "mutation",
+  ]);
   expect(io.request).toHaveBeenCalledWith(17, "fs.readDir", {
     path: ".voktty/sessions",
   });
