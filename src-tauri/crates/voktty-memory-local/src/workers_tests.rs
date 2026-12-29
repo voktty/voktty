@@ -390,7 +390,7 @@ fn finishing_without_an_entered_runtime_returns_an_error_and_retires_the_consume
             .spawn(Control::Read(control.clone()), || Ok(()))
             .unwrap()
     };
-    let mut finish = Box::pin(job.finish());
+    let mut finish = std::pin::pin!(job.finish());
     assert_eq!(
         finish
             .as_mut()

@@ -72,35 +72,6 @@ impl DiscoveryControl {
     }
 }
 
-#[cfg(test)]
-mod control_tests {
-    use super::*;
-
-    #[test]
-    fn private_state_phase_rejects_original_expiry_and_cancellation() {
-        let expired = DiscoveryControl::new(Duration::ZERO);
-        assert!(matches!(expired.read_control(), Err(ReadError::Timeout)));
-        let cancelled = DiscoveryControl::default();
-        cancelled.cancel();
-        assert!(matches!(
-            cancelled.read_control(),
-            Err(ReadError::Cancelled)
-        ));
-    }
-
-    #[test]
-    fn private_state_phase_shares_bidirectional_request_cancellation() {
-        let request = DiscoveryControl::default();
-        let phase = request.read_control().unwrap();
-        phase.cancel();
-        assert!(matches!(request.read_control(), Err(ReadError::Cancelled)));
-        let request = DiscoveryControl::default();
-        let phase = request.read_control().unwrap();
-        request.cancel();
-        assert_eq!(phase.check(), Err(ReadError::Cancelled));
-    }
-}
-
 #[derive(Debug)]
 pub struct ScopeDirectory {
     pub directory_key: String,
@@ -555,5 +526,34 @@ impl Scan<'_, '_> {
             return Err(ScanStop("error"));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn private_state_phase_rejects_original_expiry_and_cancellation() {
+        let expired = DiscoveryControl::new(Duration::ZERO);
+        assert!(matches!(expired.read_control(), Err(ReadError::Timeout)));
+        let cancelled = DiscoveryControl::default();
+        cancelled.cancel();
+        assert!(matches!(
+            cancelled.read_control(),
+            Err(ReadError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn private_state_phase_shares_bidirectional_request_cancellation() {
+        let request = DiscoveryControl::default();
+        let phase = request.read_control().unwrap();
+        phase.cancel();
+        assert!(matches!(request.read_control(), Err(ReadError::Cancelled)));
+        let request = DiscoveryControl::default();
+        let phase = request.read_control().unwrap();
+        request.cancel();
+        assert_eq!(phase.check(), Err(ReadError::Cancelled));
     }
 }
