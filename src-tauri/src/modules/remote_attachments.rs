@@ -6,6 +6,38 @@ const MAX_BYTES: u64 = 50 * 1024 * 1024;
 const DENIED: &str = "Attachment is unavailable or protected";
 const FAILED: &str = "SSH attachment transfer failed";
 static TRANSFERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ACTIVE: Mutex<Vec<(uuid::Uuid, Arc<bootstrap::BootstrapOwner>)>> = Mutex::new(Vec::new());
+
+struct Active(uuid::Uuid);
+
+impl Active {
+    fn register(id: &str, permit: &BootstrapPermit) -> Result<Self, String> {
+        let id = uuid::Uuid::parse_str(id).map_err(|_| FAILED)?;
+        let mut jobs = ACTIVE.lock().map_err(|_| FAILED)?;
+        if jobs.iter().any(|(key, _)| *key == id) {
+            return Err(FAILED.into());
+        }
+        jobs.push((id, permit.owner.clone()));
+        Ok(Self(id))
+    }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        if let Ok(mut jobs) = ACTIVE.lock() {
+            jobs.retain(|(key, _)| *key != self.0);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn terminal_cancel_attachment(transfer_id: String) {
+    if let (Ok(id), Ok(jobs)) = (uuid::Uuid::parse_str(&transfer_id), ACTIVE.lock()) {
+        if let Some((_, owner)) = jobs.iter().find(|(key, _)| *key == id) {
+            owner.retire();
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Drops(Mutex<Option<(String, Instant, Vec<PathBuf>)>>);
@@ -89,6 +121,17 @@ mkdir -m 700 -- "$dir" 2>/dev/null || test -d "$dir"
 test ! -L "$dir"
 test "$(stat -c '%u:%a' -- "$dir")" = "$uid:700"
 cd "$dir"
+exec 9< .
+flock -w 15 9
+find . -maxdepth 1 -regextype posix-extended -type f -mmin +1440 -regex './([0-9a-f]{64}\.[a-zA-Z0-9]{1,16}|\.incoming\.[a-zA-Z0-9]{8})' -delete
+if test -f "$name" && test ! -L "$name" && test "$(sha256sum "$name" | cut -d' ' -f1)" = "$digest"; then
+    test "$(sha256sum | cut -d' ' -f1)" = "$digest"
+    touch -- "$name"
+    printf '%s' "$uid"
+    exit 0
+fi
+used=$(du -sb . | cut -f1)
+test "$((used + size))" -le 524288000
 tmp=$(mktemp .incoming.XXXXXXXX)
 trap 'rm -f -- "$tmp"' EXIT
 cat > "$tmp"
@@ -116,8 +159,11 @@ fn upload(
         .unwrap_or_else(|e| e.into_inner()) = Some(askpass.clone());
     let mut cmd = Command::new("ssh");
     let digest = &name[..64];
-    cmd.args(ssh_args(conn))
-        .arg(format!("name={name}; digest={digest}; {STORE}"));
+    let script = STORE.replace('\'', "'\\''");
+    cmd.args(ssh_args(conn)).arg(format!(
+        "sh -c 'name={name}; digest={digest}; size={}; {script}'",
+        data.len()
+    ));
     askpass.configure(&mut cmd)?;
     crate::modules::proc::hide_console(&mut cmd);
     let output =
@@ -139,15 +185,18 @@ pub async fn terminal_upload_attachment(
     state: State<'_, RemoteState>,
     session_id: u64,
     path: PathBuf,
+    transfer_id: String,
 ) -> Result<String, String> {
     let slot = TRANSFERS
         .try_acquire()
         .map_err(|_| "Attachment queue busy")?;
     let session = remote_session(&state, session_id)?;
     let permit = state.reserve_bootstrap(&session.connection)?;
+    let active = Active::register(&transfer_id, &permit)?;
     let state = state.inner().clone();
     let dropped = window.state::<Drops>().includes(window.label(), &path);
     run_bootstrap_task(permit, move |permit| {
+        let _active = active;
         let _slot = slot;
         let data = read_source(&path, &window.state::<WorkspaceRegistry>(), dropped)?;
         upload(
@@ -196,8 +245,39 @@ fn clipboard_png(_app: &AppHandle) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn save_capture(dir: &Path, data: &[u8]) -> Result<String, String> {
+    static SAVE: Mutex<()> = Mutex::new(());
+    let _guard = SAVE.lock().map_err(|_| DENIED)?;
     fs::create_dir_all(dir).map_err(|_| DENIED)?;
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(DENIED.into());
+    }
+    let mut total = data.len() as u64;
+    for (index, item) in fs::read_dir(dir).map_err(|_| DENIED)?.enumerate() {
+        if index >= 4096 {
+            return Err(DENIED.into());
+        }
+        let item = item.map_err(|_| DENIED)?;
+        let name = item.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("capture-") || !name.ends_with(".png") {
+            continue;
+        }
+        let meta = item.metadata().map_err(|_| DENIED)?;
+        if !meta.is_file() {
+            continue;
+        }
+        if meta
+            .modified()
+            .ok()
+            .and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age.as_secs() > 86400)
+            && fs::remove_file(item.path()).is_ok()
+        {
+            continue;
+        }
+        total = total.saturating_add(meta.len());
+    }
+    if total > 500 * 1024 * 1024 {
         return Err(DENIED.into());
     }
     let mut file = tempfile::Builder::new()
@@ -216,6 +296,7 @@ pub async fn terminal_clipboard_attachment(
     window: tauri::Window,
     state: State<'_, RemoteState>,
     session_id: Option<u64>,
+    transfer_id: Option<String>,
 ) -> Result<Option<String>, String> {
     if window.label() != "main" {
         return Err(DENIED.into());
@@ -227,8 +308,10 @@ pub async fn terminal_clipboard_attachment(
     if let Some(id) = session_id {
         let session = remote_session(&state, id)?;
         let permit = state.reserve_bootstrap(&session.connection)?;
+        let active = Active::register(transfer_id.as_deref().ok_or(FAILED)?, &permit)?;
         let state = state.inner().clone();
         return run_bootstrap_task(permit, move |permit| {
+            let _active = active;
             let _slot = slot;
             let Some(data) = clipboard_png(&app)? else {
                 return Ok(None);
@@ -264,6 +347,23 @@ pub async fn terminal_clipboard_attachment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_captures_are_removed_without_deleting_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = save_capture(dir.path(), b"old").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(90000))
+            .unwrap();
+        let other = dir.path().join("unrelated.png");
+        fs::write(&other, b"keep").unwrap();
+        save_capture(dir.path(), b"new").unwrap();
+        assert!(!Path::new(&old).exists());
+        assert!(other.exists());
+    }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[test]

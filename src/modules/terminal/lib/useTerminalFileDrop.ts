@@ -193,8 +193,9 @@ function attachPaths(leafId: number, paths: string[], source: WorkspaceEnv, vali
     paste(route.text);
     return;
   }
+  const host = target.env.kind === "ssh" ? target.env.connection.host : "SSH";
   void import("./terminalAttachments")
-    .then(({ uploadAttachments }) => uploadAttachments(route.sessionId, paths, current, paste))
+    .then(({ uploadAttachments }) => uploadAttachments(route.sessionId, paths, current, paste, host))
     .catch(fail);
 }
 
