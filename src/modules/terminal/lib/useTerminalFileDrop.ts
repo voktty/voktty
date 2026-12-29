@@ -11,6 +11,10 @@ import { toast } from "sonner";
 import { t } from "@/modules/i18n";
 
 export type TerminalPathDropTarget = {
+  dropTerminalBatch?: (
+    paths: string[], x: number, y: number,
+    source: { workspace: WorkspaceEnv; isCurrent: () => boolean },
+  ) => boolean;
   updateTarget: (clientX: number, clientY: number) => boolean;
   dropPath: (path: string, clientX: number, clientY: number) => boolean;
   /** Handles paths dragged from Voktty's explorer. Unlike native drops, a
@@ -156,6 +160,13 @@ export function createTerminalPathDropTarget({
       }
       return openDroppedPath(path);
     },
+    dropTerminalBatch(paths, x, y, source) {
+      if (!source.isCurrent() || isAiChatAtPoint(x, y) || isExplorerAtPoint(x, y)) return false;
+      const leaf = leafIdAtPoint(x, y);
+      if (leaf === null) return false;
+      attach(leaf, paths, source.workspace, source.isCurrent);
+      return true;
+    },
     dropExplorerPath(path, clientX, clientY, workspace, isCurrent) {
       if (!workspace || (isCurrent && !isCurrent())) return false;
       setTarget(null);
@@ -182,7 +193,7 @@ export function createTerminalPathDropTarget({
 function attachPaths(leafId: number, paths: string[], source: WorkspaceEnv, valid = () => true) {
   const target = captureLeafAttachment(leafId);
   const route = attachmentRoute(source, target?.env, paths);
-  const fail = () => toast.error(t("feedback.sshUploadFailed", { error: t("common.error") }));
+  const fail = () => toast.error(t("harness.chrome.dropAttachmentFailed"));
   if (!target || route.kind === "blocked") {
     fail();
     return;

@@ -79,6 +79,18 @@ describe("resolveExplorerMoveTarget", () => {
 });
 
 describe("finishExplorerDrag", () => {
+  it("passes a terminal selection as one ordered batch", () => {
+    const target = {
+      updateTarget: vi.fn(), dropPath: vi.fn(), clearTarget: vi.fn(),
+      dropTerminalBatch: vi.fn(() => true), dropExplorerPath: vi.fn(),
+    };
+    const source = { workspace: { kind: "local" as const }, isCurrent: () => true };
+    finishExplorerDrag(true, "/a", 3, 5, null, target, vi.fn(), new Set(["/a", "/b"]), source);
+    expect(target.dropTerminalBatch).toHaveBeenCalledExactlyOnceWith(["/a", "/b"], 3, 5, source);
+    expect(target.dropExplorerPath).not.toHaveBeenCalled();
+    expect(target.clearTarget).toHaveBeenCalledTimes(1);
+  });
+
   it("uses a terminal-targeted drop without moving the explorer item", () => {
     const pathDropTarget = {
       updateTarget: vi.fn(() => true),

@@ -17,13 +17,54 @@ import {
   takeFileAttachmentRequest,
 } from "@/modules/ai/lib/fileAttachmentRequest";
 
-const mocks = vi.hoisted(() => ({ listen: vi.fn(), paste: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  listen: vi.fn(), paste: vi.fn(), capture: vi.fn(), upload: vi.fn(),
+}));
+vi.mock("./terminalAttachments", () => ({ uploadAttachments: mocks.upload }));
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: mocks.listen }),
 }));
 vi.mock("@/modules/terminal/lib/rendererPool", () => ({
   pasteIntoLeaf: mocks.paste,
+  captureLeafAttachment: mocks.capture,
 }));
+
+it("routes a native Windows drop to the hovered SSH PTY and rejects a late paste", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const leaf = document.createElement("section");
+  leaf.dataset.paneLeaf = "12";
+  vi.spyOn(document, "elementFromPoint").mockReturnValue(leaf);
+  const root = createRoot(document.createElement("div"));
+  let live = true;
+  mocks.listen.mockResolvedValue(() => {});
+  mocks.capture.mockReturnValue({
+    env: { kind: "ssh", connection: { host: "fixture" }, sessionId: 77 },
+    current: () => live,
+  });
+  function Probe() {
+    useTerminalFileDrop();
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Probe />));
+    const paths = ["C:\\Users\\test\\photo.png"];
+    mocks.listen.mock.calls[mocks.listen.mock.calls.length - 1][0]({
+      payload: { type: "drop", paths, position: { x: 10, y: 10 } },
+    });
+    await vi.waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+    expect(mocks.capture).toHaveBeenCalledWith(12);
+    const [sessionId, files, current, paste] = mocks.upload.mock.calls[0];
+    expect([sessionId, files]).toEqual([77, paths]);
+    expect(current()).toBe(true);
+    live = false;
+    expect(paste("/tmp/expired.png")).toBe(false);
+    expect(mocks.paste).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each(["target", "native"])(
   "keeps %s OS drops local while the selected workspace is WSL",

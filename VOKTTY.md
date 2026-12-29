@@ -112,6 +112,10 @@ The skills settings catalog, row actions and preview-copy feedback retain their 
 
 ### PTY shell integration
 
+Terminal attachments belong to the live PTY under the pointer. The desktop uses its managed SSH session ID to select the OpenSSH connection and sends authorized file bytes over a separate, bounded stdin stream. The terminal receives only validated absolute paths through bracketed paste, without Enter. A shell that starts its own SSH client is still a local PTY. Image recognition depends on the foreground CLI and its filesystem access.
+
+Uploads accept up to ten files per drop, 50 MiB each, with two simultaneous transfers. The remote Linux staging directory is private to the remote user under `/tmp/voktty-attachments-<uid>`. Staging uses `sh`, GNU coreutils, GNU find and `flock`. Local clipboard captures use the application cache. Each store has a 500 MiB budget and removes expired files on the next write after 24 hours. Terminal paste shortcuts prefer text, then PNG. Harness composer attachments retain their own transport.
+
 PTY shells are bootstrapped via injected init scripts in `src-tauri/src/modules/pty/scripts/`:
 
 - **Unix** (`zshenv.zsh`, `zprofile.zsh`, `zlogin.zsh`, `zshrc.zsh`, `bashrc.bash`) for zsh/bash, plus `init.fish` installed to `~/.config/fish/conf.d/voktty.fish` for fish. Emit OSC 7 (cwd) and OSC 133 A/B/C/D (prompt boundaries + exit code) so the host can track cwd and detect command boundaries without re-parsing the prompt. Fish 4.0+ writes its own OSC 133 prompt markers; Voktty sets `fish_features=no-mark-prompt` and re-asserts its own prompt via `-C` to avoid doubling.

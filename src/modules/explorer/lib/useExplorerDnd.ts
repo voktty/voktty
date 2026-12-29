@@ -6,6 +6,7 @@ import type { WorkspaceEnv } from "@/modules/workspace";
 export type ExplorerPathDropTarget = {
   updateTarget: (clientX: number, clientY: number) => boolean;
   dropPath: (path: string, clientX: number, clientY: number) => boolean;
+  dropTerminalBatch?: (paths: string[], x: number, y: number, source: AttachmentSource) => boolean;
   dropExplorerPath?: (
     path: string,
     clientX: number,
@@ -73,6 +74,11 @@ export function finishExplorerDrag(
       : [source];
 
   if (commit && pathDropTarget) {
+    if (sourceContext && sources.length > 1 &&
+        pathDropTarget.dropTerminalBatch?.(sources, clientX, clientY, sourceContext)) {
+      pathDropTarget.clearTarget();
+      return;
+    }
     let handled = false;
     for (const src of sources) {
       if (sourceContext && !sourceContext.isCurrent()) break;

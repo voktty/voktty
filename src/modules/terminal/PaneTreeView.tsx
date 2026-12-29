@@ -9,6 +9,7 @@ import type { WorkspaceEnv } from "@/modules/workspace";
 import type { SearchAddon } from "@xterm/addon-search";
 import { Fragment, memo } from "react";
 import { useTerminalDropStore } from "./lib/dropStore";
+import { getLeafWorkspaceEnv } from "./lib/useTerminalSession";
 import { firstLeafSlotId, type PaneNode } from "./lib/panes";
 import { TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
 
@@ -118,9 +119,15 @@ function DropOverlay({ leafId }: { leafId: number }) {
   const { t } = useTranslation();
   const active = useTerminalDropStore((s) => s.targetLeafId === leafId);
   if (!active) return null;
+  const destination = getLeafWorkspaceEnv(leafId);
   return (
     <div className="pointer-events-none absolute inset-2 grid place-items-center rounded-lg border border-primary/45 bg-background/70 text-xs font-medium text-foreground shadow-lg backdrop-blur-sm">
-      {t("explorer.dropFilePath")}
+      {destination?.kind === "ssh" ? (
+        <div className="grid max-w-full gap-1 text-center">
+          <span>{t("harness.chrome.dropFilesToAttach")}</span>
+          <bdi className="truncate font-mono">{destination.connection.host}</bdi>
+        </div>
+      ) : t("explorer.dropFilePath")}
     </div>
   );
 }
