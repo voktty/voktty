@@ -44,7 +44,15 @@ fn inspection_without_private_state_never_creates_a_kit_or_stable_keys() {
     };
     let first = inspect_local_memory_scope(&root, &access, &DiscoveryControl::default()).unwrap();
     let second = inspect_local_memory_scope(&root, &access, &DiscoveryControl::default()).unwrap();
-    assert_eq!(first.scope.state, "absent");
+    assert_eq!(first.directories[0].state, "absent");
+    let reserved = first.directories[1..]
+        .iter()
+        .any(|ancestor| ancestor.state == "reserved");
+    assert_eq!(
+        first.scope.state,
+        if reserved { "reserved" } else { "absent" }
+    );
+    assert_eq!(second.scope.state, first.scope.state);
     assert!(first.scope.ancestry_complete);
     assert_eq!(first.scope.descendants_complete, None);
     assert_ne!(

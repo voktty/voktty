@@ -49,7 +49,21 @@ fn status_works_without_desktop_tty_or_private_state_and_creates_nothing() {
     let output = cli(root.path(), &["memory", "status", "--json"]);
     assert!(output.status.success());
     let value = result(&output);
-    assert_eq!(value["scope"]["state"], "absent");
+    // Runtime data in an ancestor can reserve the scope of an empty directory.
+    if value["scope"]["state"] == "reserved" {
+        assert!(root
+            .path()
+            .canonicalize()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .any(|ancestor| ancestor.join(".voktty").is_dir()));
+    } else {
+        assert_eq!(value["scope"]["state"], "absent");
+    }
+    assert_eq!(value["scope"]["ancestorKits"], json!([]));
+    assert_eq!(value["scope"]["blockedCount"], 0);
+    assert_eq!(value["root"], Value::Null);
     assert_eq!(value["scope"]["ancestryComplete"], true);
     assert_eq!(value["scope"]["descendantsChecked"], false);
     assert_eq!(value["capabilities"]["persistentPolicy"], false);
