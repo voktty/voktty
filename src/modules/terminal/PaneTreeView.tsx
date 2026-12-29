@@ -7,11 +7,25 @@ import { useAgentStore } from "@/modules/agents/store/agentStore";
 import { useTranslation } from "@/modules/i18n";
 import type { WorkspaceEnv } from "@/modules/workspace";
 import type { SearchAddon } from "@xterm/addon-search";
-import { Fragment, memo } from "react";
+import { Fragment, lazy, memo, Suspense, useLayoutEffect } from "react";
+import { bindDictation, useDictation } from "./dictation/dictation";
 import { useTerminalDropStore } from "./lib/dropStore";
-import { getLeafWorkspaceEnv } from "./lib/useTerminalSession";
+import { captureTerminalInputTarget, captureTerminalSubmissionTarget, getLeafWorkspaceEnv } from "./lib/useTerminalSession";
 import { firstLeafSlotId, type PaneNode } from "./lib/panes";
 import { TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
+
+const DictationSession = lazy(() => import("./dictation/DictationSession"));
+
+function DictationMount({ leafId }: { leafId: number }) {
+  const job = useDictation((s) => s.job?.target.leafId === leafId ? s.job : null);
+  useLayoutEffect(() => bindDictation(leafId, () => {
+    const target = captureTerminalInputTarget(leafId);
+    const env = getLeafWorkspaceEnv(leafId);
+    if (!target || !env || env.kind === "serial" || !captureTerminalSubmissionTarget(leafId)) return null;
+    return { target, destination: env.kind === "ssh" ? env.connection.host : env.kind };
+  }), [leafId]);
+  return job ? <Suspense fallback={null}><DictationSession job={job} /></Suspense> : null;
+}
 
 type LeafBundle = {
   setRef: (h: TerminalPaneHandle | null) => void;
@@ -91,6 +105,7 @@ export const PaneTreeView = memo(function PaneTreeView(props: Props) {
           onTitle={b.onTitle}
         />
         <DropOverlay leafId={node.id} />
+        <DictationMount leafId={node.id} />
         <FinishedPulse leafId={node.id} />
       </section>
     );
