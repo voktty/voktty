@@ -103,6 +103,8 @@ pub struct RemoteTunnelInfo {
     pub remote_port: u16,
 }
 
+#[path = "remote_attachments.rs"]
+pub mod attachments;
 #[path = "remote_bootstrap.rs"]
 mod bootstrap;
 use bootstrap::{AuthBinding, BootstrapPermit, BootstrapRegistry, CLEANUP_PENDING};

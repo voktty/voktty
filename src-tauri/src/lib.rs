@@ -210,7 +210,18 @@ pub fn run() {
     let control_state = control::ControlState::default();
     let control_for_setup = control_state.clone();
 
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default()
+        .manage(remote::attachments::Drops::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                window.state::<remote::attachments::Drops>().record(window.label(), paths);
+            }
+        })
+        .on_webview_event(|view, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                view.state::<remote::attachments::Drops>().record(view.window().label(), paths);
+            }
+        });
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         launch::focus_main_window(app);
@@ -415,6 +426,7 @@ pub fn run() {
             remote::ssh_ping,
             remote::ssh_fetch_metrics,
             remote::ssh_upload_files,
+            remote::attachments::terminal_upload_attachment,
             remote::ssh_download_files,
             remote::ssh_list_multiplexer_sessions,
             remote::host_local_metrics,
