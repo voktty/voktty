@@ -82,18 +82,24 @@ export function splitLeaf(
   newLeafId: PaneId,
   dir: SplitDir,
   newCwd?: string,
+  sshSessionName?: string,
 ): PaneNode {
+  const createLeaf = (): PaneNode => ({
+    kind: "leaf",
+    id: newLeafId,
+    cwd: newCwd,
+    ...(sshSessionName && { sshSessionName }),
+  });
   if (tree.kind === "split" && tree.dir === dir) {
     const idx = tree.children.findIndex(
       (c) => c.kind === "leaf" && c.id === targetId,
     );
     if (idx >= 0) {
-      const newLeaf: PaneNode = { kind: "leaf", id: newLeafId, cwd: newCwd };
       return {
         ...tree,
         children: [
           ...tree.children.slice(0, idx + 1),
-          newLeaf,
+          createLeaf(),
           ...tree.children.slice(idx + 1),
         ],
       };
@@ -101,18 +107,17 @@ export function splitLeaf(
   }
   if (isLeaf(tree)) {
     if (tree.id !== targetId) return tree;
-    const newLeaf: PaneNode = { kind: "leaf", id: newLeafId, cwd: newCwd };
     return {
       kind: "split",
       id: newSplitId,
       dir,
-      children: [tree, newLeaf],
+      children: [tree, createLeaf()],
     };
   }
   return {
     ...tree,
     children: tree.children.map((c) =>
-      splitLeaf(c, targetId, newSplitId, newLeafId, dir, newCwd),
+      splitLeaf(c, targetId, newSplitId, newLeafId, dir, newCwd, sshSessionName),
     ),
   };
 }
@@ -175,7 +180,8 @@ export function siblingLeafOf(
 }
 
 export function hasLeaf(tree: PaneNode, id: PaneId): boolean {
-  return leafIds(tree).includes(id);
+  if (isLeaf(tree)) return tree.id === id;
+  return tree.children.some((child) => hasLeaf(child, id));
 }
 
 type PaneRect = { id: PaneId; x: number; y: number; width: number; height: number };

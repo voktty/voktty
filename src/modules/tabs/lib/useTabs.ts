@@ -2119,55 +2119,62 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     [tabs],
   );
 
-  /** Update a leaf's cwd; mirror to the tab's `cwd` when the leaf is active.
-   * Bails out without setTabs when nothing actually changed — shell integration
-   * re-emits OSC 7 on every prompt, including empty Enters, so this fires at
-   * keystroke rate. Always-setTabs there cascades a paneTree re-render across
-   * every open tab. */
-  const setLeafCwd = useCallback((leafId: number, cwd: string) => {
-    setTabs((curr) => {
-      let changed = false;
-      const next = curr.map((t) => {
-        const updated = updateTerminalCwd(t, leafId, cwd);
-        if (updated === t) return t;
-        changed = true;
-        return updated;
+  // Pane commands can run back to back before React commits. Publish the
+  // result immediately, replaying only the pure change over queued updates.
+  const updatePanes = useCallback((change: (current: Tab[]) => Tab[]) => {
+    const before = tabsRef.current;
+    const next = change(before);
+    if (next === before) return;
+    tabsRef.current = next;
+    setTabs((current) => current === before ? next : change(current));
+  }, []);
+
+  const setLeafCwd = useCallback(
+    (leafId: number, cwd: string) => {
+      updatePanes((current) => {
+        for (const [index, tab] of current.entries()) {
+          const updated = updateTerminalCwd(tab, leafId, cwd);
+          if (updated === tab) continue;
+          const next = current.slice();
+          next[index] = updated;
+          return next;
+        }
+        return current;
       });
-      return changed ? next : curr;
-    });
-  }, []);
+    },
+    [updatePanes],
+  );
 
-  const focusPane = useCallback((tabId: number, leafId: number) => {
-    setTabs((curr) =>
-      curr.map((t) => {
-        if (t.id !== tabId || t.kind !== "terminal") return t;
-        if (!hasLeaf(t.paneTree, leafId)) return t;
-        if (t.activeLeafId === leafId) return t;
-        const cwd = findLeafCwd(t.paneTree, leafId);
-        return {
-          ...t,
-          activeLeafId: leafId,
-          ...(cwd !== undefined && { cwd }),
-        };
-      }),
-    );
-  }, []);
+  const focusPane = useCallback(
+    (tabId: number, leafId: number) => {
+      updatePanes((current) => {
+        const tab = current.find((t) => t.id === tabId);
+        if (
+          tab?.kind !== "terminal" ||
+          tab.activeLeafId === leafId ||
+          !hasLeaf(tab.paneTree, leafId)
+        ) return current;
+        const cwd = findLeafCwd(tab.paneTree, leafId);
+        return current.map((t) =>
+          t === tab ? { ...tab, activeLeafId: leafId, cwd } : t,
+        );
+      });
+    },
+    [updatePanes],
+  );
 
-  const focusNextPaneInTab = useCallback((tabId: number, delta: 1 | -1) => {
-    setTabs((curr) =>
-      curr.map((t) => {
-        if (t.id !== tabId || t.kind !== "terminal") return t;
-        const next = nextLeafId(t.paneTree, t.activeLeafId, delta);
-        if (next === t.activeLeafId) return t;
-        const cwd = findLeafCwd(t.paneTree, next);
-        return { ...t, activeLeafId: next, ...(cwd !== undefined && { cwd }) };
-      }),
-    );
-  }, []);
+  const focusNextPaneInTab = useCallback(
+    (tabId: number, delta: 1 | -1) => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (tab?.kind === "terminal")
+        focusPane(tabId, nextLeafId(tab.paneTree, tab.activeLeafId, delta));
+    },
+    [focusPane],
+  );
 
   const swapActivePaneInDirection = useCallback(
     (tabId: number, direction: PaneDirection, bounds?: PaneBounds[]) => {
-      setTabs((curr) =>
+      updatePanes((curr) =>
         curr.map((t) => {
           if (t.id !== tabId || t.kind !== "terminal") return t;
           const paneTree = swapLeafInDirection(
@@ -2180,27 +2187,26 @@ export function useTabs(initial?: Partial<TerminalTab>) {
         }),
       );
     },
-    [],
+    [updatePanes],
   );
 
-  /** Split the active leaf of `tabId` along `dir`. Returns the new leaf id. */
   const splitActivePane = useCallback(
     (tabId: number, dir: SplitDir): number | null => {
-      let newLeafId: number | null = null;
-      setTabs((curr) =>
-        curr.map((t) => {
-          if (
-            t.id !== tabId ||
-            t.kind !== "terminal" ||
-            t.blocks ||
-            t.collaboration
-          ) {
-            return t;
-          }
-          if (leafIds(t.paneTree).length >= MAX_PANES_PER_TAB) return t;
-          const splitId = nextIdRef.current++;
-          const leafId = nextIdRef.current++;
-          newLeafId = leafId;
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (
+        tab?.kind !== "terminal" ||
+        tab.blocks ||
+        tab.collaboration ||
+        leafIds(tab.paneTree).length >= MAX_PANES_PER_TAB
+      ) return null;
+      const splitId = nextIdRef.current++;
+      const leafId = nextIdRef.current++;
+      const sessionName = tab.workspaceEnv?.kind === "ssh"
+        ? `pane-${crypto.randomUUID()}`
+        : undefined;
+      updatePanes((current) =>
+        current.map((t) => {
+          if (t.id !== tabId || t.kind !== "terminal") return t;
           const paneTree = splitLeaf(
             t.paneTree,
             t.activeLeafId,
@@ -2208,77 +2214,55 @@ export function useTabs(initial?: Partial<TerminalTab>) {
             leafId,
             dir,
             t.cwd,
+            sessionName,
           );
           return { ...t, paneTree, activeLeafId: leafId };
         }),
       );
-      return newLeafId;
+      return leafId;
     },
-    [],
+    [updatePanes],
   );
 
-  const closePaneByLeaf = useCallback((leafId: number): void => {
-    let didRemove = false;
-    setTabs((curr) => {
-      const tab = curr.find(
+  const closePaneByLeaf = useCallback(
+    (leafId: number): boolean => {
+      const tabs = tabsRef.current;
+      const tab = tabs.find(
         (t) => t.kind === "terminal" && hasLeaf(t.paneTree, leafId),
       );
-      if (tab?.kind !== "terminal") return curr;
-      const newTree = removeLeaf(tab.paneTree, leafId);
-      if (newTree === null) {
-        const fallback = nextActiveInSpace(curr, tab.id);
-        if (fallback === null) return curr;
-        const next = curr.filter((x) => x.id !== tab.id);
-        setActiveId((active) => (active === tab.id ? fallback : active));
-        didRemove = true;
-        return next;
+      if (tab?.kind !== "terminal") return false;
+      const last = tab.paneTree.kind === "leaf";
+      if (last) {
+        const fallback = nextActiveInSpace(tabs, tab.id);
+        if (fallback === null) return false;
+        updatePanes((current) => current.filter((t) => t.id !== tab.id));
+        setActiveId((active) => active === tab.id ? fallback : active);
+      } else {
+        updatePanes((current) =>
+          current.map((t) => {
+            if (t.id !== tab.id || t.kind !== "terminal") return t;
+            const paneTree = removeLeaf(t.paneTree, leafId);
+            if (!paneTree) return t;
+            if (t.activeLeafId !== leafId) return { ...t, paneTree };
+            const activeLeafId = siblingLeafOf(t.paneTree, leafId) ?? leafIds(paneTree)[0];
+            const cwd = findLeafCwd(paneTree, activeLeafId);
+            return { ...t, paneTree, activeLeafId, cwd };
+          }),
+        );
       }
-      const remaining = leafIds(newTree);
-      let newActive = tab.activeLeafId;
-      if (tab.activeLeafId === leafId) {
-        const sib = siblingLeafOf(tab.paneTree, leafId);
-        newActive = sib && remaining.includes(sib) ? sib : remaining[0];
-      }
-      didRemove = true;
-      return curr.map((x) =>
-        x.id === tab.id
-          ? { ...x, paneTree: newTree, activeLeafId: newActive }
-          : x,
-      );
-    });
-    if (didRemove) disposeSession(leafId);
-  }, []);
+      disposeSession(leafId);
+      return last;
+    },
+    [updatePanes],
+  );
 
-  const closeActivePane = useCallback((tabId: number): boolean => {
-    let closedTab = false;
-    let removedLeaf: number | null = null;
-    setTabs((curr) => {
-      const t = curr.find((x) => x.id === tabId);
-      if (t?.kind !== "terminal") return curr;
-      const target = t.activeLeafId;
-      const newTree = removeLeaf(t.paneTree, target);
-      if (newTree === null) {
-        const fallback = nextActiveInSpace(curr, tabId);
-        if (fallback === null) return curr;
-        const next = curr.filter((x) => x.id !== tabId);
-        setActiveId((active) => (active === tabId ? fallback : active));
-        closedTab = true;
-        removedLeaf = target;
-        return next;
-      }
-      const remaining = leafIds(newTree);
-      const sib = siblingLeafOf(t.paneTree, target);
-      const newActive = sib && remaining.includes(sib) ? sib : remaining[0];
-      removedLeaf = target;
-      return curr.map((x) =>
-        x.id === tabId
-          ? { ...x, paneTree: newTree, activeLeafId: newActive }
-          : x,
-      );
-    });
-    if (removedLeaf !== null) disposeSession(removedLeaf);
-    return closedTab;
-  }, []);
+  const closeActivePane = useCallback(
+    (tabId: number): boolean => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      return tab?.kind === "terminal" && closePaneByLeaf(tab.activeLeafId);
+    },
+    [closePaneByLeaf],
+  );
 
   const resetWorkspace = useCallback(
     (cwd?: string, workspaceEnv: WorkspaceEnv = LOCAL_WORKSPACE) => {
