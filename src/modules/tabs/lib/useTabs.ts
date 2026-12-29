@@ -1298,6 +1298,8 @@ export function useTabs(initial?: Partial<TerminalTab>) {
         },
         activeLeafId: leafId,
         blocks: source.blocks,
+        private: source.private,
+        shellOverride: env.kind === "local" ? source.shellOverride : undefined,
         workspaceEnv: env,
         ...(workspaceScopeKey(env) ===
         workspaceScopeKey(source.workspaceEnv ?? LOCAL_WORKSPACE)

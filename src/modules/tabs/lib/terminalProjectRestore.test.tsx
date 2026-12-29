@@ -25,6 +25,30 @@ it.each(["/srv/app", "C:/Work/App", "//server/share/app"])(
   },
 );
 
+it("keeps private terminals private and preserves the selected local shell on duplication", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tabs!: ReturnType<typeof useTabs>;
+  function Host() {
+    tabs = useTabs();
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Host />));
+    await act(async () => {
+      tabs.duplicateTab(tabs.newPrivateTab());
+    });
+    expect(tabs.getTab(tabs.activeId)).toMatchObject({ private: true });
+    await act(async () => {
+      tabs.duplicateTab(tabs.newShellTab("pwsh.exe", "PowerShell"));
+    });
+    expect(tabs.getTab(tabs.activeId)).toMatchObject({ shellOverride: "pwsh.exe" });
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it("retains the original project after canonical SSH resolution, duplication and warming", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const project = "remote://voktty-ssh-build/srv/app";

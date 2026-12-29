@@ -182,6 +182,24 @@ it("keeps a failed profile on its original remote descriptor and retries explici
   expect(observed).toMatchObject({ kind: "ssh", sessionId: 7 });
 });
 
+it("stops the shared directory poller after the last SSH terminal closes", async () => {
+  const start = vi.spyOn(window, "setInterval");
+  const stop = vi.spyOn(window, "clearInterval");
+  try {
+    await act(async () => root.render(<Leaf />));
+    const index = start.mock.calls.findIndex(([, delay]) => delay === 5000);
+    expect(index).toBeGreaterThanOrEqual(0);
+    await act(async () => {
+      disposeSession(100);
+      root.render(null);
+    });
+    expect(stop).toHaveBeenCalledWith(start.mock.results[index].value);
+  } finally {
+    start.mockRestore();
+    stop.mockRestore();
+  }
+});
+
 it("closes a late project lease after the runtime is disposed without opening a PTY", async () => {
   let resolve!: (value: ProjectTerminalTarget) => void;
   mocks.resolve.mockReturnValueOnce(

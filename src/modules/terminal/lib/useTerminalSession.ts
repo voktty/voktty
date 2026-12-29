@@ -1589,6 +1589,19 @@ export function disposeSession(leafId: number): void {
   s.pendingInput = "";
   useDevServerCaptureStore.getState().clearLeaf(leafId);
   sessions.delete(leafId);
+  if (s.workspaceEnv.kind === "ssh" && remoteCwdTimer !== undefined) {
+    let hasRemote = false;
+    for (const other of sessions.values()) {
+      if (other.workspaceEnv.kind === "ssh") {
+        hasRemote = true;
+        break;
+      }
+    }
+    if (!hasRemote) {
+      window.clearInterval(remoteCwdTimer);
+      remoteCwdTimer = undefined;
+    }
+  }
   disposePtyTarget(leafId);
   blockViewportListeners.delete(leafId);
   readyLeaves.delete(leafId);
@@ -2059,7 +2072,7 @@ export async function getLiveLeafCwd(leafId: number): Promise<string | null> {
   return s.lastCwd;
 }
 
-let remoteCwdFollowerStarted = false;
+let remoteCwdTimer: number | undefined;
 
 function followRemoteCwds(): void {
   if (document.hidden) return;
@@ -2095,9 +2108,8 @@ function followRemoteCwds(): void {
 // One shared timer: it does nothing unless a focused remote terminal needs the
 // helper's answer, so local-only use pays no cost.
 function ensureRemoteCwdFollower(): void {
-  if (remoteCwdFollowerStarted) return;
-  remoteCwdFollowerStarted = true;
-  window.setInterval(followRemoteCwds, REMOTE_CWD_POLL_MS);
+  if (remoteCwdTimer !== undefined) return;
+  remoteCwdTimer = window.setInterval(followRemoteCwds, REMOTE_CWD_POLL_MS);
 }
 
 export function terminalDebugStats() {
