@@ -1,6 +1,8 @@
+import { clearRemoteSessionAliases, recordRemoteSessionReplacement } from "@/modules/remote/sessionAliases";
 import type { WorkspaceEnv } from "@/modules/workspace";
 import { describe, expect, it, vi } from "vitest";
 import {
+  prepareExplorerNavigation,
   explorerNavigationScopeKey,
   planRemoteExplorerSessionRelease,
   prepareRemoteExplorerEnv,
@@ -17,6 +19,62 @@ const remote: Extract<WorkspaceEnv, { kind: "ssh" }> = {
   root: "/root",
   sessionId: 7,
 };
+
+describe("explorer SSH navigation", () => {
+  const session = {
+    session_id: 9,
+    architecture: "x86_64",
+    workspace_root: "/",
+    helper_version: "1.0.0",
+    capabilities: [],
+  };
+
+  it("shares a pending root expansion and releases it once after tab close", async () => {
+    const pending = new Map();
+    const open = vi.fn(async () => session);
+    const publish = vi.fn(() => true);
+    const release = vi.fn();
+    const navigate = (cwd: string) =>
+      prepareExplorerNavigation(pending, 1, 2, remote, cwd, open, publish, release);
+    const first = navigate("/opt");
+    const second = navigate("/srv");
+    pending.delete(1);
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(publish).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledExactlyOnceWith({
+      ...remote, root: "/", sessionId: 9,
+    });
+  });
+
+  it("publishes only the latest pane and permits retry after failure", async () => {
+    const pending = new Map();
+    const open = vi.fn(async () => session)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ ...session, session_id: 8 });
+    const publish = vi.fn(() => true);
+    const release = vi.fn();
+    const navigate = (leaf: number) =>
+      prepareExplorerNavigation(pending, 1, leaf, remote, "/srv", open, publish, release);
+    await expect(navigate(2)).rejects.toThrow("offline");
+    expect(await Promise.all([navigate(2), navigate(3)])).toEqual([false, true]);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 9 }));
+    expect(release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 8 }));
+    expect(pending.size).toBe(0);
+  });
+
+  it("releases a replaced session only after its last owner leaves", () => {
+    const current = new Map([[1, { ...remote, sessionId: 9 }]]);
+    expect(planRemoteExplorerSessionRelease(current, [], [], [], remote)).toEqual([7]);
+    expect(planRemoteExplorerSessionRelease(current, [], [], [{ env: remote }], remote)).toEqual([]);
+    recordRemoteSessionReplacement(7, 9);
+    try {
+      expect(planRemoteExplorerSessionRelease(current, [], [], [], remote)).toEqual([]);
+    } finally {
+      clearRemoteSessionAliases();
+    }
+  });
+});
 
 describe("prepareRemoteExplorerEnv", () => {
   it("opens an explorer session when remote workspace is not yet connected", async () => {

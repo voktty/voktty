@@ -1,7 +1,8 @@
 import {
   explorerNavigationScopeKey,
   planRemoteExplorerSessionRelease,
-  prepareRemoteExplorerEnv,
+  prepareExplorerNavigation,
+  type PendingExplorerNavigation,
 } from "@/app/lib/remoteExplorerEnv";
 import { useHarnessDesktopContext } from "@/modules/surfaces/lib/useHarnessDesktopContext";
 import { toggleHarnessSessions, useLayoutVisibilityStore } from "@/modules/sidebar/layoutVisibility";
@@ -575,6 +576,11 @@ function DesktopApp() {
     useState<SearchAddon | null>(null);
   const searchInlineRef = useRef<SearchInlineHandle | null>(null);
   const terminalRefs = useRef<Map<number, TerminalPaneHandle>>(new Map());
+  const pendingExplorer = useRef(new Map<number, PendingExplorerNavigation>());
+  useEffect(() => {
+    const pending = pendingExplorer.current;
+    return () => pending.clear();
+  }, []);
   const explorerWorkspaceEnvsRef = useRef<Map<number, WorkspaceEnv>>(new Map());
   const [, setExplorerWorkspaceRevision] = useState(0);
   const editorRefs = useRef<Map<number, EditorPaneHandle>>(new Map());
@@ -623,6 +629,7 @@ function DesktopApp() {
 
   const clearWorkspaceState = useCallback(() => {
     for (const id of liveLeavesRef.current) disposeSession(id);
+    pendingExplorer.current.clear();
     const explorerTabIds = [...explorerWorkspaceEnvsRef.current.keys()];
     for (const sessionId of planRemoteExplorerSessionRelease(
       explorerWorkspaceEnvsRef.current,
@@ -1211,6 +1218,7 @@ function DesktopApp() {
         id,
         effectiveActiveId,
       );
+      pendingExplorer.current.delete(id);
       const explorerEnv = explorerWorkspaceEnvsRef.current.get(id);
       if (explorerEnv) {
         const sessionsToClose = planRemoteExplorerSessionRelease(
@@ -1304,6 +1312,7 @@ function DesktopApp() {
       );
       let removedExplorerWorkspace = false;
       for (const tab of closedTabs) {
+        pendingExplorer.current.delete(tab.id);
         const explorerEnv = explorerWorkspaceEnvsRef.current.get(tab.id);
         if (explorerEnv) {
           explorerWorkspaceEnvsRef.current.delete(tab.id);
@@ -3434,52 +3443,41 @@ function DesktopApp() {
         explorerLeafWorkspaceEnv ??
         tab.workspaceEnv ??
         workspaceEnv;
-      const prepared = await prepareRemoteExplorerEnv(
-        currentEnv,
-        rootPath,
-        openRemoteWorkspace,
-      );
-      if (!prepared.opened) return false;
-      if (!tabsRef.current.some((candidate) => candidate.id === tab.id)) {
-        if (
-          prepared.workspaceEnv.kind === "ssh" &&
-          prepared.workspaceEnv.sessionId !== undefined
-        ) {
-          const sessionsToClose = planRemoteExplorerSessionRelease(
-            explorerWorkspaceEnvsRef.current,
-            [tab.id],
-            tabsRef.current,
-            useSpaces.getState().spaces,
-          );
-          if (sessionsToClose.includes(prepared.workspaceEnv.sessionId)) {
-            void closeRemoteSessionById("workspace", prepared.workspaceEnv.sessionId).catch(
-              () => {},
-            );
-          }
-        }
-        return false;
-      }
-      explorerWorkspaceEnvsRef.current.set(tab.id, prepared.workspaceEnv);
-      setExplorerWorkspaceRevision((revision) => revision + 1);
-      if (
-        previousExplorerEnv?.kind === "ssh" &&
-        previousExplorerEnv.sessionId !== undefined &&
-        prepared.workspaceEnv.kind === "ssh" &&
-        previousExplorerEnv.sessionId !== prepared.workspaceEnv.sessionId
-      ) {
-        const sessionsToClose = planRemoteExplorerSessionRelease(
+      const release = (retired: WorkspaceEnv) => {
+        const sessions = planRemoteExplorerSessionRelease(
           explorerWorkspaceEnvsRef.current,
           [],
           tabsRef.current,
           useSpaces.getState().spaces,
+          retired,
         );
-        if (sessionsToClose.includes(previousExplorerEnv.sessionId)) {
-          void closeRemoteSessionById("workspace", previousExplorerEnv.sessionId).catch(
-            () => {},
-          );
+        for (const id of sessions) {
+          void closeRemoteSessionById("workspace", id).catch(() => {});
         }
-      }
-      return true;
+      };
+      return prepareExplorerNavigation(
+        pendingExplorer.current,
+        tab.id,
+        tab.activeLeafId,
+        currentEnv,
+        rootPath,
+        openRemoteWorkspace,
+        (next) => {
+          const latest = tabsRef.current.find((entry) => entry.id === tab.id);
+          if (
+            latest?.kind !== "terminal" ||
+            latest.tabKey !== tab.tabKey ||
+            latest.activeLeafId !== tab.activeLeafId ||
+            latest.workspaceEnv !== tab.workspaceEnv ||
+            explorerWorkspaceEnvsRef.current.get(tab.id) !== previousExplorerEnv
+          ) return false;
+          explorerWorkspaceEnvsRef.current.set(tab.id, next);
+          setExplorerWorkspaceRevision((revision) => revision + 1);
+          if (previousExplorerEnv) release(previousExplorerEnv);
+          return true;
+        },
+        release,
+      );
     },
     [explorerTerminalId, explorerLeafWorkspaceEnv, workspaceEnv],
   );
