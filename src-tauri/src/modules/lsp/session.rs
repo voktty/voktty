@@ -296,8 +296,9 @@ mod tests {
 
     #[test]
     fn drop_kills_child() {
-        let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "sleep 30"]).stdin(Stdio::piped());
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30").process_group(0).stdin(Stdio::piped());
         let child = Arc::new(SharedChild::spawn(&mut cmd).expect("spawn"));
         let stdin = child.take_stdin();
         let session = dummy_session(child.clone(), stdin);
