@@ -4,13 +4,19 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { DictationButton } from "./DictationButton";
 import DictationSession from "./DictationSession";
-import { bindDictation, useDictation } from "./dictation";
+import { bindDictation, toggleDictation, useDictation } from "./dictation";
+
+const generateText = vi.hoisted(() => vi.fn());
+vi.mock("../copilot/generateTerminalCommand", () => ({
+  terminalModel: async () => ({ model: "test", generateText }),
+}));
 
 const paste = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../lib/rendererPool", () => ({ pasteIntoLeaf: paste }));
 vi.mock("@/modules/i18n", () => ({ t: String, useTranslation: () => ({ t: String }) }));
 vi.mock("@/modules/ai/store/chatStore", () => ({
-  useChatStore: Object.assign(() => ({}), { getState: () => ({ apiKeys: {} }) }),
+  useChatStore: Object.assign((select: (state: unknown) => unknown) =>
+    select({ apiKeys: {}, selectedModelId: "test" }), { getState: () => ({ apiKeys: {} }) }),
 }));
 vi.mock("@/modules/settings/preferences", () => ({
   usePreferencesStore: Object.assign(() => "browser", { getState: () => ({ sttProvider: "browser" }) }),
@@ -55,6 +61,21 @@ it("pastes once in the original CLI and drops late results after Escape or recon
     expect(useDictation.getState().phase).toBe("recording");
     await click();
     expect(paste).toHaveBeenCalledWith(7, "describe this");
+    await act(async () => { toggleDictation(7, true); });
+    await click();
+    expect(generateText).not.toHaveBeenCalled();
+    expect(paste).toHaveBeenCalledOnce();
+    const improve = node.querySelectorAll("button")[1];
+    const original = node.querySelector("textarea")!.value;
+    generateText.mockRejectedValueOnce(Error("offline"));
+    await act(async () => improve.click());
+    expect(node.querySelector("textarea")!.value).toBe(original);
+    generateText.mockResolvedValueOnce({ text: "revised\ntext" });
+    await act(async () => improve.click());
+    expect(generateText).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: original }));
+    expect(paste).toHaveBeenCalledOnce();
+    await act(async () => node.querySelectorAll("button")[4].click());
+    expect(paste).toHaveBeenLastCalledWith(7, "revised text");
     await click();
     const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
     await act(async () => { window.dispatchEvent(esc); });
@@ -65,7 +86,7 @@ it("pastes once in the original CLI and drops late results after Escape or recon
     await act(async () => invalidate());
     finish();
     expect(abort).toHaveBeenCalledTimes(2);
-    expect(paste).toHaveBeenCalledOnce();
+    expect(paste).toHaveBeenCalledTimes(2);
     expect(target.run).not.toHaveBeenCalled();
     expect(useDictation.getState().job).toBeNull();
   } finally {

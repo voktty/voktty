@@ -17,6 +17,7 @@ export function bindDictation(leafId: number, capture: Capture) {
 }
 
 export type Dictation = {
+  review?: boolean;
   target: TerminalInputTarget;
   destination: string;
   current: () => boolean;
@@ -24,7 +25,7 @@ export type Dictation = {
 
 type State = {
   job: Dictation | null;
-  phase: "idle" | "starting" | "recording" | "transcribing";
+  phase: "idle" | "starting" | "recording" | "transcribing" | "review";
   stop?: () => void;
 };
 
@@ -36,7 +37,7 @@ export function dismissDictation(job: Dictation) {
   }
 }
 
-export function toggleDictation(leafId: number) {
+export function toggleDictation(leafId: number, review = false) {
   const { job, stop } = useDictation.getState();
   if (job) {
     if (job.target.leafId === leafId && stop) stop();
@@ -49,6 +50,7 @@ export function toggleDictation(leafId: number) {
     return;
   }
   const session: Dictation = {
+    review,
     ...pane,
     current: () => useDictation.getState().job === session && pane.target.isAvailable(),
   };

@@ -104,7 +104,7 @@ it.each(["/project", "remote://machine/project"])("declares every catalog comman
   const ids = [...new Set([...catalog.map((item) => item.id), ...SHORTCUTS.map((item) => item.id)])];
   expect(ids.filter((id) => !declaredCommandSurfaceRule(id))).toEqual([]);
   const globalEditorCommands = new Set(["editor.openFile", "editor.openFolder", "editor.quickOpen", "editor.reopenClosed", "editor.problems"]);
-  const terminalCommands = new Set(["pane.focusNext", "pane.focusPrev", "pane.swapLeft", "pane.swapRight", "pane.swapUp", "pane.swapDown", "terminal.toggleInput", "blocks.prev", "blocks.next"]);
+  const terminalCommands = new Set(["pane.focusNext", "pane.focusPrev", "pane.swapLeft", "pane.swapRight", "pane.swapUp", "pane.swapDown", "terminal.dictate", "terminal.toggleInput", "blocks.prev", "blocks.next"]);
   for (const kind of ["harness", "terminal", "editor", "other"] as const) {
     const surface = resolveActiveSurface({ kind, ownerId: 1, cwd, projectCwd: cwd, folder: cwd });
     for (const id of ids) {

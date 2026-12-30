@@ -7,7 +7,6 @@ import {
 import { useChatStore } from "@/modules/ai";
 import { AgentStatusPill } from "@/modules/ai/components/AgentStatusPill";
 import { AiOpenButton } from "@/modules/ai/components/AiStatusBarControls";
-import { DictationButton } from "@/modules/terminal/dictation/DictationButton";
 import {
   SearchInline,
   type SearchInlineHandle,
@@ -52,6 +51,12 @@ import {
   harnessProjectEnvironmentFor,
   useHarnessProjectEnvStore,
 } from "@/modules/harness/lib/harnessEnvStore";
+
+const LazyDictationButton = lazy(() =>
+  import("@/modules/terminal/dictation/DictationButton").then(({ DictationButton }) => ({
+    default: DictationButton,
+  })),
+);
 
 const LazyFloatingArcadeWidget = lazy(() =>
   import("./components/FloatingArcadeWidget").then((m) => ({
@@ -356,7 +361,11 @@ export function StatusBar({
           <PacmanIcon size={14} className={arcadeOpen ? "text-yellow-400" : undefined} />
         </Button>
         <span className="mx-0.5 h-3.5 w-px shrink-0 rounded-full bg-border" />
-        {activeLeafId !== undefined && <DictationButton leafId={activeLeafId} />}
+        {activeLeafId !== undefined && (
+          <Suspense fallback={<span className="size-6" />}>
+            <LazyDictationButton leafId={activeLeafId} />
+          </Suspense>
+        )}
         {hasComposer ? (
           <>
             <AgentStatusPill onClick={onToggleAi} />

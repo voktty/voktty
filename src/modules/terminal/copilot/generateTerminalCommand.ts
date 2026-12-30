@@ -20,13 +20,10 @@ export type GenerateCommandParams = {
 export async function generateTerminalCommand(
   params: GenerateCommandParams,
 ): Promise<CopilotCommandResult> {
-  requireAiRuntime();
   const chatState = useChatStore.getState();
   const prefsState = usePreferencesStore.getState();
 
   const modelId = chatState.selectedModelId || DEFAULT_MODEL_ID;
-  const apiKeys = chatState.apiKeys;
-  const customEndpointKeys = chatState.customEndpointKeys;
 
   const langId = prefsState.language ?? "en";
   const langObj = SUPPORTED_LANGUAGES.find((l) => l.id === langId);
@@ -34,22 +31,7 @@ export async function generateTerminalCommand(
     ? `${langObj.label} (${langObj.id})`
     : "English (en)";
 
-  const [{ generateText }, { buildConfiguredLanguageModel }] =
-    await Promise.all([import("ai"), import("@/modules/ai/lib/agent")]);
-
-  const model = await buildConfiguredLanguageModel(modelId, apiKeys, {
-    lmstudioBaseURL: prefsState.lmstudioBaseURL,
-    lmstudioModelId: prefsState.lmstudioModelId,
-    mlxBaseURL: prefsState.mlxBaseURL,
-    mlxModelId: prefsState.mlxModelId,
-    ollamaBaseURL: prefsState.ollamaBaseURL,
-    ollamaModelId: prefsState.ollamaModelId,
-    openaiCompatibleBaseURL: prefsState.openaiCompatibleBaseURL,
-    openaiCompatibleModelId: prefsState.openaiCompatibleModelId,
-    openrouterModelId: prefsState.openrouterModelId,
-    customEndpoints: prefsState.customEndpoints,
-    customEndpointKeys,
-  });
+  const { generateText, model } = await terminalModel(modelId);
 
   const systemPrompt = `You are a high-performance terminal command generator embedded in Voktty AI terminal.
 Environment:
@@ -112,4 +94,27 @@ Rules:
   }
 
   return { command: cleaned };
+}
+
+export async function terminalModel(modelId: string) {
+  requireAiRuntime();
+  const { apiKeys, customEndpointKeys } = useChatStore.getState();
+  const prefsState = usePreferencesStore.getState();
+  const [{ generateText }, { buildConfiguredLanguageModel }] =
+    await Promise.all([import("ai"), import("@/modules/ai/lib/agent")]);
+
+  const model = await buildConfiguredLanguageModel(modelId, apiKeys, {
+    lmstudioBaseURL: prefsState.lmstudioBaseURL,
+    lmstudioModelId: prefsState.lmstudioModelId,
+    mlxBaseURL: prefsState.mlxBaseURL,
+    mlxModelId: prefsState.mlxModelId,
+    ollamaBaseURL: prefsState.ollamaBaseURL,
+    ollamaModelId: prefsState.ollamaModelId,
+    openaiCompatibleBaseURL: prefsState.openaiCompatibleBaseURL,
+    openaiCompatibleModelId: prefsState.openaiCompatibleModelId,
+    openrouterModelId: prefsState.openrouterModelId,
+    customEndpoints: prefsState.customEndpoints,
+    customEndpointKeys,
+  });
+  return { generateText, model };
 }

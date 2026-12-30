@@ -112,6 +112,8 @@ The skills settings catalog, row actions and preview-copy feedback retain their 
 
 ### PTY shell integration
 
+Terminal dictation uses the shared speech provider and binds each recording to the original input epoch, PTY and workspace environment. Losing that target discards the result. Delivery pastes a single line without control characters or Enter. Optional review sends the draft to the selected language model only on explicit request and requires a separate paste action.
+
 Terminal attachments belong to the live PTY under the pointer. The desktop uses its managed SSH session ID to select the OpenSSH connection and sends authorized file bytes over a separate, bounded stdin stream. The terminal receives only validated absolute paths through bracketed paste, without Enter. A shell that starts its own SSH client is still a local PTY. Image recognition depends on the foreground CLI and its filesystem access.
 
 Uploads accept up to ten files per drop, 50 MiB each, with two simultaneous transfers. The remote Linux staging directory is private to the remote user under `/tmp/voktty-attachments-<uid>`. Staging uses `sh`, GNU coreutils, GNU find and `flock`. Local clipboard captures use the application cache. Each store has a 500 MiB budget and removes expired files on the next write after 24 hours. Terminal paste shortcuts prefer text, then PNG. Harness composer attachments retain their own transport.
