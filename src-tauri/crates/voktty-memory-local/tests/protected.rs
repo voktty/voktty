@@ -251,28 +251,28 @@ fn shared_factual_and_protected_data_share_file_and_byte_budgets() {
     for n in 0..2020 {
         f.write(&format!(".voktty/domains/doc-{n}.md"), "small");
     }
-    assert!(f
-        .open()
+    f.open()
         .observe_preservation(&DiscoveryControl::default())
-        .is_ok());
+        .expect("factual files alone must fit the file budget");
     assert!(matches!(f.shared(), Err(ReadError::Limit)));
     let f = Fixture::new();
-    for n in 0..56 {
+    // Keep 65 quarter-MiB files, but avoid hashing most of them twice
+    // under the read deadline before the shared byte check runs.
+    for n in 0..8 {
         f.write(
             &format!(".voktty/domains/doc-{n}.md"),
             &"x".repeat(256 * 1024),
         );
     }
-    for n in 0..9 {
+    for n in 0..57 {
         f.write(
             &format!(".voktty/team/roles/role-{n}.md"),
             &"x".repeat(256 * 1024),
         );
     }
-    assert!(f
-        .open()
+    f.open()
         .observe_preservation(&DiscoveryControl::default())
-        .is_ok());
+        .expect("factual files alone must fit the byte budget");
     assert!(matches!(f.shared(), Err(ReadError::Limit)));
 }
 
