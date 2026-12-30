@@ -101,6 +101,7 @@ const RULES: Readonly<Record<ShortcutId, CommandSurfaceRule>> = {
   "pane.swapRight": TERMINAL,
   "pane.swapUp": TERMINAL,
   "pane.swapDown": TERMINAL,
+  "terminal.dictate": TERMINAL,
   "terminal.toggleInput": TERMINAL,
   "blocks.prev": TERMINAL,
   "blocks.next": TERMINAL,

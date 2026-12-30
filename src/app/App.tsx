@@ -275,6 +275,7 @@ import {
   writeToSession,
   useCommandHistoryStore,
 } from "@/modules/terminal";
+import { toggleDictation } from "@/modules/terminal/dictation/dictation";
 import { useTerminalCopilotStore } from "@/modules/terminal/copilot/terminalCopilotStore";
 import {
   ThemeProvider,
@@ -3153,6 +3154,10 @@ function DesktopApp() {
             ? currentTab.activeLeafId
             : getActiveTerminalLeafId();
         useTerminalCopilotStore.getState().toggleCopilot(leafId);
+      },
+      "terminal.dictate": () => {
+        const tab = tabsRef.current.find((item) => item.id === effectiveActiveId);
+        if (tab?.kind === "terminal") toggleDictation(tab.activeLeafId);
       },
       "terminal.toggleInput": () => {
         const currentTab = tabsRef.current.find(

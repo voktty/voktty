@@ -98,6 +98,10 @@ export function shouldDisableShortcut(
     return true;
   }
 
+  if (id === "terminal.dictate") {
+    return !inTerminal || activeTabKind !== "terminal" || !!event.getModifierState?.("AltGraph");
+  }
+
   // 5. Terminal clear (⌘K on Mac): only when focused inside a terminal
   if (id === "terminal.clear") {
     return !inTerminal;

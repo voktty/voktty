@@ -38,6 +38,7 @@ export type ShortcutId =
   | "pane.source"
   | "terminal.clear"
   | "terminal.copilot"
+  | "terminal.dictate"
   | "terminal.toggleInput"
   | "terminal.history"
   | "blocks.prev"
@@ -280,6 +281,12 @@ export const SHORTCUTS: Shortcut[] = [
     labelKey: "shortcuts.labels.terminalCopilot",
     group: "Terminal",
     defaultBindings: [{ [MOD_PROP]: true, key: "k" }],
+  },
+  {
+    id: "terminal.dictate",
+    labelKey: "ai.composerVoice",
+    group: "Terminal",
+    defaultBindings: [{ [MOD_PROP]: true, alt: true, key: "m" }],
   },
   {
     id: "terminal.toggleInput",

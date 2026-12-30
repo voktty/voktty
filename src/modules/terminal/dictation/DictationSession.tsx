@@ -23,6 +23,13 @@ export default function DictationSession({ job }: { job: Dictation }) {
     const unsubscribe = job.target.subscribe(() => {
       if (!job.current()) dismissDictation(job);
     });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !job.current()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      dismissDictation(job);
+    };
+    window.addEventListener("keydown", escape, true);
     let mounted = true;
     queueMicrotask(() => {
       if (!mounted) return;
@@ -36,6 +43,7 @@ export default function DictationSession({ job }: { job: Dictation }) {
     });
     return () => {
       mounted = false;
+      window.removeEventListener("keydown", escape, true);
       unsubscribe();
       cancel();
     };

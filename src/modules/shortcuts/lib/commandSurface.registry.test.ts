@@ -20,6 +20,7 @@ const terminalCommands = new Set([
   "pane.swapRight",
   "pane.swapUp",
   "pane.swapDown",
+  "terminal.dictate",
   "terminal.toggleInput",
   "blocks.prev",
   "blocks.next",
