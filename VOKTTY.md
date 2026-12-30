@@ -112,6 +112,8 @@ The skills settings catalog, row actions and preview-copy feedback retain their 
 
 ### PTY shell integration
 
+When a regular SSH terminal leaves its helper root, duplicating it acquires a leaf-owned helper lease scoped to the requested directory. The duplicate opens at the canonical root returned by that helper. The source keeps its original session and authorization. Project-owned and restored terminals retain their own acquisition rules.
+
 Terminal dictation uses the shared speech provider and binds each recording to the original input epoch, PTY and workspace environment. Losing that target discards the result. Delivery pastes a single line without control characters or Enter. Optional review sends the draft to the selected language model only on explicit request and requires a separate paste action.
 
 Terminal attachments belong to the live PTY under the pointer. The desktop uses its managed SSH session ID to select the OpenSSH connection and sends authorized file bytes over a separate, bounded stdin stream. The terminal receives only validated absolute paths through bracketed paste, without Enter. A shell that starts its own SSH client is still a local PTY. Image recognition depends on the foreground CLI and its filesystem access.

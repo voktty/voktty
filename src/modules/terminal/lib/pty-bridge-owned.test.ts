@@ -42,6 +42,51 @@ afterEach(async () => {
   expect(ownedPtyTargets.size()).toBe(0);
 });
 
+it("duplicates a tmux pane outside its initial SSH root using a scoped helper", async () => {
+  const workspace = { ...target().workspace, root: "/root" };
+  const folder = "/mnt/data/my project";
+  invokeMock.mockImplementation(async (command: string) => {
+    if (command === "remote_open") return { session_id: 23, workspace_root: "/canonical/project" };
+    if (command === "remote_pty_open") return 91;
+  });
+  const session = await openPty(80, 24, { onData: vi.fn() }, folder, false, undefined, 1, workspace, "copy");
+  expect(invokeMock).toHaveBeenCalledWith("remote_open", expect.objectContaining({
+    workspaceRoot: folder, connection: expect.objectContaining({ host: "build.example" }),
+  }));
+  expect(invokeMock).toHaveBeenCalledWith("remote_pty_open", expect.objectContaining({
+    sessionId: 23, cwd: "/canonical/project", tmuxSessionName: "copy", multiplexerAction: "auto",
+  }));
+  expect(session.workspace).toMatchObject({ root: "/canonical/project", sessionId: 23 });
+  expect(workspace).toMatchObject({ root: "/root", sessionId: 7 });
+  await session.close();
+  expect(invokeMock).toHaveBeenCalledWith("remote_close", { sessionId: 23 });
+  expect(invokeMock).not.toHaveBeenCalledWith("remote_close", { sessionId: 7 });
+});
+
+it("keeps a failed out-of-root SSH duplicate retryable without falling back to the original PTY", async () => {
+  const { workspace } = target();
+  const folder = "/srv/application";
+  invokeMock.mockRejectedValueOnce(new Error("offline"));
+  const open = () => openPty(80, 24, { onData: vi.fn() }, folder, false, undefined, 1, workspace, "copy");
+  await expect(open()).rejects.toThrow("offline");
+  expect(invokeMock).toHaveBeenCalledTimes(1);
+  expect(invokeMock).toHaveBeenCalledWith("remote_open", expect.objectContaining({ workspaceRoot: folder }));
+  invokeMock.mockResolvedValueOnce({ session_id: 24, workspace_root: folder });
+  const session = await open();
+  expect(session.remoteSessionId).toBe(24);
+  await session.close();
+});
+
+it("reuses the current helper for an independent shell inside its SSH root", async () => {
+  const { workspace } = target();
+  const session = await openPty(80, 24, { onData: vi.fn() }, "/srv/app/src", false, undefined, 1, workspace, "copy");
+  expect(invokeMock).toHaveBeenCalledTimes(1);
+  expect(invokeMock).toHaveBeenCalledWith("remote_pty_open", expect.objectContaining({
+    sessionId: 7, cwd: "/srv/app/src", tmuxSessionName: "copy",
+  }));
+  await session.close();
+});
+
 it("uses the registered target and keeps its lease until the exact native close acknowledgement", async () => {
   const source = target();
   const receipt = ownedPtyTargets.register(1, source);

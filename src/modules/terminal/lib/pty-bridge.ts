@@ -5,6 +5,7 @@ import {
 } from "@/modules/collab/lib/guestRuntime";
 import { consumeSnapshotBarrier } from "@/modules/terminal/lib/snapshotBarrier";
 import { ownedPtyTargets } from "@/modules/terminal/lib/ownedPtyTargets";
+import { reserveDuplicateSshTarget } from "@/modules/terminal/lib/duplicateSshTarget";
 import { reserveRestoredProjectTarget } from "@/modules/terminal/lib/restoreProjectTarget";
 import { requestRemoteResult } from "@/modules/remote/client";
 import { liveRemoteSessionId } from "@/modules/remote/sessionAliases";
@@ -49,21 +50,16 @@ export async function openPty(
   workspace?: WorkspaceEnv,
   sshSessionName?: string,
 ): Promise<PtySession> {
-  const owned =
-    paneId === undefined
-      ? undefined
-      : (ownedPtyTargets.get(paneId) ??
-        (workspace && !isCollabGuestLeaf(paneId)
-          ? (ownedPtyTargets.claimSibling(paneId, workspace, cwd) ??
-            (workspace.kind === "ssh" &&
-            workspace.restoredProjectCwd !== undefined
-              ? reserveRestoredProjectTarget(
-                  paneId,
-                  workspace.restoredProjectCwd,
-                  cwd,
-                )
-              : undefined))
-          : undefined));
+  let owned = paneId === undefined ? undefined : ownedPtyTargets.get(paneId);
+  if (!owned && paneId !== undefined && workspace && !isCollabGuestLeaf(paneId)) {
+    if (sshSessionName && workspace.kind === "ssh" && !ownedPtyTargets.requiresOwnership(workspace)) {
+      owned = reserveDuplicateSshTarget(paneId, workspace, cwd);
+    }
+    owned ??= ownedPtyTargets.claimSibling(paneId, workspace, cwd);
+    if (!owned && workspace.kind === "ssh" && workspace.restoredProjectCwd !== undefined) {
+      owned = reserveRestoredProjectTarget(paneId, workspace.restoredProjectCwd, cwd);
+    }
+  }
   if (owned && paneId !== undefined) {
     if (isCollabGuestLeaf(paneId))
       throw new Error("Terminal resource has conflicting owners.");
