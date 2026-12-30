@@ -273,7 +273,7 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     concurrency:
-      group: ${{ startsWith(matrix.platform, 'macos') && format('desktop-macos-{0}', github.ref) || format('release-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ startsWith(matrix.platform, 'macos') && format('desktop-macos-{0}-{1}', github.ref, matrix.rust-target) || format('release-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     steps:
       - uses: actions/checkout@v7
