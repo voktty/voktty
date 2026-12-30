@@ -45,6 +45,14 @@ test("tag releases select every desktop target and require source version equali
     sourceVersion,
   });
   assert.equal(plan.matrix.include.length, 4);
+  const mac = plan.matrix.include.filter(({ selection }) => selection.startsWith("macos_"));
+  assert.deepEqual(
+    mac.map((target) => [target.selection, target.platform, target["rust-target"], target.args]),
+    [
+      ["macos_arm64", "macos-15-intel", "aarch64-apple-darwin", "--target aarch64-apple-darwin"],
+      ["macos_intel", "macos-15-intel", "x86_64-apple-darwin", "--target x86_64-apple-darwin"],
+    ],
+  );
   assert.equal(plan.latest, true);
   assert.throws(() =>
     releasePlan({ eventName: "push", ref: "refs/tags/v1.2.4", sourceVersion }),

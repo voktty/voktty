@@ -19,14 +19,14 @@ const targets = [
   },
   {
     selection: "macos_arm64",
-    platform: "macos-latest",
+    platform: "macos-15-intel",
     args: "--target aarch64-apple-darwin",
     "rust-target": "aarch64-apple-darwin",
     "apple-signing-identity": "-",
   },
   {
     selection: "macos_intel",
-    platform: "macos-latest",
+    platform: "macos-15-intel",
     args: "--target x86_64-apple-darwin",
     "rust-target": "x86_64-apple-darwin",
     "apple-signing-identity": "-",

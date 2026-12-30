@@ -63,9 +63,9 @@ jobs:
         include:
           - os: ubuntu-latest
             node: 22
-          - os: macos-latest
+          - os: macos-15-intel
             node: 22
-          - os: macos-latest
+          - os: macos-15-intel
             node: 24
           - os: windows-latest
             node: 22
@@ -158,7 +158,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     concurrency:
       group: ${{ startsWith(matrix.os, 'macos') && format('desktop-macos-{0}', github.ref) || format('rust-{0}-{1}', github.run_id, strategy.job-index) }}
