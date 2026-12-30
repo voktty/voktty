@@ -13,7 +13,7 @@ import {
   type SearchTarget,
 } from "@/modules/header";
 import { useTranslation } from "@/modules/i18n";
-import { DockerControlPill } from "@/modules/docker";
+import { usePreferencesStore } from "@/modules/settings/preferences";
 import { LspStatusPill } from "@/modules/lsp";
 import { DevServerPill, type DevServerCapture } from "@/modules/preview";
 import { SerialControlPill } from "@/modules/serial";
@@ -51,6 +51,12 @@ import {
   harnessProjectEnvironmentFor,
   useHarnessProjectEnvStore,
 } from "@/modules/harness/lib/harnessEnvStore";
+
+const LazyDockerControlPill = lazy(() =>
+  import("@/modules/docker/DockerControlPill").then(({ DockerControlPill }) => ({
+    default: DockerControlPill,
+  })),
+);
 
 const LazyDictationButton = lazy(() =>
   import("@/modules/terminal/dictation/DictationButton").then(({ DictationButton }) => ({
@@ -152,6 +158,7 @@ export function StatusBar({
   onActivateAgent,
 }: Props) {
   const { t } = useTranslation();
+  const dockerEnabled = usePreferencesStore((state) => state.dockerEnabled);
   const panelOpen = useChatStore((s) => s.panelOpen);
   const miniOpen = useChatStore((s) => s.mini.open);
   const miniCollapsed = useChatStore((s) => s.mini.collapsed);
@@ -258,10 +265,14 @@ export function StatusBar({
           workspaceEnv={activeWorkspaceEnv}
           activeLeafId={activeLeafId}
         />
-        <DockerControlPill
-          onConnectDocker={onConnectDocker}
-          onOpenSettings={onOpenSettings}
-        />
+        {dockerEnabled && (
+          <Suspense fallback={null}>
+            <LazyDockerControlPill
+              onConnectDocker={onConnectDocker}
+              onOpenSettings={onOpenSettings}
+            />
+          </Suspense>
+        )}
         <LspStatusPill filePath={filePath ?? null} workspaceEnv={activeWorkspaceEnv} />
         <DiagnosticsBadge filePath={filePath ?? null} />
         <DevServerPill
@@ -361,7 +372,7 @@ export function StatusBar({
           <PacmanIcon size={14} className={arcadeOpen ? "text-yellow-400" : undefined} />
         </Button>
         <span className="mx-0.5 h-3.5 w-px shrink-0 rounded-full bg-border" />
-        {activeLeafId !== undefined && (
+        {activeLeafId !== undefined && activeWorkspaceEnv?.kind !== "serial" && (
           <Suspense fallback={<span className="size-6" />}>
             <LazyDictationButton leafId={activeLeafId} />
           </Suspense>
