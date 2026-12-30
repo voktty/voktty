@@ -1,3 +1,4 @@
+import { resolveSshCredentials } from "@/modules/ssh/credentials";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   SshAuthType,
@@ -59,7 +60,7 @@ export async function pingSshHost(
 export async function fetchSshServerMetrics(
   connection: SshConnectionConfig,
 ): Promise<SshServerMetrics> {
-  return invoke<SshServerMetrics>("ssh_fetch_metrics", { connection });
+  return invoke<SshServerMetrics>("ssh_fetch_metrics", { connection: await resolveSshCredentials(connection) });
 }
 
 export async function fetchLocalHostMetrics(): Promise<SshServerMetrics> {
@@ -86,7 +87,7 @@ export async function probeSshMultiplexer(
   connection: SshConnectionConfig,
 ): Promise<RemoteMultiplexerProbe> {
   return invoke<RemoteMultiplexerProbe>("ssh_list_multiplexer_sessions", {
-    connection,
+    connection: await resolveSshCredentials(connection),
   });
 }
 
@@ -106,12 +107,6 @@ export function buildSshCommand(conn: SshConnection): string {
   if (conn.proxy?.enabled && conn.proxy.host.trim() && conn.proxy.port > 0) {
     const proxy = conn.proxy;
     let proxyCmd = `voktty ssh-proxy --type ${proxy.proxyType || "http"} --proxy-host ${proxy.host.trim()} --proxy-port ${proxy.port}`;
-    if (proxy.user?.trim()) {
-      proxyCmd += ` --user ${proxy.user.trim()}`;
-    }
-    if (proxy.password?.trim()) {
-      proxyCmd += ` --password ${proxy.password.trim()}`;
-    }
     proxyCmd += " %h %p";
     parts.push(`-o ProxyCommand="${proxyCmd}"`);
   }

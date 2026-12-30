@@ -91,7 +91,7 @@ describe("SSH Module", () => {
         },
       };
       expect(buildSshCommand(conn)).toBe(
-        'ssh -o ProxyCommand="voktty ssh-proxy --type socks5 --proxy-host 127.0.0.1 --proxy-port 1080 --user proxyuser --password proxypass %h %p" root@server.com',
+        'ssh -o ProxyCommand="voktty ssh-proxy --type socks5 --proxy-host 127.0.0.1 --proxy-port 1080 %h %p" root@server.com',
       );
     });
   });

@@ -9,8 +9,11 @@
 //! 1. CLI mode (`maybe_run`): Executed by OpenSSH via `ProxyCommand`, bridging stdin/stdout.
 //! 2. Async mode (`connect_via_proxy`): Used directly by `ssh_native` (`russh`).
 
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::Ipv4Addr;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+pub trait SshStream: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync> SshStream for T {}
 use std::time::Duration;
 
 use base64::Engine;
@@ -28,36 +31,26 @@ pub fn build_proxy_command(
         .map_err(|e| format!("cannot resolve current executable path for ProxyCommand: {e}"))?;
     let exe_str = exe.to_string_lossy().replace('\\', "/");
 
-    let mut parts = vec![
-        format!("\"{exe_str}\""),
-        "ssh-proxy".to_string(),
-        "--type".to_string(),
-        proxy.proxy_type.clone(),
-        "--proxy-host".to_string(),
-        proxy.host.clone(),
-        "--proxy-port".to_string(),
-        proxy.port.to_string(),
-    ];
-
-    if let Some(u) = &proxy.user {
-        let trimmed = u.trim();
-        if !trimmed.is_empty() {
-            parts.push("--user".to_string());
-            parts.push(trimmed.to_string());
-        }
+    if !matches!(proxy.proxy_type.as_str(), "http" | "https" | "socks5" | "socks4") {
+        return Err("Unsupported SSH proxy protocol.".into());
     }
-
-    if let Some(p) = &proxy.password {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() {
-            parts.push("--password".to_string());
-            parts.push(trimmed.to_string());
-        }
+    if proxy.port == 0 || proxy.host.is_empty() || !proxy.host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:".contains(c)) {
+        return Err("Invalid SSH proxy address".into());
     }
+    if exe_str.contains(['"', '$', '\x60', '%', '\n', '\r']) {
+        return Err("Unsupported executable path for SSH proxy".into());
+    }
+    Ok(format!(
+        "\"{exe_str}\" ssh-proxy --type {} --proxy-host {} --proxy-port {} %h %p",
+        proxy.proxy_type, proxy.host, proxy.port
+    ))
+}
 
-    parts.push("%h".to_string());
-    parts.push("%p".to_string());
-    Ok(parts.join(" "))
+pub(crate) fn configure_proxy(command: &mut std::process::Command, connection: &crate::modules::remote::RemoteSshConnection) {
+    if let Some(proxy) = connection.proxy.as_ref().filter(|p| p.enabled) {
+        command.env("VOKTTY_PROXY_USER", proxy.user.as_deref().unwrap_or_default());
+        command.env("VOKTTY_PROXY_PASSWORD", proxy.password.as_deref().unwrap_or_default());
+    }
 }
 
 /// Invoked from `main()` before GUI initialization if invoked in `ssh-proxy` mode.
@@ -80,8 +73,8 @@ fn run_cli_proxy(args: &[String]) -> Result<(), String> {
     let mut proxy_type = "http".to_string();
     let mut proxy_host = String::new();
     let mut proxy_port: u16 = 8080;
-    let mut proxy_user: Option<String> = None;
-    let mut proxy_password: Option<String> = None;
+    let proxy_user = std::env::var("VOKTTY_PROXY_USER").ok().filter(|v| !v.is_empty());
+    let proxy_password = std::env::var("VOKTTY_PROXY_PASSWORD").ok().filter(|v| !v.is_empty());
     let mut positionals = Vec::new();
 
     let mut i = 0;
@@ -105,18 +98,6 @@ fn run_cli_proxy(args: &[String]) -> Result<(), String> {
                     proxy_port = args[i].parse().unwrap_or(8080);
                 }
             }
-            "--user" => {
-                i += 1;
-                if i < args.len() {
-                    proxy_user = Some(args[i].clone());
-                }
-            }
-            "--password" => {
-                i += 1;
-                if i < args.len() {
-                    proxy_password = Some(args[i].clone());
-                }
-            }
             other => {
                 if !other.starts_with("--") {
                     positionals.push(other.to_string());
@@ -138,340 +119,25 @@ fn run_cli_proxy(args: &[String]) -> Result<(), String> {
         .parse()
         .map_err(|_| format!("invalid target port: {}", positionals[1]))?;
 
-    let stream = connect_sync(
-        &proxy_type,
-        &proxy_host,
-        proxy_port,
-        target_host,
-        target_port,
-        proxy_user.as_deref(),
-        proxy_password.as_deref(),
-    )?;
-
-    relay_sync(stream)
-}
-
-fn relay_sync(mut socket: TcpStream) -> Result<(), String> {
-    let mut socket_read = socket
-        .try_clone()
-        .map_err(|e| format!("failed to clone socket: {e}"))?;
-
-    let t1 = std::thread::spawn(move || {
-        let mut stdin = std::io::stdin();
-        let mut buf = [0u8; 8192];
-        loop {
-            match stdin.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if socket.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                    let _ = socket.flush();
-                }
-                Err(_) => break,
-            }
-        }
+    let proxy = SshNativeProxy {
+        enabled: true, proxy_type, host: proxy_host, port: proxy_port,
+        user: proxy_user, password: proxy_password,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all().build().map_err(|e| e.to_string())?;
+    let result = runtime.block_on(async {
+        let stream = connect_via_proxy(&proxy, target_host, target_port).await.map_err(|e| e.message)?;
+        let (mut reader, mut writer) = tokio::io::split(stream);
+        let mut input = tokio::io::stdin();
+        let mut output = tokio::io::stdout();
+        tokio::select! {
+            result = tokio::io::copy(&mut input, &mut writer) => result,
+            result = tokio::io::copy(&mut reader, &mut output) => result,
+        }.map(|_| ()).map_err(|e| e.to_string())
     });
-
-    let mut stdout = std::io::stdout();
-    let mut buf = [0u8; 8192];
-    loop {
-        match socket_read.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if stdout.write_all(&buf[..n]).is_err() {
-                    break;
-                }
-                let _ = stdout.flush();
-            }
-            Err(_) => break,
-        }
-    }
-
-    let _ = t1.join();
-    Ok(())
-}
-
-/// Connects synchronously to a proxy and performs the handshake.
-pub fn connect_sync(
-    proxy_type: &str,
-    proxy_host: &str,
-    proxy_port: u16,
-    target_host: &str,
-    target_port: u16,
-    user: Option<&str>,
-    password: Option<&str>,
-) -> Result<TcpStream, String> {
-    let addr = format!("{proxy_host}:{proxy_port}");
-    let socket_addrs: Vec<SocketAddr> = addr
-        .to_socket_addrs()
-        .map_err(|e| format!("cannot resolve proxy address {addr}: {e}"))?
-        .collect();
-
-    if socket_addrs.is_empty() {
-        return Err(format!("proxy address {addr} resolved to zero IPs"));
-    }
-
-    let mut stream = TcpStream::connect_timeout(&socket_addrs[0], CONNECT_TIMEOUT)
-        .map_err(|e| format!("failed to connect to proxy {addr}: {e}"))?;
-
-    stream
-        .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(HANDSHAKE_TIMEOUT))
-        .map_err(|e| e.to_string())?;
-
-    match proxy_type.to_ascii_lowercase().as_str() {
-        "socks5" => {
-            socks5_handshake_sync(&mut stream, target_host, target_port, user, password)?;
-        }
-        "socks4" | "socks4a" => {
-            socks4_handshake_sync(&mut stream, target_host, target_port, user)?;
-        }
-        _ => {
-            // "http" or "https" (HTTP CONNECT)
-            http_connect_handshake_sync(&mut stream, target_host, target_port, user, password)?;
-        }
-    }
-
-    // Reset timeouts so relay can block indefinitely.
-    let _ = stream.set_read_timeout(None);
-    let _ = stream.set_write_timeout(None);
-
-    Ok(stream)
-}
-
-fn http_connect_handshake_sync(
-    stream: &mut TcpStream,
-    target_host: &str,
-    target_port: u16,
-    user: Option<&str>,
-    password: Option<&str>,
-) -> Result<(), String> {
-    let mut req = format!(
-        "CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\nUser-Agent: Voktty-SSH-Proxy\r\nProxy-Connection: Keep-Alive\r\n"
-    );
-
-    if let Some(u) = user {
-        let p = password.unwrap_or("");
-        let raw = format!("{u}:{p}");
-        let encoded = base64::engine::general_purpose::STANDARD.encode(raw);
-        req.push_str(&format!("Proxy-Authorization: Basic {encoded}\r\n"));
-    }
-
-    req.push_str("\r\n");
-
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("failed to write HTTP CONNECT request: {e}"))?;
-    stream.flush().map_err(|e| e.to_string())?;
-
-    let mut response_buf = [0u8; 4096];
-    let mut total_read = 0;
-
-    while total_read < response_buf.len() {
-        let n = stream
-            .read(&mut response_buf[total_read..])
-            .map_err(|e| format!("failed to read HTTP CONNECT response: {e}"))?;
-        if n == 0 {
-            return Err("proxy closed connection prematurely during HTTP CONNECT".into());
-        }
-        total_read += n;
-
-        if let Some(pos) = find_header_end(&response_buf[..total_read]) {
-            let header_str = String::from_utf8_lossy(&response_buf[..pos]);
-            let first_line = header_str.lines().next().unwrap_or("");
-            if !first_line.contains(" 200") {
-                if first_line.contains(" 407") {
-                    return Err(
-                        "HTTP proxy authentication failed (407 Proxy Authentication Required)"
-                            .into(),
-                    );
-                }
-                return Err(format!("HTTP proxy CONNECT failed: {first_line}"));
-            }
-            return Ok(());
-        }
-    }
-
-    Err("HTTP proxy response header exceeded 4KB limit".into())
-}
-
-fn find_header_end(buf: &[u8]) -> Option<usize> {
-    for i in 3..buf.len() {
-        if buf[i - 3] == b'\r' && buf[i - 2] == b'\n' && buf[i - 1] == b'\r' && buf[i] == b'\n' {
-            return Some(i + 1);
-        }
-    }
-    None
-}
-
-fn socks5_handshake_sync(
-    stream: &mut TcpStream,
-    target_host: &str,
-    target_port: u16,
-    user: Option<&str>,
-    password: Option<&str>,
-) -> Result<(), String> {
-    let has_auth = user.is_some() || password.is_some();
-    if has_auth {
-        // Version 5, 2 methods: 0 (NoAuth), 2 (Username/Password)
-        stream
-            .write_all(&[0x05, 0x02, 0x00, 0x02])
-            .map_err(|e| e.to_string())?;
-    } else {
-        // Version 5, 1 method: 0 (NoAuth)
-        stream
-            .write_all(&[0x05, 0x01, 0x00])
-            .map_err(|e| e.to_string())?;
-    }
-    stream.flush().map_err(|e| e.to_string())?;
-
-    let mut method_resp = [0u8; 2];
-    stream
-        .read_exact(&mut method_resp)
-        .map_err(|e| format!("SOCKS5 greeting failed: {e}"))?;
-    if method_resp[0] != 0x05 {
-        return Err(format!(
-            "invalid SOCKS version in response: {}",
-            method_resp[0]
-        ));
-    }
-
-    if method_resp[1] == 0x02 {
-        // Username/Password authentication (RFC 1929)
-        let u = user.unwrap_or("");
-        let p = password.unwrap_or("");
-        let mut auth_pkt = vec![0x01, u.len() as u8];
-        auth_pkt.extend_from_slice(u.as_bytes());
-        auth_pkt.push(p.len() as u8);
-        auth_pkt.extend_from_slice(p.as_bytes());
-
-        stream.write_all(&auth_pkt).map_err(|e| e.to_string())?;
-        stream.flush().map_err(|e| e.to_string())?;
-
-        let mut auth_resp = [0u8; 2];
-        stream
-            .read_exact(&mut auth_resp)
-            .map_err(|e| format!("SOCKS5 auth read failed: {e}"))?;
-        if auth_resp[1] != 0x00 {
-            return Err("SOCKS5 username/password authentication failed".into());
-        }
-    } else if method_resp[1] != 0x00 {
-        return Err(format!(
-            "no acceptable SOCKS5 authentication method (got 0x{:02x})",
-            method_resp[1]
-        ));
-    }
-
-    // Connect request: [0x05, 0x01 (CONNECT), 0x00 (RSV), ATYP, ADDR, PORT]
-    let mut connect_pkt = vec![0x05, 0x01, 0x00];
-    if let Ok(ip4) = target_host.parse::<Ipv4Addr>() {
-        connect_pkt.push(0x01);
-        connect_pkt.extend_from_slice(&ip4.octets());
-    } else if let Ok(ip6) = target_host.parse::<std::net::Ipv6Addr>() {
-        connect_pkt.push(0x04);
-        connect_pkt.extend_from_slice(&ip6.octets());
-    } else {
-        connect_pkt.push(0x03);
-        let host_bytes = target_host.as_bytes();
-        if host_bytes.len() > 255 {
-            return Err("target host name is too long for SOCKS5".into());
-        }
-        connect_pkt.push(host_bytes.len() as u8);
-        connect_pkt.extend_from_slice(host_bytes);
-    }
-    connect_pkt.extend_from_slice(&target_port.to_be_bytes());
-
-    stream.write_all(&connect_pkt).map_err(|e| e.to_string())?;
-    stream.flush().map_err(|e| e.to_string())?;
-
-    let mut resp_header = [0u8; 4];
-    stream
-        .read_exact(&mut resp_header)
-        .map_err(|e| format!("SOCKS5 connect response failed: {e}"))?;
-    if resp_header[0] != 0x05 {
-        return Err("invalid SOCKS5 connect response version".into());
-    }
-    if resp_header[1] != 0x00 {
-        let msg = match resp_header[1] {
-            0x01 => "general SOCKS server failure",
-            0x02 => "connection not allowed by ruleset",
-            0x03 => "network unreachable",
-            0x04 => "host unreachable",
-            0x05 => "connection refused",
-            0x06 => "TTL expired",
-            0x07 => "command not supported",
-            0x08 => "address type not supported",
-            other => return Err(format!("SOCKS5 error code 0x{other:02x}")),
-        };
-        return Err(format!("SOCKS5 connection rejected: {msg}"));
-    }
-
-    // Discard bind address from response
-    match resp_header[3] {
-        0x01 => {
-            let mut discard = [0u8; 4 + 2];
-            stream.read_exact(&mut discard).map_err(|e| e.to_string())?;
-        }
-        0x04 => {
-            let mut discard = [0u8; 16 + 2];
-            stream.read_exact(&mut discard).map_err(|e| e.to_string())?;
-        }
-        0x03 => {
-            let mut len_buf = [0u8; 1];
-            stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
-            let mut discard = vec![0u8; len_buf[0] as usize + 2];
-            stream.read_exact(&mut discard).map_err(|e| e.to_string())?;
-        }
-        other => return Err(format!("unsupported SOCKS5 address type 0x{other:02x}")),
-    }
-
-    Ok(())
-}
-
-fn socks4_handshake_sync(
-    stream: &mut TcpStream,
-    target_host: &str,
-    target_port: u16,
-    user: Option<&str>,
-) -> Result<(), String> {
-    let mut pkt = vec![0x04, 0x01];
-    pkt.extend_from_slice(&target_port.to_be_bytes());
-
-    if let Ok(ip4) = target_host.parse::<Ipv4Addr>() {
-        pkt.extend_from_slice(&ip4.octets());
-        if let Some(u) = user {
-            pkt.extend_from_slice(u.as_bytes());
-        }
-        pkt.push(0x00);
-    } else {
-        // SOCKS4a for domain names: IP is 0.0.0.x where x != 0
-        pkt.extend_from_slice(&[0, 0, 0, 1]);
-        if let Some(u) = user {
-            pkt.extend_from_slice(u.as_bytes());
-        }
-        pkt.push(0x00);
-        pkt.extend_from_slice(target_host.as_bytes());
-        pkt.push(0x00);
-    }
-
-    stream.write_all(&pkt).map_err(|e| e.to_string())?;
-    stream.flush().map_err(|e| e.to_string())?;
-
-    let mut resp = [0u8; 8];
-    stream
-        .read_exact(&mut resp)
-        .map_err(|e| format!("SOCKS4 response failed: {e}"))?;
-    if resp[1] != 0x5a {
-        return Err(format!(
-            "SOCKS4 request rejected or failed (code 0x{:02x})",
-            resp[1]
-        ));
-    }
-
-    Ok(())
+    // The stdin worker can still be blocked when the proxy closes first.
+    runtime.shutdown_background();
+    result
 }
 
 /// Asynchronously connects through a proxy for `ssh_native` (russh).
@@ -479,12 +145,24 @@ pub async fn connect_via_proxy(
     proxy: &SshNativeProxy,
     target_host: &str,
     target_port: u16,
-) -> Result<tokio::net::TcpStream, SshNativeError> {
+) -> Result<Box<dyn SshStream>, SshNativeError> {
+    tokio::time::timeout(CONNECT_TIMEOUT + HANDSHAKE_TIMEOUT, negotiate(proxy, target_host, target_port))
+        .await.map_err(|_| SshNativeError::new(SshErrorCode::Timeout, "SSH proxy handshake timed out"))?
+}
+
+async fn negotiate(
+    proxy: &SshNativeProxy,
+    target_host: &str,
+    target_port: u16,
+) -> Result<Box<dyn SshStream>, SshNativeError> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    if !matches!(proxy.proxy_type.as_str(), "http" | "https" | "socks4" | "socks5") {
+        return Err(SshNativeError::new(SshErrorCode::Unreachable, "Unsupported SSH proxy protocol.".to_string()));
+    }
     let proxy_addr = format!("{}:{}", proxy.host, proxy.port);
-    let mut stream =
-        tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(&proxy_addr))
+    let tcp =
+        tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect((proxy.host.as_str(), proxy.port)))
             .await
             .map_err(|_| {
                 SshNativeError::new(
@@ -499,7 +177,23 @@ pub async fn connect_via_proxy(
                 )
             })?;
 
-    match proxy.proxy_type.to_ascii_lowercase().as_str() {
+    let mut stream: Box<dyn SshStream> = if proxy.proxy_type == "https" {
+        use tokio_rustls::{rustls, TlsConnector};
+        let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let config = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into()
+        ).with_safe_default_protocol_versions()
+            .map_err(|e| SshNativeError::new(SshErrorCode::Config, e.to_string()))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let name = rustls::pki_types::ServerName::try_from(proxy.host.clone())
+            .map_err(|e| SshNativeError::new(SshErrorCode::Config, e.to_string()))?;
+        Box::new(TlsConnector::from(std::sync::Arc::new(config)).connect(name, tcp).await
+            .map_err(|e| SshNativeError::new(SshErrorCode::Protocol, format!("HTTPS proxy TLS: {e}")))?)
+    } else {
+        Box::new(tcp)
+    };
+    match proxy.proxy_type.as_str() {
         "socks5" => {
             let has_auth = proxy.user.is_some() || proxy.password.is_some();
             if has_auth {
@@ -529,6 +223,9 @@ pub async fn connect_via_proxy(
             if method_resp[1] == 0x02 {
                 let u = proxy.user.as_deref().unwrap_or("");
                 let p = proxy.password.as_deref().unwrap_or("");
+                if u.len() > 255 || p.len() > 255 {
+                    return Err(SshNativeError::new(SshErrorCode::Config, "SOCKS5 credentials exceed 255 bytes"));
+                }
                 let mut auth_pkt = vec![0x01, u.len() as u8];
                 auth_pkt.extend_from_slice(u.as_bytes());
                 auth_pkt.push(p.len() as u8);
@@ -712,7 +409,7 @@ pub async fn connect_via_proxy(
 
             loop {
                 let n = stream
-                    .read(&mut response_buf[total_read..])
+                    .read(&mut response_buf[total_read..=total_read])
                     .await
                     .map_err(|e| {
                         SshNativeError::new(
@@ -728,8 +425,8 @@ pub async fn connect_via_proxy(
                 }
                 total_read += n;
 
-                if let Some(pos) = find_header_end(&response_buf[..total_read]) {
-                    let header_str = String::from_utf8_lossy(&response_buf[..pos]);
+                if response_buf[..total_read].ends_with(b"\r\n\r\n") {
+                    let header_str = String::from_utf8_lossy(&response_buf[..total_read]);
                     let first_line = header_str.lines().next().unwrap_or("");
                     if !first_line.contains(" 200") {
                         if first_line.contains(" 407") {
@@ -779,14 +476,31 @@ mod tests {
         assert!(cmd.contains("--type socks5"));
         assert!(cmd.contains("--proxy-host 10.0.0.1"));
         assert!(cmd.contains("--proxy-port 1080"));
-        assert!(cmd.contains("--user proxyuser"));
-        assert!(cmd.contains("--password proxypass"));
+        assert!(!cmd.contains("proxyuser"));
+        assert!(!cmd.contains("proxypass"));
         assert!(cmd.ends_with("%h %p"));
     }
 
-    #[test]
-    fn find_header_end_detects_crlf_crlf() {
-        let data = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nremainder";
-        assert_eq!(find_header_end(data), Some(38));
+    #[tokio::test]
+    async fn connect_preserves_ssh_banner_in_same_packet() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = SshNativeProxy {
+            enabled: true, proxy_type: "http".into(), host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(), user: None, password: None,
+        };
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\n\r\nSSH-2.0").await.unwrap();
+        });
+        let mut client = connect_via_proxy(&proxy, "localhost", 22).await.unwrap();
+        let mut banner = String::new();
+        client.read_to_string(&mut banner).await.unwrap();
+        assert_eq!(banner, "SSH-2.0");
+        server.await.unwrap();
     }
 }

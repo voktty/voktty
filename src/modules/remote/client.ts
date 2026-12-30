@@ -1,3 +1,4 @@
+import { resolveSshCredentials } from "@/modules/ssh/credentials";
 import { releaseNativeHandlesForRemoteSession } from "@/modules/ssh-native/handles";
 import type { SshConnectionConfig } from "@/modules/workspace";
 import { invoke } from "@tauri-apps/api/core";
@@ -70,13 +71,13 @@ export function nextRemoteRequestId(): string {
   return `voktty-${Date.now()}-${requestSequence}`;
 }
 
-export function openRemoteWorkspace(
+export async function openRemoteWorkspace(
   connection: RemoteSshConnection,
   workspaceRoot?: string,
   options: { installShellIntegration?: boolean } = {},
 ): Promise<RemoteSessionInfo> {
   return invoke<RemoteSessionInfo>("remote_open", {
-    connection,
+    connection: connection.credentialId ? await resolveSshCredentials(connection) : connection,
     workspaceRoot,
     installShellIntegration: options.installShellIntegration ?? true,
   });

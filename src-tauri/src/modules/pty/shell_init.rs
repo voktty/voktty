@@ -321,17 +321,20 @@ fn build_remote_ssh(
         cmd.arg("PreferredAuthentications=publickey");
     }
 
-    if let Some(proxy) = &connection.proxy {
-        if proxy.enabled
-            && !proxy.host.trim().is_empty()
-            && proxy.port > 0
-            && !crate::modules::remote::has_ssh_option(&user_extra, "ProxyCommand")
-        {
-            if let Ok(proxy_cmd) = crate::modules::ssh_proxy::build_proxy_command(proxy) {
-                cmd.arg("-o");
-                cmd.arg(format!("ProxyCommand={proxy_cmd}"));
-            }
-        }
+    if connection.auth_type.as_deref() == Some("key")
+        && connection.identity_file.as_deref().is_some_and(|path| !path.trim().is_empty())
+        && !crate::modules::remote::has_ssh_option(&user_extra, "IdentitiesOnly")
+    {
+        cmd.arg("-o");
+        cmd.arg("IdentitiesOnly=yes");
+    }
+    if let Some(proxy) = connection.proxy.as_ref().filter(|p| p.enabled) {
+        crate::modules::remote::validate_connection(&connection)?;
+        let proxy_cmd = crate::modules::ssh_proxy::build_proxy_command(proxy)?;
+        cmd.env("VOKTTY_PROXY_USER", proxy.user.as_deref().unwrap_or_default());
+        cmd.env("VOKTTY_PROXY_PASSWORD", proxy.password.as_deref().unwrap_or_default());
+        cmd.arg("-o");
+        cmd.arg(format!("ProxyCommand={proxy_cmd}"));
     }
     for arg in user_extra {
         cmd.arg(arg);

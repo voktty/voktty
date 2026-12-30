@@ -26,7 +26,7 @@ impl SshNativeHop {
 pub struct SshNativeProxy {
     #[serde(default)]
     pub enabled: bool,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", alias = "proxyType")]
     pub proxy_type: String,
     pub host: String,
     pub port: u16,

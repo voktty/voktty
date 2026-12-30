@@ -964,6 +964,7 @@ pub fn harness_spawn(
         let remote_script = build_remote_agent_command(target_dir, &command, &args);
 
         let mut ssh_cmd = Command::new("ssh");
+        crate::modules::ssh_proxy::configure_proxy(&mut ssh_cmd, conn);
         ssh_cmd
             .args(crate::modules::remote::ssh_args(conn))
             .arg(&remote_script)

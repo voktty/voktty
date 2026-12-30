@@ -87,6 +87,16 @@ export function findSshProfile(
   }
   return undefined;
 }
+function authentication(profile: SshConnectionConfig) {
+  return {
+    ...(profile.authType ? { authType: profile.authType } : {}),
+    ...(profile.credentialId ? { credentialId: profile.credentialId } : {}),
+    ...(profile.password ? { password: profile.password } : {}),
+    ...(profile.passphrase ? { passphrase: profile.passphrase } : {}),
+    ...(profile.proxy?.enabled ? { proxy: { ...profile.proxy } } : {}),
+  };
+}
+
 export function remoteSshConnectionForProfile(
   profile: SshConnection,
 ): RemoteSshConnection {
@@ -100,6 +110,7 @@ export function remoteSshConnectionForProfile(
     host,
     ...(user ? { user } : {}),
     port: profile.port ?? 22,
+    ...authentication(profile),
     ...(identityFile ? { identityFile } : {}),
     ...(extraArgs ? { extraArgs } : {}),
     ...(initialDirectory ? { initialDirectory } : {}),
@@ -129,6 +140,7 @@ export function remoteSshConnectionFor(
   const saved = matching.length === 1 ? matching[0] : undefined;
   return {
     host: parsed.host,
+    ...(saved ? authentication(saved) : {}),
     ...((parsed.user ?? saved?.user)
       ? { user: parsed.user ?? saved?.user }
       : {}),

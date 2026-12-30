@@ -2,11 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    if let Some(code) = voktty_lib::modules::harness::ssh_askpass::maybe_run() {
+    if let Some(code) = voktty_lib::modules::ssh_proxy::maybe_run() {
         std::process::exit(code);
     }
 
-    if let Some(code) = voktty_lib::modules::ssh_proxy::maybe_run() {
+    if let Some(code) = voktty_lib::modules::harness::ssh_askpass::maybe_run() {
         std::process::exit(code);
     }
 

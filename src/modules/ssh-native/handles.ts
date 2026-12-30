@@ -1,3 +1,4 @@
+import { resolveSshCredentials } from "@/modules/ssh/credentials";
 import type { RemoteWorkspaceEnv } from "@/modules/remote";
 import { t } from "@/modules/i18n";
 import { usePreferencesStore } from "@/modules/settings/preferences";
@@ -20,7 +21,13 @@ export type NativeHandleState =
 /** Identity of the connection, not of the helper session, which is ephemeral. */
 export function workspaceKey(env: RemoteWorkspaceEnv): string {
   const { host, port, user, identityFile, extraArgs } = env.connection;
-  return JSON.stringify([env.connection.id, user, host, port ?? 22, identityFile, extraArgs, env.root]);
+  const { authType, credentialId, proxy } = env.connection;
+  return JSON.stringify([
+    env.connection.id, user, host, port ?? 22, identityFile, extraArgs, env.root,
+    ...(authType || credentialId || proxy?.enabled
+      ? [authType, credentialId, proxy?.proxyType, proxy?.host, proxy?.port, proxy?.user]
+      : []),
+  ]);
 }
 
 const RETRY_DELAY_MS = 15_000;
@@ -55,7 +62,7 @@ export function ensureNativeHandle(
 }
 
 async function openHandle(env: RemoteWorkspaceEnv): Promise<NativeHandleState> {
-  const connection = env.connection;
+  const connection = env.connection.credentialId ? await resolveSshCredentials(env.connection) : env.connection;
   const target = toTarget(connection);
   let credentials: SshCredential[] = defaultCredentials(connection);
   let approval: HostKeyApproval = { kind: "none" };

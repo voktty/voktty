@@ -1,3 +1,4 @@
+import { removeSshCredentials, saveSshCredentials } from "./credentials";
 import { homeDir } from "@tauri-apps/api/path";
 import { invoke } from "@tauri-apps/api/core";
 import { usePreferencesStore } from "@/modules/settings/preferences";
@@ -17,24 +18,31 @@ export async function addSshConnection(
     ...conn,
     id: `ssh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   };
-  const next = [...current, newConnection];
-  await setSshConnections(next);
-  return newConnection;
+  return saveSshCredentials(newConnection, (safe) => setSshConnections([...current, safe]));
 }
 
 export async function updateSshConnection(
   id: string,
   updates: Partial<Omit<SshConnection, "id">>,
-): Promise<void> {
+): Promise<SshConnection> {
   const current = usePreferencesStore.getState().sshConnections ?? [];
-  const next = current.map((c) => (c.id === id ? { ...c, ...updates } : c));
-  await setSshConnections(next);
+  const original = current.find((c) => c.id === id);
+  if (!original) throw new Error("SSH profile no longer exists.");
+  const updated = { ...original, ...updates };
+  const persist = (safe: SshConnection) =>
+    setSshConnections(current.map((c) => (c.id === id ? safe : c)));
+  if ("authType" in updates) {
+    return saveSshCredentials(updated, persist, original.credentialId);
+  }
+  await persist(updated);
+  return updated;
 }
 
 export async function deleteSshConnection(id: string): Promise<void> {
   const current = usePreferencesStore.getState().sshConnections ?? [];
   const next = current.filter((c) => c.id !== id);
   await setSshConnections(next);
+  await removeSshCredentials(current.find((c) => c.id === id)?.credentialId);
 }
 
 export async function importSshConfigHosts(): Promise<{

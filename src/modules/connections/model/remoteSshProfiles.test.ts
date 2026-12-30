@@ -99,3 +99,16 @@ describe("findSshProfile", () => {
     expect(findSshProfile("build-host", [profile, twin], local)).toBeUndefined();
   });
 });
+
+it("preserves authentication and proxy settings for manual profiles", () => {
+  const manual = {
+    ...profile,
+    authType: "key" as const,
+    credentialId: "test-reference",
+    proxy: { enabled: true, proxyType: "socks5" as const, host: "localhost", port: 1080 },
+  };
+  expect(remoteSshConnectionForProfile(manual)).toMatchObject({
+    authType: "key", credentialId: "test-reference", proxy: manual.proxy,
+  });
+  expect(remoteSshConnectionFor(machine, [manual])).toEqual(remoteSshConnectionForProfile(manual));
+});

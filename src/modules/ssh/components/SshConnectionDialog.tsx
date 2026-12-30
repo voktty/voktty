@@ -1,3 +1,5 @@
+import { IS_MAC } from "@/lib/platform";
+import { resolveSshCredentials } from "@/modules/ssh/credentials";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,7 +20,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useRef, useState } from "react";
-import { SshPromptDialog } from "./SshPromptDialog";
+import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { addSshConnection, updateSshConnection } from "../sshStore";
 import type {
   SshAuthType,
@@ -67,10 +69,17 @@ export function SshConnectionDialog({
   const [multiplexerMode, setMultiplexerMode] = useState<"none" | "auto" | "ask">("auto");
   const [tmuxSessionName, setTmuxSessionName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [loadingSecrets, setLoadingSecrets] = useState(false);
   const hostInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPassword("");
+      setPassphrase("");
+      setProxyPassword("");
+      return;
+    }
     if (connection) {
       setName(connection.name);
       setHost(connection.host);
@@ -118,10 +127,29 @@ export function SshConnectionDialog({
     setShowPassphrase(false);
     setShowProxyPassword(false);
     setError(null);
-    setTimeout(() => hostInputRef.current?.focus(), 50);
+    let active = true;
+    const timer = setTimeout(() => hostInputRef.current?.focus(), 50);
+    setLoadingSecrets(Boolean(connection?.credentialId));
+    if (connection?.credentialId) {
+      void resolveSshCredentials(connection).then((resolved) => {
+        if (!active) return;
+        setPassword(resolved.password ?? "");
+        setPassphrase(resolved.passphrase ?? "");
+        setProxyPassword(resolved.proxy?.password ?? "");
+      }).catch((reason) => {
+        if (active) setError(String(reason));
+      }).finally(() => {
+        if (active) setLoadingSecrets(false);
+      });
+    }
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [open, connection]);
 
   const save = async (autoConnect: boolean) => {
+    if (loadingSecrets || saving) return;
     const trimmedHost = host.trim();
     if (!trimmedHost) {
       setError(t("ssh.errors.hostRequired"));
@@ -153,7 +181,7 @@ export function SshConnectionDialog({
         host: trimmedProxyHost,
         port: Number(proxyPortText),
         user: proxyUser.trim() || undefined,
-        password: proxyPassword.trim() || undefined,
+        password: proxyPassword || undefined,
       };
     }
 
@@ -168,9 +196,9 @@ export function SshConnectionDialog({
       user: user.trim() || undefined,
       port: finalPort,
       authType: authType !== "auto" ? authType : undefined,
-      password: authType === "password" && password.trim() ? password.trim() : undefined,
+      password: authType === "password" && password ? password : undefined,
       identityFile: (authType === "auto" || authType === "key") && identityFile.trim() ? identityFile.trim() : undefined,
-      passphrase: (authType === "auto" || authType === "key") && passphrase.trim() ? passphrase.trim() : undefined,
+      passphrase: (authType === "auto" || authType === "key") && passphrase ? passphrase : undefined,
       proxy: proxyConfig,
       extraArgs: sanitizedExtraArgs,
       initialDirectory: initialDirectory.trim() || undefined,
@@ -178,11 +206,11 @@ export function SshConnectionDialog({
       tmuxSessionName: tmuxSessionName.trim() || undefined,
     };
 
+    setSaving(true);
     try {
       let saved: SshConnection;
       if (connection) {
-        await updateSshConnection(connection.id, payload);
-        saved = { ...payload, id: connection.id };
+        saved = await updateSshConnection(connection.id, payload);
       } else {
         saved = await addSshConnection(payload);
       }
@@ -190,6 +218,8 @@ export function SshConnectionDialog({
       onSaved?.(saved, autoConnect);
     } catch (e) {
       setError(String(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -232,8 +262,6 @@ export function SshConnectionDialog({
   };
 
   return (
-    <>
-    <SshPromptDialog />
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden shadow-2xl border-border bg-popover text-popover-foreground">
         <DialogHeader className="p-5 pb-3 border-b border-border/40 shrink-0">
@@ -313,7 +341,7 @@ export function SshConnectionDialog({
               <Label className="text-[11px] font-medium text-foreground">
                 {t("ssh.dialog.authType")}
               </Label>
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-2 gap-1">
                 {(
                   [
                     { id: "auto", label: t("ssh.dialog.authAuto") },
@@ -347,6 +375,7 @@ export function SshConnectionDialog({
                     <Input
                       id="ssh-password"
                       type={showPassword ? "text" : "password"}
+                      disabled={loadingSecrets}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={t("ssh.dialog.passwordPlaceholder")}
@@ -376,13 +405,38 @@ export function SshConnectionDialog({
                     <Label htmlFor="ssh-key" className="text-[10.5px] text-muted-foreground">
                       {t("ssh.dialog.identityFile")}
                     </Label>
-                    <Input
-                      id="ssh-key"
-                      value={identityFile}
-                      onChange={(e) => setIdentityFile(e.target.value)}
-                      placeholder="~/.ssh/id_ed25519 or C:/keys/server.pem"
-                      className="h-8 text-xs font-mono"
-                    />
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="ssh-key"
+                        value={identityFile}
+                        onChange={(e) => setIdentityFile(e.target.value)}
+                        placeholder="~/.ssh/id_ed25519 / C:/keys/server.pem"
+                        className="h-8 min-w-0 flex-1 text-xs font-mono"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            const path = await pickFile({
+                              title: t("ssh.dialog.identityFile"),
+                              multiple: false,
+                              directory: false,
+                              filters: IS_MAC ? undefined : [
+                                { name: "OpenSSH (*), id_ed25519, id_rsa, id_ecdsa", extensions: ["*"] },
+                                { name: "OpenSSH / PEM", extensions: ["pem", "key", "openssh", "rsa", "ed25519", "ecdsa"] },
+                              ],
+                            });
+                            if (path) setIdentityFile(path);
+                          } catch (reason) {
+                            setError(String(reason));
+                          }
+                        }}
+                      >
+                        {t("common.browse")}
+                      </Button>
+                    </div>
                   </div>
                   <div className="flex flex-col gap-1">
                     <Label htmlFor="ssh-passphrase" className="text-[10.5px] text-muted-foreground">
@@ -392,6 +446,7 @@ export function SshConnectionDialog({
                       <Input
                         id="ssh-passphrase"
                         type={showPassphrase ? "text" : "password"}
+                        disabled={loadingSecrets}
                         value={passphrase}
                         onChange={(e) => setPassphrase(e.target.value)}
                         placeholder={t("ssh.dialog.passphrasePlaceholder")}
@@ -436,7 +491,7 @@ export function SshConnectionDialog({
                     <Label className="text-[10.5px] text-muted-foreground">
                       {t("ssh.dialog.proxyType")}
                     </Label>
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className="grid grid-cols-2 gap-1">
                       {(
                         [
                           { id: "http", label: t("ssh.dialog.proxyHttp") },
@@ -509,6 +564,7 @@ export function SshConnectionDialog({
                         <Input
                           id="ssh-proxy-password"
                           type={showProxyPassword ? "text" : "password"}
+                          disabled={loadingSecrets}
                           value={proxyPassword}
                           onChange={(e) => setProxyPassword(e.target.value)}
                           placeholder={t("ssh.dialog.proxyPasswordPlaceholder")}
@@ -711,6 +767,7 @@ export function SshConnectionDialog({
               {t("common.cancel")}
             </Button>
             <Button
+              disabled={loadingSecrets || saving}
               type="submit"
               variant="secondary"
               size="sm"
@@ -721,6 +778,7 @@ export function SshConnectionDialog({
               type="button"
               variant="default"
               size="sm"
+              disabled={loadingSecrets || saving}
               onClick={() => void save(true)}
             >
               {t("ssh.dialog.saveAndConnect")}
@@ -729,6 +787,5 @@ export function SshConnectionDialog({
         </form>
       </DialogContent>
     </Dialog>
-    </>
   );
 }

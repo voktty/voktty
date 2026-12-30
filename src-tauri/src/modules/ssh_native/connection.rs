@@ -1,13 +1,10 @@
 //! Opening a native SSH session, including the jump host chain.
 
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use russh::client::{self, Handle};
 use russh::keys::ssh_key;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::auth;
 use super::host_trust::{self, PresentedKey, TrustDecision};
@@ -23,52 +20,8 @@ const KEEPALIVE_MAX: usize = 3;
 /// live session.
 const MAX_HOPS: usize = 8;
 
-/// The first hop rides a socket; the rest ride a channel on the hop before it.
-/// One enum keeps `open_hop` single, rather than one copy per transport.
-enum HopStream {
-    Tcp(tokio::net::TcpStream),
-    Tunnelled(Box<russh::ChannelStream<client::Msg>>),
-}
+type HopStream = Box<dyn crate::modules::ssh_proxy::SshStream>;
 
-impl AsyncRead for HopStream {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Self::Tcp(s) => Pin::new(s).poll_read(cx, buf),
-            Self::Tunnelled(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
-        }
-    }
-}
-
-impl AsyncWrite for HopStream {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.get_mut() {
-            Self::Tcp(s) => Pin::new(s).poll_write(cx, buf),
-            Self::Tunnelled(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
-        }
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Self::Tcp(s) => Pin::new(s).poll_flush(cx),
-            Self::Tunnelled(s) => Pin::new(s.as_mut()).poll_flush(cx),
-        }
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Self::Tcp(s) => Pin::new(s).poll_shutdown(cx),
-            Self::Tunnelled(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
-        }
-    }
-}
 
 #[derive(Default)]
 struct GateOutcome {
@@ -318,13 +271,13 @@ pub async fn connect(
     let last = chain.len() - 1;
 
     for (index, hop) in chain.into_iter().enumerate() {
-        let stream = match hops.last() {
+        let stream: HopStream = match hops.last() {
             None => {
-                let tcp = if let Some(proxy) = target.proxy.as_ref().filter(|p| p.enabled) {
+                if let Some(proxy) = target.proxy.as_ref().filter(|p| p.enabled) {
                     crate::modules::ssh_proxy::connect_via_proxy(proxy, &hop.host, hop.port())
                         .await?
                 } else {
-                    tokio::time::timeout(
+                    Box::new(tokio::time::timeout(
                         CONNECT_TIMEOUT,
                         tokio::net::TcpStream::connect((hop.host.as_str(), hop.port())),
                     )
@@ -335,11 +288,10 @@ pub async fn connect(
                             format!("connection to {} timed out", hop.host),
                         )
                     })?
-                    .map_err(|e| unreachable(&hop, e))?
-                };
-                HopStream::Tcp(tcp)
+                    .map_err(|e| unreachable(&hop, e))?)
+                }
             }
-            Some(previous) => HopStream::Tunnelled(Box::new(
+            Some(previous) => Box::new(
                 tokio::time::timeout(
                     CONNECT_TIMEOUT,
                     previous.channel_open_direct_tcpip(
@@ -358,7 +310,7 @@ pub async fn connect(
                 })?
                 .map_err(|e| unreachable(&hop, e))?
                 .into_stream(),
-            )),
+            ),
         };
 
         let hop_approval = if index == last {

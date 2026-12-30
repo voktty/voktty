@@ -27,6 +27,7 @@ export type SshConnectionConfig = {
   user?: string;
   port?: number;
   authType?: SshAuthType;
+  credentialId?: string;
   password?: string;
   identityFile?: string;
   passphrase?: string;

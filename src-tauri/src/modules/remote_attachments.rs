@@ -160,6 +160,7 @@ fn upload(
     let mut cmd = Command::new("ssh");
     let digest = &name[..64];
     let script = STORE.replace('\'', "'\\''");
+    crate::modules::ssh_proxy::configure_proxy(&mut cmd, conn);
     cmd.args(ssh_args(conn)).arg(format!(
         "sh -c 'name={name}; digest={digest}; size={}; {script}'",
         data.len()

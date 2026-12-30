@@ -85,6 +85,9 @@ function target(path: string): Target | null {
       user: saved.user,
       port: saved.port,
       identityFile: saved.identityFile,
+      authType: saved.authType,
+      credentialId: saved.credentialId,
+      proxy: saved.proxy && { ...saved.proxy, password: undefined },
       extraArgs: saved.extraArgs,
       initialDirectory: saved.initialDirectory,
     });

@@ -41,7 +41,7 @@ const BUNDLED_LINUX_X86_64_HELPER: &[u8] =
 pub struct RemoteSshProxy {
     #[serde(default)]
     pub enabled: bool,
-    #[serde(rename = "type", default = "default_proxy_type")]
+    #[serde(rename = "type", alias = "proxyType", default = "default_proxy_type")]
     pub proxy_type: String,
     pub host: String,
     pub port: u16,
@@ -718,6 +718,7 @@ impl RemoteSession {
         let local_port = pick_tunnel_local_port(preferred_local_port)?;
         let args = build_tunnel_ssh_args(&self.connection, local_port, remote_port)?;
         let mut command = Command::new("ssh");
+        crate::modules::ssh_proxy::configure_proxy(&mut command, &self.connection);
         command
             .args(args)
             .stdin(Stdio::null())
@@ -1997,6 +1998,8 @@ pub async fn ssh_upload_files(
             cmd.arg("-i").arg(expand_tilde(identity_file));
         }
 
+        crate::modules::ssh_proxy::configure_proxy(&mut cmd, &connection);
+        cmd.args(authentication_args(&connection, &user_extra));
         for arg in user_extra {
             cmd.arg(arg);
         }
@@ -2060,11 +2063,10 @@ pub async fn ssh_download_files(
             cmd.arg("-i").arg(expand_tilde(identity_file));
         }
 
-        if let Some(extra_args) = connection.extra_args.as_deref() {
-            for arg in parse_extra_args(extra_args) {
-                cmd.arg(arg);
-            }
-        }
+        let user_extra = connection.extra_args.as_deref().map(parse_extra_args).unwrap_or_default();
+        crate::modules::ssh_proxy::configure_proxy(&mut cmd, &connection);
+        cmd.args(authentication_args(&connection, &user_extra));
+        cmd.args(user_extra);
 
         let dest_host = ssh_destination(&connection);
         for source in &remote_sources {
@@ -2315,6 +2317,12 @@ fn get_windows_cpu() -> f32 {
 }
 
 pub(crate) fn validate_connection(connection: &RemoteSshConnection) -> Result<(), String> {
+    if let Some(proxy) = connection.proxy.as_ref().filter(|p| p.enabled) {
+        crate::modules::ssh_proxy::build_proxy_command(proxy)?;
+        if !connection.host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:".contains(c)) {
+            return Err("Invalid SSH proxy destination".into());
+        }
+    }
     if connection.host.trim().is_empty()
         || has_control_or_space(&connection.host)
         || connection.host.trim().starts_with('-')
@@ -2457,6 +2465,44 @@ fn ssh_destination(connection: &RemoteSshConnection) -> String {
     }
 }
 
+fn authentication_args(connection: &RemoteSshConnection, user_extra: &[String]) -> Vec<String> {
+    let mut args = Vec::new();
+    if connection.auth_type.as_deref() == Some("key")
+        && connection.identity_file.as_deref().is_some_and(|path| !path.trim().is_empty())
+        && !has_ssh_option(user_extra, "IdentitiesOnly")
+    {
+        args.extend(["-o".to_string(), "IdentitiesOnly=yes".to_string()]);
+    }
+    if connection.auth_type.as_deref() == Some("password") {
+        if !has_ssh_option(user_extra, "PreferredAuthentications") {
+            args.extend([
+                "-o".to_string(),
+                "PreferredAuthentications=password,keyboard-interactive".to_string(),
+            ]);
+        }
+    } else if connection.auth_type.as_deref() == Some("key")
+        && !has_ssh_option(user_extra, "PreferredAuthentications")
+    {
+        args.extend([
+            "-o".to_string(),
+            "PreferredAuthentications=publickey".to_string(),
+        ]);
+    }
+
+    if let Some(proxy) = &connection.proxy {
+        if proxy.enabled
+            && !proxy.host.trim().is_empty()
+            && proxy.port > 0
+            && !has_ssh_option(user_extra, "ProxyCommand")
+        {
+            let proxy_cmd = crate::modules::ssh_proxy::build_proxy_command(proxy)
+                .unwrap_or_else(|_| "false".to_string());
+            args.extend(["-o".to_string(), format!("ProxyCommand={proxy_cmd}")]);
+        }
+    }
+    args
+}
+
 pub(crate) fn ssh_args(connection: &RemoteSshConnection) -> Vec<String> {
     let mut args = vec!["-T".to_string()];
     let user_extra = connection
@@ -2495,33 +2541,7 @@ pub(crate) fn ssh_args(connection: &RemoteSshConnection) -> Vec<String> {
         args.extend(["-i".to_string(), expand_tilde(identity_file)]);
     }
 
-    if connection.auth_type.as_deref() == Some("password") {
-        if !has_ssh_option(&user_extra, "PreferredAuthentications") {
-            args.extend([
-                "-o".to_string(),
-                "PreferredAuthentications=password,keyboard-interactive".to_string(),
-            ]);
-        }
-    } else if connection.auth_type.as_deref() == Some("key")
-        && !has_ssh_option(&user_extra, "PreferredAuthentications")
-    {
-        args.extend([
-            "-o".to_string(),
-            "PreferredAuthentications=publickey".to_string(),
-        ]);
-    }
-
-    if let Some(proxy) = &connection.proxy {
-        if proxy.enabled
-            && !proxy.host.trim().is_empty()
-            && proxy.port > 0
-            && !has_ssh_option(&user_extra, "ProxyCommand")
-        {
-            if let Ok(proxy_cmd) = crate::modules::ssh_proxy::build_proxy_command(proxy) {
-                args.extend(["-o".to_string(), format!("ProxyCommand={proxy_cmd}")]);
-            }
-        }
-    }
+    args.extend(authentication_args(connection, &user_extra));
     args.extend(user_extra);
     // Everything after `--` is the destination, never an option.
     args.push("--".to_string());
@@ -2762,6 +2782,7 @@ pub fn run_ssh_capture(
     let permit = reserve_global_bootstrap(connection)?;
     let result = (|| {
         let mut command = Command::new("ssh");
+        crate::modules::ssh_proxy::configure_proxy(&mut command, connection);
         command
             .arg("-o")
             .arg("BatchMode=yes")
@@ -2801,6 +2822,7 @@ fn run_ssh_capture_with_askpass_timeout(
     permit: &BootstrapPermit,
 ) -> Result<String, String> {
     let mut command = Command::new("ssh");
+    crate::modules::ssh_proxy::configure_proxy(&mut command, connection);
     command.args(ssh_args(connection)).arg(remote_command);
     askpass.configure(&mut command)?;
     crate::modules::proc::hide_console(&mut command);
@@ -2964,6 +2986,7 @@ fn install_helper(
     let command_line = install_command(architecture, &helper.digest);
 
     let mut command = Command::new("ssh");
+    crate::modules::ssh_proxy::configure_proxy(&mut command, connection);
     command.args(ssh_args(connection)).arg(command_line);
     askpass.configure(&mut command)?;
     crate::modules::proc::hide_console(&mut command);
@@ -3035,6 +3058,7 @@ fn install_remote_shell_integration(
     );
     let command_line = shell_integration_install_command(digest);
     let mut command = Command::new("ssh");
+    crate::modules::ssh_proxy::configure_proxy(&mut command, connection);
     command.args(ssh_args(connection)).arg(command_line);
     askpass.configure(&mut command)?;
     crate::modules::proc::hide_console(&mut command);
@@ -3081,10 +3105,12 @@ fn open_remote_session(
         .askpass
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(askpass.clone());
-    let probe = probe_remote_helper(&connection, &askpass, permit)?;
+    let probe = probe_remote_helper(&connection, &askpass, permit)
+        .map_err(|error| format!("SSH helper probe: {error}"))?;
     let helper = get_bundled_helper(&app, &probe.architecture)?;
     if probe.digest.as_deref() != Some(helper.digest.as_str()) {
-        install_helper(&connection, &helper, &probe.architecture, &askpass, permit)?;
+        install_helper(&connection, &helper, &probe.architecture, &askpass, permit)
+            .map_err(|error| format!("SSH helper installation: {error}"))?;
     }
     if install_shell_integration {
         let shell_digest = remote_shell_bundle_digest();
@@ -3130,6 +3156,7 @@ fn start_helper(
     permit: &BootstrapPermit,
 ) -> Result<Arc<RemoteSession>, String> {
     let mut command = Command::new("ssh");
+    crate::modules::ssh_proxy::configure_proxy(&mut command, connection);
     command
         .args(ssh_args(connection))
         .arg(start_command(architecture))
@@ -4124,6 +4151,19 @@ mod tests {
         assert!(args
             .iter()
             .any(|a| a == "PreferredAuthentications=password,keyboard-interactive"));
+    }
+
+    #[test]
+    fn manual_profile_preserves_key_and_proxy_protocol() {
+        let conn: RemoteSshConnection = serde_json::from_value(serde_json::json!({
+            "host": "server.example", "authType": "key", "identityFile": "C:/my keys/id_ed25519",
+            "proxy": {"enabled": true, "proxyType": "socks5", "host": "localhost", "port": 1080}
+        })).unwrap();
+        validate_connection(&conn).unwrap();
+        let args = ssh_args(&conn);
+        assert!(args.iter().any(|a| a == "IdentitiesOnly=yes"));
+        assert!(args.iter().any(|a| a == "C:/my keys/id_ed25519"));
+        assert!(args.iter().any(|a| a.contains("--type socks5")));
     }
 
     #[test]

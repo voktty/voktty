@@ -1,3 +1,4 @@
+import { SshPromptDialog } from "@/modules/ssh/components/SshPromptDialog";
 import {
   explorerNavigationScopeKey,
   planRemoteExplorerSessionRelease,
@@ -5646,6 +5647,7 @@ function DesktopApp() {
             }}
           />
 
+          <SshPromptDialog />
           <SshConnectionDialog
             open={newSshDialogOpen}
             onOpenChange={setNewSshDialogOpen}

@@ -103,6 +103,7 @@ export function defaultCredentials(
   const credentials: SshCredential[] = [{ kind: "agent" }];
   const identity = connection.identityFile?.trim();
   if (identity) {
+    if (connection.authType === "key") credentials.length = 0;
     credentials.push({
       kind: "privateKey",
       path: identity,

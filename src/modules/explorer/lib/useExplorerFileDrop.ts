@@ -1,3 +1,4 @@
+import { resolveSshCredentials } from "@/modules/ssh/credentials";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef, useState } from "react";
@@ -27,7 +28,7 @@ async function uploadToRemote(
     return;
   }
   await invoke("ssh_upload_files", {
-    connection: env.connection,
+    connection: await resolveSshCredentials(env.connection),
     sources: paths,
     destDir,
   });

@@ -209,6 +209,12 @@ describe("target and credentials", () => {
     ]);
   });
 
+  it("uses only the selected private key in explicit key mode", () => {
+    expect(defaultCredentials({
+      host: "h", authType: "key", identityFile: "/keys/id_ed25519",
+    })).toEqual([{ kind: "privateKey", path: "/keys/id_ed25519" }]);
+  });
+
   it("never assembles a password on its own", () => {
     const credentials = defaultCredentials({ host: "h" });
     expect(credentials).toEqual([{ kind: "agent" }]);

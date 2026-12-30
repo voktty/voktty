@@ -301,6 +301,9 @@ export function SshSection() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         connection={editingConn}
+        onSaved={(conn, autoConnect) => {
+          if (autoConnect) handleConnect(conn);
+        }}
       />
     </div>
   );

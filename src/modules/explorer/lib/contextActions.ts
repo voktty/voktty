@@ -1,3 +1,4 @@
+import { resolveSshCredentials } from "@/modules/ssh/credentials";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { t } from "@/modules/i18n";
 
@@ -66,7 +67,7 @@ export async function downloadRemoteFilesOrFolders(
       await queued.done;
     } else {
       await invoke("ssh_download_files", {
-        connection,
+        connection: await resolveSshCredentials(connection),
         remoteSources: remotePaths,
         localDestDir: destDir,
       });
