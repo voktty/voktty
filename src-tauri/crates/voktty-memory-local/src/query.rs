@@ -1,6 +1,9 @@
 use super::measurement::PinnedDirectory;
 use super::*;
 use crate::discovery::EntryKind;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "assignment.rs"]
+mod assignment;
 use voktty_workspace_kit::{MAX_PRESERVATION_BYTES, MAX_PRESERVATION_FILES};
 
 struct QueryReader<'a> {
@@ -166,6 +169,15 @@ impl crate::DiscoveryControl {
         root: &Path,
         access: &dyn MemoryReadAccess,
     ) -> Result<Vec<crate::coordination::SlottedWorkReservation>, ReadError> {
+        self.reservation_snapshot(root, access, None)
+    }
+
+    fn reservation_snapshot(
+        &self,
+        root: &Path,
+        access: &dyn MemoryReadAccess,
+        held: Option<&str>,
+    ) -> Result<Vec<crate::coordination::SlottedWorkReservation>, ReadError> {
         let phase = self.read_control()?;
         let _permit = ReadPermit::acquire(&phase)?;
         if !access.allows_workspace_root(root) {
@@ -189,6 +201,14 @@ impl crate::DiscoveryControl {
                 phase.check()?;
                 let name = entry.name.to_str().ok_or(ReadError::Unsupported)?;
                 if name.eq_ignore_ascii_case(crate::coordination::CLAIMS_LOCK_FILE) {
+                    if let Some(expected) = held {
+                        if name == crate::coordination::CLAIMS_LOCK_FILE
+                            && matches!(locks.directory.read_text(&locks.path, name, access, &phase)?,
+                                PathFact::File { text } if text == expected)
+                        {
+                            continue;
+                        }
+                    }
                     return Err(ReadError::Busy);
                 }
                 if entry.kind != EntryKind::File || name.starts_with('.') {

@@ -21,6 +21,10 @@ pub(crate) mod origin;
 #[path = "state_unix.rs"]
 mod state;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "assignment_guard.rs"]
+pub(crate) mod assignment_guard;
+
 #[path = "project_record_unix.rs"]
 mod project_record;
 
