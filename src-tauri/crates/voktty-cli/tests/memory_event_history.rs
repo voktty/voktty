@@ -18,6 +18,9 @@ fn history_retains_replaced_evidence_without_sharing_receipts() {
     };
     run(&["init"]);
     let private = state.path().to_str().unwrap();
+    let empty = run(&["events", "one", "--history", "--state-dir", private]);
+    assert_eq!(empty["retained"], 0);
+    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
     let read = |name| run(&["events", name, "--state-dir", private]);
     let source = project
         .path()
@@ -51,6 +54,16 @@ fn history_retains_replaced_evidence_without_sharing_receipts() {
     ]);
     assert_eq!(history["items"][0]["id"], event(&changed));
     assert_eq!(history["batch"], Value::Null);
+    let other = run(&[
+        "events",
+        "one",
+        "--history",
+        "--state-dir",
+        private,
+        "--plans-dir",
+        "docs/plans",
+    ]);
+    assert_eq!(other["retained"], 0);
     std::fs::remove_file(&source).unwrap();
     let older = run(&[
         "events",

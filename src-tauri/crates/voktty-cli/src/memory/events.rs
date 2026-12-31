@@ -27,13 +27,20 @@ pub(super) fn page(
         return Err(usage_error("state must be outside worktrees"));
     }
     let phase = control.read_control().map_err(map_error)?;
-    let store = LocalMemoryStore::create_private(&parent, &phase).map_err(map_error)?;
-    let scope = hash(json!([root, options.plans]));
     if options.history {
-        return store
-            .event_history(&scope, options.cursor.as_deref(), options.limit)
-            .map_err(|e| map_error(ReadError::Store(e)));
+        return LocalMemoryStore::read_project_history(
+            &parent,
+            root,
+            options.plans.as_deref(),
+            options.cursor.as_deref(),
+            options.limit,
+            &phase,
+        )
+        .map_err(map_error);
     }
+    let scope = LocalMemoryStore::event_scope(root, options.plans.as_deref())
+        .map_err(|e| map_error(ReadError::Store(e)))?;
+    let store = LocalMemoryStore::create_private(&parent, &phase).map_err(map_error)?;
     let key = hash(json!([root, options.terms, options.plans]));
     let mut ids = BTreeMap::new();
     let mut events = BTreeMap::new();

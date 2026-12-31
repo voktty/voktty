@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 const CAPACITY: usize = 4096;
@@ -98,6 +99,41 @@ impl History {
 }
 
 impl LocalMemoryStore {
+    /// Use the resolved project root and the same relative plans override as the poller.
+    pub fn event_scope(root: &Path, plans: Option<&str>) -> Result<String, StoreError> {
+        if !root.is_absolute() || root.to_str().is_none() {
+            return Err(StoreError::InvalidInput);
+        }
+        Ok(hex::encode(Sha256::digest(
+            json!([root, plans]).to_string(),
+        )))
+    }
+
+    /// The caller owns the native private parent and authorizes the resolved project.
+    pub fn read_project_history(
+        parent: &Path,
+        root: &Path,
+        plans: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+        control: &ReadControl,
+    ) -> Result<Value, ReadError> {
+        crate::bootstrap::validate_parent(parent, control)?;
+        let scope = Self::event_scope(root, plans).map_err(ReadError::Store)?;
+        if !(1..=40).contains(&limit) || cursor.is_some_and(|value| value.len() > 150) {
+            return Err(ReadError::InvalidInput);
+        }
+        let page = match fs::symlink_metadata(parent.join(crate::bootstrap::PRIVATE_DIRECTORY)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                History::default().page(&scope, cursor, limit)
+            }
+            Err(_) => return Err(ReadError::Io),
+            Ok(_) => Self::open_private(parent, control)?.event_history(&scope, cursor, limit),
+        };
+        control.check()?;
+        page.map_err(ReadError::Store)
+    }
+
     pub fn record_event_history(
         &self,
         scope: &str,
@@ -137,10 +173,16 @@ impl LocalMemoryStore {
         if !digest(scope) || !(1..=40).contains(&limit) {
             return Err(StoreError::InvalidInput);
         }
-        let _lock = self.lock_named("events.lock")?;
-        let history = History::load(&self.directory.join(format!("history-v1-{scope}.json")))?;
+        // Writers replace the full file atomically. Reading one handle needs no writable lock.
+        History::load(&self.directory.join(format!("history-v1-{scope}.json")))?
+            .page(scope, cursor, limit)
+    }
+}
+
+impl History {
+    fn page(&self, scope: &str, cursor: Option<&str>, limit: usize) -> Result<Value, StoreError> {
         let end = match cursor {
-            None => history.items.len(),
+            None => self.items.len(),
             Some(value) => {
                 let (key, rest) = value.split_once(':').ok_or(StoreError::InvalidInput)?;
                 let (sequence, id) = rest.split_once(':').ok_or(StoreError::InvalidInput)?;
@@ -150,24 +192,23 @@ impl LocalMemoryStore {
                 if key != scope || !digest(id) {
                     return Err(StoreError::InvalidInput);
                 }
-                history
-                    .items
+                self.items
                     .iter()
                     .position(|item| item.sequence == sequence && item.id == id)
                     .ok_or(StoreError::Conflict)?
             }
         };
         let start = end.saturating_sub(limit);
-        let items: Vec<_> = history.items[start..end].iter().rev().collect();
+        let items: Vec<_> = self.items[start..end].iter().rev().collect();
         let next = (start > 0).then(|| {
             format!(
                 "{scope}:{}:{}",
-                history.items[start].sequence, history.items[start].id
+                self.items[start].sequence, self.items[start].id
             )
         });
         Ok(
             json!({"schema":1,"scope":"worktree","history":true,"items":items,
-            "cursor":next,"discarded":history.discarded,"retained":history.items.len()}),
+            "cursor":next,"discarded":self.discarded,"retained":self.items.len()}),
         )
     }
 }
@@ -175,6 +216,36 @@ impl LocalMemoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_private_history_reads_never_create_locks_or_cross_scopes() {
+        let parent = tempfile::tempdir().unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let control = ReadControl::default();
+        let store = LocalMemoryStore::create_private(&parent, &control).unwrap();
+        let root = parent.join("fixture");
+        let scope = LocalMemoryStore::event_scope(&root, None).unwrap();
+        let read = |root: &Path, plans: Option<&str>, cursor: Option<&str>| {
+            LocalMemoryStore::read_project_history(&parent, root, plans, cursor, 1, &control)
+        };
+        assert_eq!(read(&root, None, None).unwrap()["retained"], 0);
+        assert!(!store.directory.join("events.lock").exists());
+        let events = BTreeMap::from([
+            ("a".repeat(64), "handoff".to_owned()),
+            ("b".repeat(64), "branch".to_owned()),
+        ]);
+        store.record_event_history(&scope, &events).unwrap();
+        let _writer = store.lock_named("events.lock").unwrap();
+        let page = read(&root, None, None).unwrap();
+        let cursor = Some(page["cursor"].as_str().unwrap());
+        assert_eq!(
+            read(&root, None, cursor).unwrap()["items"][0]["kind"],
+            "handoff"
+        );
+        assert!(read(&parent.join("other"), None, cursor).is_err());
+        assert!(read(&root, Some("plans"), cursor).is_err());
+        assert!(read(&root, None, Some(&"x".repeat(151))).is_err());
+    }
 
     #[test]
     fn bounded_history_keeps_current_observations_and_orders_clock_rollback() {
