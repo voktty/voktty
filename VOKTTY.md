@@ -528,7 +528,7 @@ The control plane connects orchestrator agents and the bundled CLI (`voktty agen
 - `agent.wait`: blocks caller until condition is satisfied (e.g. `--until verdict`, `--until idle`) with bounded timeouts.
 - `agent.result`: returns the latest recorded verdict and summary text.
 - `agent.close`: cleanly terminates an active agent session tab.
-- `agent.message`: dispatches messages across the team bus (`kind: "task" | "reply" | "verdict" | "notice"`).
+- `agent.send` dispatches team messages with an explicit kind of `task`, `verdict`, `decision`, `blocker`, `status` or `question`.
 
 #### Security architecture and invariants
 

@@ -60,10 +60,7 @@ pub(super) fn finish(
     let field = |k: &str| v[k].as_str().unwrap_or_default();
     let agent = field("agent");
     let date = field("deliveredAt");
-    if agent.len() > 48
-        || !agent
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    if !voktty_control_protocol::valid_team_agent_name(agent)
         || date.len() != 15
         || !matches!(field("state"), "blocked" | "partial" | "delivered")
     {

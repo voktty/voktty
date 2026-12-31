@@ -86,6 +86,30 @@ fn refuses_linked_documents() {
     assert_ne!(cli(root, &["query", "T-42"])["ok"], true);
 }
 
+struct DisplayAccess(std::path::PathBuf);
+
+impl voktty_memory_local::MemoryReadAccess for DisplayAccess {
+    fn allows_workspace_root(&self, path: &Path) -> bool {
+        path == self.0
+    }
+
+    fn allows_metadata(&self, path: &Path) -> bool {
+        path.starts_with(&self.0)
+            || self.0.ancestors().any(|ancestor| {
+                let marker = ancestor.join(".voktty");
+                path == ancestor || path == marker || path.parent() == Some(marker.as_path())
+            })
+    }
+
+    fn allows_enumeration(&self, path: &Path) -> bool {
+        self.allows_metadata(path)
+    }
+
+    fn allows_read(&self, path: &Path) -> bool {
+        path.starts_with(&self.0) && !path.starts_with(self.0.join(".voktty/mailbox"))
+    }
+}
+
 #[test]
 fn publishes_once_after_review() {
     use std::io::Write;
@@ -99,7 +123,8 @@ fn publishes_once_after_review() {
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        let data = json!({"agent":"dev","task":"T-42","milestone":"H3","base":"unknown","revision":"unknown","deliveredAt":"2026-11-01-1320","state":"partial","tested":"unit","skipped":"e2e","next":"verify","references":"task.md","risks":"pending"});
+        let agent = format!("dev_{}-2", "a".repeat(122));
+        let data = json!({"agent":agent,"task":"T-42","milestone":"H3","base":"unknown","revision":"unknown","deliveredAt":"2026-11-01-1320","state":"partial","tested":"unit","skipped":"e2e","next":"verify","references":".voktty/plans/task.md","risks":"pending"});
         child
             .stdin
             .take()
@@ -124,6 +149,26 @@ fn publishes_once_after_review() {
         );
         assert!(path.exists());
     }
+    let root = dir.path().canonicalize().unwrap();
+    let display = voktty_memory_local::read_local_memory_documents(
+        &root,
+        root.to_str().unwrap(),
+        &DisplayAccess(root.clone()),
+        &voktty_memory_local::DiscoveryControl::default(),
+    )
+    .unwrap();
+    let documents = serde_json::to_value(display.files).unwrap();
+    let files = documents.as_array().unwrap();
+    let published: Vec<_> = files
+        .iter()
+        .filter(|file| file["path"] == preview["result"]["path"])
+        .collect();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0]["fact"]["text"], preview["result"]["text"]);
+    assert!(files.iter().any(|f| f["path"] == ".voktty/plans/task.md"));
+    assert!(!files
+        .iter()
+        .any(|f| f["path"] == ".voktty/mailbox/private.md"));
     let brief = cli(dir.path(), &["brief", "T-42"]);
     let digest = brief["result"]["latestHandoff"]["digest"].as_str().unwrap();
     let verify = || cli(dir.path(), &["brief", "T-42", "--handoff", digest]);

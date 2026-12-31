@@ -264,7 +264,7 @@ pub fn publish_memory_record(
     if !access.allows_workspace_root(root)
         || !name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     {
         return Err(ReadError::Denied);
     }

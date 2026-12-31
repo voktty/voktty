@@ -30,7 +30,7 @@ The team roster resides at `.voktty/team/agents.json`.
   "agents": [
     {
       "name": "orchestrator",
-      "role": "roles/lead.md",
+      "role": "roles/orchestrator.md",
       "start": "on-demand",
       "runtime": {
         "adapter": "claude-code",
@@ -111,13 +111,13 @@ Key capabilities:
 
 ## CLI Control Plane (`voktty agent *`)
 
-Orchestrator agents and terminal users can interact with team agents using the bundled `voktty` CLI:
+The bundled CLI connects to a running Desktop instance. Team commands require a registered live team session. Starting, stopping and closing agents also require management permission. The Team Board and CLI use the same Harness launcher. An agent's configured adapter and model take precedence over roster defaults. An explicit model override takes precedence at launch. Both roster-level and policy-level model restrictions apply.
 
 ### List Agents
 ```bash
-voktty agent list
+voktty agent list --json
 ```
-Outputs JSON array of registered agents with name, role, status, supervisor mode, and model.
+The response includes the project and an array of agents with their roles, adapters, status, supervision and models.
 
 ### Start or Resume an Agent
 ```bash
@@ -134,10 +134,10 @@ voktty agent start developer --copy 2 --task "Write integration tests"
 ### Send a Message or Verdict
 ```bash
 # Send a task
-voktty agent message developer --text "Fix linting errors in auth.ts"
+voktty agent send developer --kind task --text "Fix linting errors in auth.ts"
 
 # Send a completion verdict
-voktty agent message orchestrator --kind verdict --text "Auth endpoints implemented and verified"
+voktty agent send orchestrator --kind verdict --text "Auth endpoints implemented and verified"
 ```
 
 ### Wait for Results
@@ -152,6 +152,35 @@ voktty agent result developer
 ### Close an Agent Session
 ```bash
 voktty agent close developer
+```
+
+## Recording and reading a local handoff
+
+Run these commands from a local project with an initialized Voktty kit. They work without a running model or an OpenCode configuration. The agent label in a memory document is descriptive. Only an authenticated team message can establish a live verdict.
+
+| Operation | Voktty CLI | Harness |
+|---|---|---|
+| Read a task | `voktty memory brief T-42 --coordination` | Open Memory and choose Browse to inspect shared documents. Private reservations stay outside the document list. |
+| Review and publish | `voktty memory finish --preview --json < verdict.json`, then repeat with `--accept-review <digest>` in place of `--preview` | Refresh Browse to see the published handoff. Reading it grants no permission to transfer reservations. |
+| Resume | `voktty memory delta T-42 --since <digest>` using the previous brief's digest | Open the handoff summary and follow references within the displayed snapshot. |
+
+Use the preview's `result.review` for publication. Keep the input unchanged for retries. Each field is a nonempty single line. The agent name may contain up to 128 ASCII letters, digits, hyphens or underscores, including the copy suffix. A revision of `unknown` leaves integration unverified.
+
+```json
+{
+  "task": "T-42",
+  "milestone": "H3",
+  "agent": "dev_api-2",
+  "deliveredAt": "2026-11-01-1320",
+  "base": "unknown",
+  "revision": "unknown",
+  "state": "partial",
+  "tested": "Unit tests passed",
+  "skipped": "Integration tests",
+  "risks": "Concurrent updates remain unverified",
+  "next": "Run the integration suite",
+  "references": ".voktty/plans/task.md"
+}
 ```
 
 ## Parallel Copies and Git Worktrees
