@@ -14,6 +14,7 @@ use voktty_workspace_kit::query::select_memory;
 #[derive(Debug, PartialEq)]
 pub(crate) struct Options {
     mode: String,
+    file: Option<String>,
     agent: Option<String>,
     state: Option<PathBuf>,
     batch: Option<String>,
@@ -46,8 +47,9 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         }
         let value = match key.as_str() {
             "--archive" | "--preview" => String::new(),
-            "--project" | "--plans-dir" | "--section" | "--budget" | "--limit" | "--cursor"
-            | "--agent" | "--state-dir" | "--batch" | "--accept-review" | "--since" => args
+            "--file" | "--project" | "--plans-dir" | "--section" | "--budget" | "--limit"
+            | "--cursor" | "--agent" | "--state-dir" | "--batch" | "--accept-review"
+            | "--since" => args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
@@ -56,6 +58,15 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         };
         if values.insert(key, value).is_some() {
             return Err(usage_error("duplicate option"));
+        }
+    }
+    let file = values.remove("--file");
+    if file.is_some() && mode != "query" {
+        return Err(usage_error("--file requires query"));
+    }
+    if terms.is_empty() {
+        if let Some(path) = &file {
+            terms.push(path.clone());
         }
     }
     let agent = values.remove("--agent");
@@ -135,6 +146,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }
     Ok(MemoryCommand::Query(Options {
         mode: mode.into(),
+        file,
         agent,
         state,
         batch,
@@ -237,8 +249,15 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         plans: o.plans.as_ref().map(|p| root.join(p)),
         archive: o.archive,
     };
-    let (docs, config) =
+    let (mut docs, config) =
         read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
+    let read_bytes = docs.values().map(String::len).sum::<usize>();
+    if let Some(path) = &o.file {
+        if !docs.contains_key(path) {
+            return Err(usage_error("file unavailable in this memory scope"));
+        }
+        docs.retain(|p, _| p == path);
+    }
     if o.mode == "review" {
         let result = review::report(&docs, &config, o.limit);
         println!(
@@ -300,7 +319,9 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     }
     let identity = hex::encode(Sha256::digest(root.as_os_str().as_encoded_bytes()));
     let mut context = Value::Null;
-    let mut selection_scope = identity.clone();
+    let mut selection_scope = hex::encode(Sha256::digest(
+        json!([identity, o.file, o.plans, o.archive, config]).to_string(),
+    ));
     if o.mode != "query" {
         let changes = check::git_text(
             root,
@@ -338,7 +359,7 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     )
     .map_err(usage_error)?;
     result["scope"] = json!(identity);
-    result["readBytes"] = json!(docs.values().map(String::len).sum::<usize>());
+    result["readBytes"] = json!(read_bytes);
     if !context.is_null() {
         result["worktree"] = context;
         if o.section.is_some() && o.cursor.is_none() {

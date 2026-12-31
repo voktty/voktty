@@ -220,3 +220,13 @@ fn transfer_keeps_slots_and_invalid_successor_keeps_owner() {
     assert_eq!(after["resourceSlots"]["build"], 2);
     assert_eq!(after["owner"], "dev-2");
 }
+
+#[test]
+fn expands_only_observed_files() {
+    let dir = fixture();
+    let read = |path| cli(dir.path(), &["query", "--file", path]);
+    let response = read(".voktty/plans/task.md");
+    assert_eq!(response["result"]["items"][1]["text"], "## H4\nOther");
+    assert_eq!(read(".voktty/mailbox/private.md")["ok"], false);
+    assert_eq!(read("../outside.md")["ok"], false);
+}

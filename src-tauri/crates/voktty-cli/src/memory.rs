@@ -82,7 +82,7 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
         "measure" => measure::parse(args.collect()),
         "recover" => recovery::parse(args.collect()),
         _ => Err(usage_error(
-            "available memory commands: status|init|activate|migrate|recover|run|measure|check|query|brief|delta; use memory --help",
+            "available memory commands: status|init|activate|migrate|recover|run|measure|check|query|brief|delta|assignment|finish|events|ack|review; use memory --help",
         )),
     }
 }
@@ -219,8 +219,8 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("Watch: voktty memory events <consumer> --state-dir <private-directory> [--limit N]");
             println!("Inspect: voktty memory review --preview [--limit N]");
             println!("Publish: voktty memory finish (--preview | --accept-review <digest>) < verdict.json");
-            println!("Read: voktty memory query <terms> [--section <heading>] [--archive] [--cursor <cursor>] [--limit N] [--budget bytes] [--plans-dir <relative-directory>] [--project <directory>] [--json]");
-            println!("Resume: voktty memory brief <task> [--section <milestone>] or memory delta <task> --since <digest>");
+            println!("Read: voktty memory query [terms] [--file <path>] [--section <heading>] [--archive] [--cursor <cursor>] [--limit N] [--budget bytes] [--plans-dir <relative-directory>] [--project <directory>] [--json]");
+            println!("Resume: voktty memory brief (<task> | --agent <name>) [--section <milestone>] or memory delta <task> --since <digest>");
             println!("Check: voktty memory check [--project <directory>] [--before <ref>] [--json]\nChecks current memory files and protected rules against a git commit baseline (default HEAD)\nwithout opening global memory storage or changing files. Exits nonzero on memory loss or\ninvalid --before refs; protected rule changes (AGENTS.md, kit bases) are reported as warnings.\n");
             println!("Recovery: voktty memory recover [--project <directory>]\n                              --preview | --accept-review <sha256> [--json]\nReviews and completes interrupted initialization from the project's record.\nPreserves project content and original rules; refuses live or unknown operations.\nDoes not open global memory storage, change permissions or start an agent.\nNo force or automatic acceptance; review the complete plan before applying it.\n");
             println!("Measure: voktty memory measure [--project <directory>] [--up-next-heading <heading>] [--json]\nReports configured character, Up next and handoff limits without private state or writes.\nThe default heading is Up next; pass the exact translated heading when needed.\nUnknown or exceeded metrics exit 5. This command does not compact or archive files.\n");

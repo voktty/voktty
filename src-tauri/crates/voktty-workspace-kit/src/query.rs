@@ -52,6 +52,28 @@ fn headings(lines: &[&str]) -> Vec<(usize, usize)> {
     result
 }
 
+pub(crate) fn active_plan_pointer(context: &str) -> Option<&str> {
+    let mut pointers = context
+        .lines()
+        .filter_map(|line| line.strip_prefix("Active plan: "));
+    let path = pointers.next()?;
+    if pointers.next().is_some()
+        || path.len() > 256
+        || !path.starts_with(".voktty/plans/")
+        || !path.ends_with(".md")
+        || !path
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+        || path
+            .split('/')
+            .skip(1)
+            .any(|s| s.is_empty() || s.starts_with('.'))
+    {
+        return None;
+    }
+    Some(path)
+}
+
 pub fn select_memory(
     docs: &BTreeMap<String, String>,
     scope: &str,
@@ -157,7 +179,7 @@ pub fn select_memory(
             }
         } else {
             for (i, line) in lines.iter().enumerate() {
-                if (i == 0 && path == query) || matches(line) {
+                if (path == query && i % 3 == 0) || (path != query && matches(line)) {
                     emit(i, (i + 3).min(lines.len()));
                 }
             }
@@ -177,6 +199,16 @@ pub fn select_memory(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_pointer_cannot_escape_the_project() {
+        let line = "Active plan: .voktty/plans/next.md";
+        assert_eq!(active_plan_pointer(line), Some(".voktty/plans/next.md"));
+        assert_eq!(
+            active_plan_pointer("Active plan: .voktty/plans/../state/private.md"),
+            None
+        );
+        assert_eq!(active_plan_pointer(&format!("{line}\n{line}")), None);
+    }
     #[test]
     fn headings_and_id_boundaries() {
         let docs = BTreeMap::from([(

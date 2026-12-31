@@ -279,9 +279,12 @@ pub fn build_project_memory_packet(
     }
     let config = parse_kit_config(&encoded(config)?)?;
     let fingerprint = instruction_fingerprint(&encoded(instructions)?)?;
+    // A project may name a plan explicitly. This pointer grants no read access.
+    let active_plan = text(context).and_then(crate::query::active_plan_pointer)
+        .map(|path| json!({"kind":"file","path":path}));
     let input = json!({
         "identity":{"canonicalRoot":root}, "instructions":instructions,
-        "project":project, "context":context, "activePlan":null,
+        "project":project, "context":context, "activePlan":active_plan,
     });
     context_packet(&input, scope_key.into(), config, fingerprint)
 }
