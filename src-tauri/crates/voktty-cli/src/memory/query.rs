@@ -29,6 +29,7 @@ pub(crate) struct Options {
     since: Option<String>,
     handoff: Option<String>,
     exchange: Option<HandoffAction>,
+    coordination: bool,
     limit: usize,
     budget: usize,
 }
@@ -49,7 +50,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             continue;
         }
         let value = match key.as_str() {
-            "--archive" | "--preview" => String::new(),
+            "--archive" | "--preview" | "--coordination" => String::new(),
             "--file" | "--project" | "--plans-dir" | "--section" | "--budget" | "--limit"
             | "--cursor" | "--agent" | "--state-dir" | "--batch" | "--accept-review"
             | "--since" | "--handoff" | "--offer-to" | "--offer-from" | "--accept-offer"
@@ -63,6 +64,10 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         if values.insert(key, value).is_some() {
             return Err(usage_error("duplicate option"));
         }
+    }
+    let coordination = values.remove("--coordination").is_some();
+    if coordination && !matches!(mode, "brief" | "delta") {
+        return Err(usage_error("--coordination requires brief or delta"));
     }
     let file = values.remove("--file");
     if file.is_some() && mode != "query" {
@@ -192,6 +197,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         since,
         handoff,
         exchange,
+        coordination,
         budget,
         limit,
     })))
@@ -335,8 +341,16 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         return Ok(ExitCode::SUCCESS);
     }
     let mut assignment = Value::Null;
+    let reservations = if o.coordination || o.terms.is_empty() {
+        assignment::observe(root, &control).ok()
+    } else {
+        None
+    };
     if o.terms.is_empty() {
-        let tasks = assignment::tasks(root, o.agent.as_deref().unwrap_or_default())?;
+        let records = reservations
+            .as_deref()
+            .ok_or_else(|| usage_error("local reservations unavailable"))?;
+        let tasks = assignment::tasks(records, o.agent.as_deref().unwrap_or_default());
         if tasks.len() != 1 {
             let response = json!({"ok":true,"result":{"ambiguous":tasks.len()>1,"matches":tasks.len(),"candidates":tasks.iter().take(o.limit).collect::<Vec<_>>()}});
             if response.to_string().len() > o.budget {
@@ -371,6 +385,10 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             "dirty":changes.as_ref().map(|s|!s.is_empty()),
             "authority":"evidence only","assignment":assignment
         });
+        if o.coordination {
+            context["coordination"] =
+                assignment::summary(reservations.as_deref(), &o.terms, &config);
+        }
         selection_scope = hex::encode(Sha256::digest(
             json!([identity, context, changes, config]).to_string(),
         ));

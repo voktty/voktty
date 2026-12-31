@@ -129,9 +129,110 @@ pub(super) fn assignment(
     )
 }
 
-pub(super) fn tasks(root: &Path, agent: &str) -> Result<Vec<Value>, CliError> {
-    validate_locks(root)?;
-    let mut tasks:Vec<_>=list_slotted_reservations(root).map_err(|_|unavailable())?.into_iter().filter(|r|r.reservation.agent==agent).map(|r|json!({"task":r.reservation.task,"updatedAt":r.reservation.updated_at,"slots":r.resource_slots})).collect();
-    tasks.sort_by(|a, b| a["task"].as_str().cmp(&b["task"].as_str()));
-    Ok(tasks)
+struct ReservationAccess<'a>(&'a Path);
+
+impl MemoryReadAccess for ReservationAccess<'_> {
+    fn allows_workspace_root(&self, path: &Path) -> bool {
+        self.0 == path && path.to_str().is_some_and(path_policy::readable)
+    }
+    fn allows_metadata(&self, path: &Path) -> bool {
+        path == self.0
+            || path == self.0.join(".voktty")
+            || self.allows_enumeration(path)
+            || self.allows_read(path)
+    }
+    fn allows_enumeration(&self, path: &Path) -> bool {
+        path == self.0.join(".voktty/locks")
+    }
+    fn allows_read(&self, path: &Path) -> bool {
+        path.parent().is_some_and(|p| self.allows_enumeration(p))
+            && path.extension().is_some_and(|ext| ext == "lock")
+            && path.to_str().is_some_and(path_policy::readable)
+    }
+}
+
+pub(super) fn observe(
+    root: &Path,
+    control: &DiscoveryControl,
+) -> Result<Vec<SlottedWorkReservation>, ReadError> {
+    control.read_reservations(root, &ReservationAccess(root))
+}
+
+pub(super) fn tasks(records: &[SlottedWorkReservation], agent: &str) -> Vec<Value> {
+    records.iter().filter(|r| r.reservation.agent == agent)
+        .map(|r| json!({"task":r.reservation.task,"updatedAt":r.reservation.updated_at,"slots":r.resource_slots}))
+        .collect()
+}
+
+pub(super) fn summary(
+    records: Option<&[SlottedWorkReservation]>,
+    task: &str,
+    config: &Value,
+) -> Value {
+    let unknown = || json!({"scope":"worktree","source":".voktty/locks","observed":false});
+    let Some(records) = records else {
+        return unknown();
+    };
+    let mut paths = 0;
+    for r in records {
+        paths += r.reservation.paths.len();
+        if paths > 256
+            || r.reservation.paths.iter().any(|p| {
+                p.len() > 512
+                    || p.starts_with(['/', '\\'])
+                    || p.contains(':')
+                    || !path_policy::readable(p)
+            })
+        {
+            return unknown();
+        }
+    }
+    let matches: Vec<_> = records
+        .iter()
+        .filter(|r| r.reservation.task == task)
+        .collect();
+    let mut conflicts = std::collections::BTreeSet::new();
+    for current in &matches {
+        for other in records {
+            if other.reservation.owner == current.reservation.owner {
+                continue;
+            }
+            for path in &current.reservation.paths {
+                if other
+                    .reservation
+                    .paths
+                    .iter()
+                    .any(|p| paths_overlap(path, p))
+                {
+                    conflicts.insert(path);
+                }
+            }
+        }
+    }
+    let resources = config["policies"]["resources"].as_array().into_iter().flatten().take(8)
+        .map(|policy| {
+            let name = policy["name"].as_str().unwrap_or_default();
+            let occupied: std::collections::BTreeSet<_> = records.iter()
+                .flat_map(|r| r.resource_slots.iter())
+                .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, slot)| slot).collect();
+            json!({"resource":name,"capacity":policy["slots"],"observedSlots":occupied,"available":null})
+        }).collect::<Vec<_>>();
+    let claims = matches
+        .iter()
+        .take(4)
+        .map(|r| {
+            json!({
+                "agent":r.reservation.agent,"updatedAt":r.reservation.updated_at,
+                "paths":r.reservation.paths.len(),"slots":r.resource_slots
+            })
+        })
+        .collect::<Vec<_>>();
+    let digest = hex::encode(Sha256::digest(
+        serde_json::to_vec(records).unwrap_or_default(),
+    ));
+    json!({"scope":"worktree","source":".voktty/locks","observed":true,"digest":digest,
+        "total":records.len(),"matches":matches.len(),"claims":claims,
+        "conflicts":conflicts.iter().take(8).collect::<Vec<_>>(),"conflictCount":conflicts.len(),
+        "resources":resources,"resourceCount":config["policies"]["resources"].as_array().map(Vec::len)})
 }

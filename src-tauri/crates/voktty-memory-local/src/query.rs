@@ -159,6 +159,88 @@ pub fn read_query_documents(
     Ok((reader.files, parsed))
 }
 
+impl crate::DiscoveryControl {
+    /// Read a worktree's reservations separately from searchable memory documents.
+    pub fn read_reservations(
+        &self,
+        root: &Path,
+        access: &dyn MemoryReadAccess,
+    ) -> Result<Vec<crate::coordination::SlottedWorkReservation>, ReadError> {
+        let phase = self.read_control()?;
+        let _permit = ReadPermit::acquire(&phase)?;
+        if !access.allows_workspace_root(root) {
+            return Err(ReadError::Denied);
+        }
+        let project = PinnedDirectory::new(
+            root.to_owned(),
+            platform::Directory::open_root(root, &phase)?,
+        )?;
+        let kit = project
+            .child(".voktty", access, &phase)?
+            .ok_or(ReadError::Unavailable)?;
+        let mut records = Vec::new();
+        if let Some(locks) = kit.child("locks", access, &phase)? {
+            let listing = locks.directory.entries(&locks.path, access, &phase, 257)?;
+            if !listing.complete || listing.entries.len() > 256 {
+                return Err(ReadError::Limit);
+            }
+            let mut bytes = 0;
+            for entry in listing.entries {
+                phase.check()?;
+                let name = entry.name.to_str().ok_or(ReadError::Unsupported)?;
+                if name.eq_ignore_ascii_case(crate::coordination::CLAIMS_LOCK_FILE) {
+                    return Err(ReadError::Busy);
+                }
+                if entry.kind != EntryKind::File || name.starts_with('.') {
+                    return Err(ReadError::Unsupported);
+                }
+                if !name.ends_with(".lock") {
+                    continue;
+                }
+                if name.len() > 128
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                {
+                    return Err(ReadError::Unsupported);
+                }
+                let PathFact::File { text } =
+                    locks
+                        .directory
+                        .read_text(&locks.path, name, access, &phase)?
+                else {
+                    return Err(ReadError::Unavailable);
+                };
+                bytes += text.len();
+                if bytes > 1024 * 1024 {
+                    return Err(ReadError::Limit);
+                }
+                records.push(
+                    crate::coordination::parse_slotted_reservation(&text)
+                        .map_err(ReadError::Contract)?,
+                );
+            }
+            locks.verify(access, &phase)?;
+        } else if kit
+            .directory
+            .probe(std::ffi::OsStr::new("locks"))
+            .map_err(|_| ReadError::Io)?
+            .is_some()
+        {
+            return Err(ReadError::Unsupported);
+        }
+        kit.verify(access, &phase)?;
+        project.verify(access, &phase)?;
+        records.sort_by(|a, b| {
+            a.reservation
+                .task
+                .cmp(&b.reservation.task)
+                .then_with(|| a.reservation.agent.cmp(&b.reservation.agent))
+        });
+        Ok(records)
+    }
+}
+
 pub fn publish_memory_record(
     root: &Path,
     name: &str,

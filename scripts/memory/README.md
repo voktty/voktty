@@ -43,6 +43,13 @@ latest UTC minute, an unknown revision or incompatible ancestry rejects the chec
 Success reports `revisionInHead` for the observed commit. This read-only check grants
 no ownership, authenticates no sender and leaves all reservations in place.
 
+Add `--coordination` to `brief` or `delta` to inspect worktree reservations, overlapping
+paths and observed resource slots. The view shows up to four matching claims, eight
+conflicting paths and eight resource policies with totals. Timestamps come from the
+claims. Availability stays unknown. Busy, linked, malformed or oversized observations
+return `observed: false`. Resolving an agent without an explicit task requires a usable
+observation. The reader admits at most 256 entries and 1 MiB of reservation data.
+
 ### Confirming a handoff between local team sessions
 
 Both agents must be registered with the same running Desktop instance and the same

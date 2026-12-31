@@ -189,6 +189,59 @@ fn assignments_require_review_and_exclude_competitors() {
 }
 
 #[test]
+fn coordination_reports_local_contention_and_retires_stale_delta() {
+    let dir = fixture();
+    let root = dir.path();
+    let locks = root.join(".voktty/locks");
+    fs::create_dir_all(&locks).unwrap();
+    let brief = || cli(root, &["brief", "T-42", "--coordination"]);
+    let record = |agent: &str, task: &str, path: &str| {
+        let claim = json!({
+            "agent":agent,"owner":format!("private-{agent}"),"task":task,
+            "paths":[path],"resources":[],"updatedAt":"2026-11-01T13:20:00Z"
+        });
+        fs::write(locks.join(format!("{agent}.lock")), claim.to_string()).unwrap();
+    };
+    record("dev", "T-42", "src");
+    let first = brief();
+    let digest = first["result"]["digest"].as_str().unwrap();
+    record("reviewer", "T-43", "src/main.rs");
+    let updated = cli(
+        root,
+        &["delta", "T-42", "--coordination", "--since", digest],
+    );
+    assert_eq!(updated["result"]["changed"], true);
+    let summary = &updated["result"]["worktree"]["coordination"];
+    assert_eq!(summary["conflicts"], json!(["src"]), "{summary}");
+    assert_eq!(summary["matches"], 1);
+    assert!(!updated.to_string().contains("private-"));
+    fs::write(locks.join("claims.lock"), "busy").unwrap();
+    assert_eq!(
+        brief()["result"]["worktree"]["coordination"]["observed"],
+        false
+    );
+    assert!(cli(root, &["brief", "T-42"])["result"]["worktree"]["coordination"].is_null());
+    assert_eq!(cli(root, &["query", "T-42", "--coordination"])["ok"], false);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_reservations_cannot_supply_a_task_or_claim_a_free_resource() {
+    let dir = fixture();
+    let root = dir.path();
+    let locks = root.join(".voktty/locks");
+    fs::create_dir_all(&locks).unwrap();
+    std::os::unix::fs::symlink("../mailbox/private.md", locks.join("dev.lock")).unwrap();
+    let result = cli(root, &["brief", "T-42", "--coordination"]);
+    assert_eq!(
+        result["result"]["worktree"]["coordination"]["observed"],
+        false
+    );
+    assert!(!result.to_string().contains("confidential"));
+    assert_eq!(cli(root, &["brief", "--agent", "dev"])["ok"], false);
+}
+
+#[test]
 fn receipts_do_not_hide_later_changes() {
     let dir = fixture();
     let root = dir.path();
