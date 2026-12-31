@@ -46,22 +46,21 @@ pub(super) fn report(
         if !text.starts_with("# Handoff v1 ") || task.trim().is_empty() || agent.trim().is_empty() {
             continue;
         }
-        let complete = field("state") == Some("delivered")
+        let id = field("id").unwrap_or_default();
+        let complete = id.len() == 64
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+            && voktty_workspace_kit::handoff_plan::valid_team_agent_name(agent)
+            && name.get(16..) == Some(format!("{agent}-{id}.md").as_str())
+            && field("state") == Some("delivered")
             && field("integration") == Some("verified locally")
             && field("risks") == Some("none")
             && field("skipped") == Some("none");
-        let (newest, closed) = *latest.entry((task, agent)).or_insert((date, complete));
-        let Some(id) = field("id") else {
+        let (newest, closed) = latest.entry((task, agent)).or_insert((date, complete));
+        if date == *newest {
+            *closed &= complete;
             continue;
-        };
-        if !complete
-            || !closed
-            || date >= newest
-            || u128::from(date) >= cutoff
-            || id.len() != 64
-            || !id.bytes().all(|b| b.is_ascii_hexdigit())
-            || !name.ends_with(&format!("-{agent}-{id}.md"))
-        {
+        }
+        if !complete || !*closed || u128::from(date) >= cutoff {
             continue;
         }
         if scans >= 16 {
@@ -81,6 +80,12 @@ pub(super) fn report(
                         "partial",
                         "open",
                         "in progress",
+                        "bloquead",
+                        "en espera",
+                        "pendiente",
+                        "parcial",
+                        "abiert",
+                        "en curso",
                     ];
                     active.iter().any(|word| lower.contains(word))
                 })
@@ -121,8 +126,26 @@ mod tests {
         assert!(candidate("2001-01-02", "delivered", ""));
         assert!(!candidate("2001-01-01", "delivered", ""));
         assert!(!candidate("2001-01-02", "blocked", ""));
+        assert!(!candidate("2001-01-02", "delivered", "T-1 en espera"));
+        assert!(!candidate("2001-01-02", "delivered", "T-1 BLOQUEADA"));
         let waiting = "## T-1\nWaiting for review";
         assert!(!candidate("2001-01-02", "delivered", waiting));
         assert!(!candidate("2001-01-02", "delivered", &"a".repeat(64)));
+    }
+
+    #[test]
+    fn invalid_successor_cannot_replace_the_last_usable_handoff() {
+        let mut docs = BTreeMap::new();
+        for (day, digit) in [(1, "a"), (2, "c"), (2, "b")] {
+            let id = digit.repeat(64);
+            let path = format!(".voktty/continuity/handoffs/2001-01-0{day}-1200-dev-{id}.md");
+            let recorded = if digit == "b" { "invalid" } else { &id };
+            docs.insert(path, format!("# Handoff v1 · T-1\n- task: T-1\n- agent: dev\n- id: {recorded}\n- state: delivered\n- integration: verified locally\n- skipped: none\n- risks: none\n"));
+        }
+        for _ in 0..2 {
+            let result = report(&docs, &json!({}), 10, std::path::Path::new("fixture"));
+            assert_eq!(result["total"], 0);
+            docs.pop_last();
+        }
     }
 }

@@ -219,7 +219,9 @@ do not establish live session ownership, provider billing or delivery.
 
 Review reports identical files and conservative archive suggestions. It never moves files.
 Archive suggestions require a strictly newer closed handoff for the task and agent.
-References by filename or verdict ID and common English markers of ongoing work can
+Every handoff for that pair at the latest UTC minute must meet the closure
+criteria and have a 64-digit hexadecimal ID matching its filename.
+References by filename or verdict ID and common English and Spanish markers of ongoing work can
 exclude a candidate. The check is conservative across lines within each document.
 Check references, open tasks, waits and project-specific language manually. An incomplete
 report means the bounded reference scan stopped early. Check preservation after manual moves.
