@@ -201,3 +201,20 @@ fn review_preserves_duplicates() {
     assert!(report.to_string().contains("duplicateOf"));
     assert!(duplicate.exists());
 }
+
+#[test]
+fn transfer_keeps_slots_and_invalid_successor_keeps_owner() {
+    use voktty_memory_local::coordination::transfer_reservation;
+    let dir = fixture();
+    let locks = dir.path().join(".voktty/locks");
+    fs::create_dir_all(&locks).unwrap();
+    let lock = locks.join("task.lock");
+    let before=json!({"agent":"dev","task":"T-42","owner":"dev-1","paths":["src"],"resources":["build"],"resourceSlots":{"build":2},"updatedAt":"2026-11-01T13:20:00Z"}).to_string();
+    fs::write(&lock, &before).unwrap();
+    assert!(transfer_reservation(dir.path(), "task", "dev-1", "dev-2", "").is_err());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), before);
+    transfer_reservation(dir.path(), "task", "dev-1", "dev-2", "reviewer").unwrap();
+    let after: Value = serde_json::from_slice(&fs::read(lock).unwrap()).unwrap();
+    assert_eq!(after["resourceSlots"]["build"], 2);
+    assert_eq!(after["owner"], "dev-2");
+}

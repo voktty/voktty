@@ -703,7 +703,7 @@ pub fn transfer_reservation(
     }
 
     let content = read_bounded_file(&target_path)?;
-    let mut reservation = parse_work_reservation(&content).map_err(|issues| {
+    let mut slotted = parse_slotted_reservation(&content).map_err(|issues| {
         CoordinationError::Parse(format!(
             "invalid reservation at {}: {:?}",
             target_path.display(),
@@ -711,9 +711,10 @@ pub fn transfer_reservation(
         ))
     })?;
 
+    let reservation = &mut slotted.reservation;
     if reservation.owner != current_owner {
         return Err(CoordinationError::UnauthorizedOwner {
-            expected: reservation.owner,
+            expected: reservation.owner.clone(),
             actual: current_owner.to_string(),
         });
     }
@@ -722,23 +723,22 @@ pub fn transfer_reservation(
     reservation.agent = successor_agent.to_string();
     reservation.updated_at = utc_iso_timestamp(SystemTime::now());
 
-    validate_reservation(&reservation)
+    validate_reservation(reservation)
         .map_err(|issues| CoordinationError::Validation(format!("{:?}", issues)))?;
 
-    let json_bytes = serde_json::to_vec_pretty(&reservation)
+    let json_bytes = serde_json::to_vec_pretty(&slotted)
         .map_err(|e| CoordinationError::Parse(e.to_string()))?;
 
-    let mut file = OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(&target_path)
+    let mut staged = tempfile::NamedTempFile::new_in(
+        target_path.parent().ok_or(CoordinationError::NotFound)?,
+    )
+    .map_err(|e| CoordinationError::Io(e.to_string()))?;
+    staged.write_all(&json_bytes)
+        .and_then(|_| staged.write_all(b"\n"))
+        .and_then(|_| staged.as_file().sync_all())
         .map_err(|e| CoordinationError::Io(e.to_string()))?;
-    file.write_all(&json_bytes)
-        .map_err(|e| CoordinationError::Io(e.to_string()))?;
-    file.write_all(b"\n")
-        .map_err(|e| CoordinationError::Io(e.to_string()))?;
-    file.flush()
-        .map_err(|e| CoordinationError::Io(e.to_string()))?;
+    staged.persist(&target_path)
+        .map_err(|e| CoordinationError::Io(e.error.to_string()))?;
 
     Ok(target_path)
 }
