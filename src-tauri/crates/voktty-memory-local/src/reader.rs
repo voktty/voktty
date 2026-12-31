@@ -36,7 +36,7 @@ pub use documents::{
 
 #[path = "query.rs"]
 mod query;
-pub use query::read_query_documents;
+pub use query::{publish_handoff, read_query_documents};
 
 #[path = "measurement.rs"]
 mod measurement;

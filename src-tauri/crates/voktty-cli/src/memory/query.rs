@@ -1,3 +1,5 @@
+#[path = "finish.rs"]
+mod finish;
 use super::*;
 use sha2::{Digest, Sha256};
 use voktty_memory_local::read_query_documents;
@@ -6,6 +8,7 @@ use voktty_workspace_kit::query::select_memory;
 #[derive(Debug, PartialEq)]
 pub(crate) struct Options {
     mode: String,
+    review: Option<String>,
     project: PathBuf,
     terms: String,
     section: Option<String>,
@@ -33,9 +36,9 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             continue;
         }
         let value = match key.as_str() {
-            "--archive" => String::new(),
+            "--archive" | "--preview" => String::new(),
             "--project" | "--plans-dir" | "--section" | "--budget" | "--limit" | "--cursor"
-            | "--since" => args
+            | "--accept-review" | "--since" => args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
@@ -48,7 +51,21 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }
     let terms = terms.join(" ");
     let since = values.remove("--since");
-    if terms.trim().is_empty()
+    let review = values.remove("--accept-review");
+    let preview = values.remove("--preview").is_some();
+    if mode == "finish" {
+        if preview == review.is_some()
+            || !terms.is_empty()
+            || values
+                .keys()
+                .any(|k| !matches!(k.as_str(), "--project" | "--plans-dir"))
+        {
+            return Err(usage_error("use --preview or --accept-review <digest>"));
+        }
+    } else if preview || review.is_some() {
+        return Err(usage_error("review options require finish"));
+    }
+    if (mode != "finish" && terms.trim().is_empty())
         || terms.len() > 256
         || terms.chars().any(char::is_control)
         || (mode == "delta") != since.is_some()
@@ -76,6 +93,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }
     Ok(MemoryCommand::Query(Options {
         mode: mode.into(),
+        review,
         terms,
         project: values
             .remove("--project")
@@ -164,8 +182,20 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         plans: o.plans.as_ref().map(|p| root.join(p)),
         archive: o.archive,
     };
-    let docs =
+    let (docs, config) =
         read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
+    if o.mode == "finish" {
+        let result = finish::finish(root, &access, &docs, &config, o.review.as_deref(), &control)?;
+        println!(
+            "{}",
+            if as_json {
+                json!({"ok":true,"result":result})
+            } else {
+                result
+            }
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
     let identity = hex::encode(Sha256::digest(root.as_os_str().as_encoded_bytes()));
     let mut context = Value::Null;
     let mut selection_scope = identity.clone();

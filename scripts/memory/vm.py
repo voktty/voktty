@@ -7,7 +7,7 @@ import sys
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", default="voktty-cli")
-    parser.add_argument("command", choices=["query", "brief", "delta", "measure", "check", "status"])
+    parser.add_argument("command", choices=["finish", "query", "brief", "delta", "measure", "check", "status"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:

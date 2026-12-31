@@ -85,3 +85,43 @@ fn refuses_linked_documents() {
         .unwrap();
     assert_ne!(cli(root, &["query", "T-42"])["ok"], true);
 }
+
+#[test]
+fn publishes_once_after_review() {
+    use std::io::Write;
+    let dir = fixture();
+    let run = |options: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_voktty-cli"))
+            .current_dir(dir.path())
+            .args(["memory", "finish", "--json"])
+            .args(options)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let data = json!({"agent":"dev","task":"T-42","milestone":"H3","base":"unknown","revision":"unknown","deliveredAt":"2026-11-01-1320","state":"partial","tested":"unit","skipped":"e2e","next":"verify","references":"task.md","risks":"pending"});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(data.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default()
+    };
+    let preview = run(&["--preview"]);
+    let path = dir.path().join(preview["result"]["path"].as_str().unwrap());
+    assert!(!path.exists());
+    assert!(run(&["--accept-review", "wrong"]).is_null());
+    assert!(!path.exists());
+    for _ in 0..2 {
+        assert_eq!(
+            run(&[
+                "--accept-review",
+                preview["result"]["review"].as_str().unwrap()
+            ])["result"]["published"],
+            true
+        );
+        assert!(path.exists());
+    }
+}

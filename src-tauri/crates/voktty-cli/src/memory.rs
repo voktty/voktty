@@ -74,7 +74,7 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
             Ok(MemoryCommand::Status { project })
         }
         "activate" => activate::parse(args.collect()),
-        "query" | "brief" | "delta" => query::parse(command,args.collect()),
+        "finish" | "query" | "brief" | "delta" => query::parse(command,args.collect()),
         "check" => check::parse(args.collect()),
         "init" => init::parse(args.collect()),
         "migrate" => migrate::parse(args.collect()),
@@ -214,6 +214,7 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
     match command {
         MemoryCommand::Query(options) => query::run(options, as_json),
         MemoryCommand::Help => {
+            println!("Publish: voktty memory finish (--preview | --accept-review <digest>) < verdict.json");
             println!("Read: voktty memory query <terms> [--section <heading>] [--archive] [--cursor <cursor>] [--limit N] [--budget bytes] [--plans-dir <relative-directory>] [--project <directory>] [--json]");
             println!("Resume: voktty memory brief <task> [--section <milestone>] or memory delta <task> --since <digest>");
             println!("Check: voktty memory check [--project <directory>] [--before <ref>] [--json]\nChecks current memory files and protected rules against a git commit baseline (default HEAD)\nwithout opening global memory storage or changing files. Exits nonzero on memory loss or\ninvalid --before refs; protected rule changes (AGENTS.md, kit bases) are reported as warnings.\n");

@@ -97,7 +97,7 @@ pub fn read_query_documents(
     plans: Option<&str>,
     access: &dyn MemoryReadAccess,
     control: &crate::DiscoveryControl,
-) -> Result<BTreeMap<String, String>, ReadError> {
+) -> Result<(BTreeMap<String, String>, serde_json::Value), ReadError> {
     let phase = control.read_control()?;
     let _permit = ReadPermit::acquire(&phase)?;
     if !access.allows_workspace_root(root) {
@@ -156,5 +156,33 @@ pub fn read_query_documents(
     {
         return Err(ReadError::StaleRoot);
     }
-    Ok(reader.files)
+    Ok((reader.files, parsed))
+}
+
+pub fn publish_handoff(
+    root: &Path,
+    name: &str,
+    body: &str,
+    access: &dyn MemoryReadAccess,
+    writes: &dyn crate::MemoryWriteAccess,
+    control: &crate::DiscoveryControl,
+) -> Result<(), ReadError> {
+    if !access.allows_workspace_root(root)
+        || voktty_workspace_kit::handoff_created_at_ms(name).is_none()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+    {
+        return Err(ReadError::Denied);
+    }
+    let phase = control.read_control()?;
+    let memory = PinnedDirectory::new(
+        root.to_owned(),
+        platform::Directory::open_root(root, &phase)?,
+    )?;
+    let path = format!(".voktty/continuity/handoffs/{name}");
+    memory
+        .directory
+        .create_text(root, &path, body, access, writes, &phase)?;
+    memory.verify(access, &phase)
 }
