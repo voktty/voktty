@@ -117,8 +117,13 @@ report means the bounded reference scan stopped early. Check preservation after 
 
 ```sh
 python3 -B -m unittest discover -s scripts/memory
+python3 -B scripts/memory/simular_vigia.py --cli src-tauri/target/debug/voktty-cli
 python3 -B scripts/memory/compare_memory.py --cli src-tauri/target/debug/voktty-cli
 ```
+
+The event simulation uses a disposable installation and separate CLI processes to replay
+100 handoffs for two consumers. It checks receipts across restarts, a changed revision,
+an unavailable project and simulated wake rejection. It does not kill a process mid-write.
 
 The benchmark creates disposable installations and compares 12 synthetic retrieval cases at
 three sizes. It measures response bytes and retrieval time. It does not measure provider
