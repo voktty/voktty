@@ -192,8 +192,78 @@ pub fn publish_memory_record(
         platform::Directory::open_root(root, &phase)?,
     )?;
     let path = format!(".voktty/{directory}/{name}");
-    memory
+    let result = memory
         .directory
-        .create_text(root, &path, body, access, writes, &phase)?;
+        .create_text(root, &path, body, access, writes, &phase);
+    if directory == "continuity/handoffs" && matches!(result, Err(ReadError::Unavailable)) {
+        // A concurrent finish can win exclusive creation. Reservations must stay exclusive.
+        let mut chain = Vec::new();
+        for component in [".voktty", "continuity", "handoffs"] {
+            let child = chain
+                .last()
+                .unwrap_or(&memory)
+                .child(component, access, &phase)?
+                .ok_or(ReadError::Unavailable)?;
+            chain.push(child);
+        }
+        let parent = chain.last().ok_or(ReadError::Unavailable)?;
+        let observed = parent
+            .directory
+            .read_text(&parent.path, name, access, &phase)?;
+        if !matches!(observed, PathFact::File { text } if text == body) {
+            return Err(ReadError::Unavailable);
+        }
+        for dir in chain {
+            dir.verify(access, &phase)?;
+        }
+    } else {
+        result?;
+    }
     memory.verify(access, &phase)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture(PathBuf, bool);
+
+    impl MemoryReadAccess for Fixture {
+        fn allows_metadata(&self, path: &Path) -> bool {
+            path.starts_with(&self.0)
+        }
+
+        fn allows_read(&self, path: &Path) -> bool {
+            self.1 && path.starts_with(&self.0)
+        }
+    }
+
+    impl crate::MemoryWriteAccess for Fixture {
+        fn allows_create(&self, path: &Path) -> bool {
+            path.starts_with(&self.0)
+        }
+
+        fn allows_remove_staging(&self, path: &Path) -> bool {
+            path.starts_with(&self.0)
+        }
+    }
+
+    #[test]
+    fn existing_handoff_requires_exact_authorized_content() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let dir = root.join(".voktty/continuity/handoffs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let control = crate::DiscoveryControl::new(std::time::Duration::from_secs(5));
+        let name = "2026-01-01-1200-dev.md";
+        let publish = |body: &str, readable| {
+            let access = Fixture(root.clone(), readable);
+            publish_memory_record(&root, name, body, &access, &access, &control)
+        };
+        publish("original", true).unwrap();
+        publish("original", true).unwrap();
+        assert!(publish("different", true).is_err());
+        assert!(publish("original", false).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "original");
+    }
 }

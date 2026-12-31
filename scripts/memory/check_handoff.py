@@ -1,5 +1,6 @@
 """Verify branch evidence, outstanding work and integration in a disposable repository."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -43,7 +44,14 @@ def verify(cli, root):
 
     def publish(expected):
         preview = memory("finish", "--preview", verdict=verdict)
-        result = memory("finish", "--accept-review", preview["review"], verdict=verdict)
+        def finish():
+            return memory("finish", "--accept-review", preview["review"], verdict=verdict)
+
+        with ThreadPoolExecutor(2) as pool:
+            attempts = [pool.submit(finish) for _ in range(2)]
+            result, retry = [attempt.result() for attempt in attempts]
+        if retry != result:
+            raise RuntimeError("Concurrent publication returned different evidence")
         brief = memory("brief", "T-42")
         latest = brief["latestHandoff"]
         if not result["published"] or latest["path"] != result["path"]:
