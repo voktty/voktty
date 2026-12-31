@@ -6,13 +6,14 @@ import time
 
 # Each probe has an expected source and a required fact. Never infer integration
 # or successful verification from the presence of a commit.
+CORPUS_VERSION = 2
 CASES = (
     ("T-42", "plans/TRACKING.md", "delivered on branch"),
     ("Q-7", "plans/TRACKING.md", "waiting for owner"),
     ("H3", "plans/recovery.md", "restore directory"),
     ("D-2", "domains/ssh.md", "preserve scope"),
     ("R-5", "domains/ssh.md", "stale session"),
-    ("TEST-4", "continuity/CHANGELOG.md", "verification pending"),
+    ("TEST-4", "continuity/CHANGELOG.md", "verification failed: timeout"),
     ("LOCK-3", "CONTEXT.md", "reserved by reviewer"),
     ("CHANGE-8", "continuity/CHANGELOG.md", "new timeout"),
     ("AMBIGUOUS", "plans/INDEX.md", "two candidates"),
@@ -32,23 +33,40 @@ def corpus(profile):
     return docs
 
 
-def measure(profile, reader, repeats=3):
+def contains_evidence(text, key, fact):
+    lines = text.splitlines()
+    return any(header == f"## {key}" and body == fact
+               for header, body in zip(lines, lines[1:]))
+
+
+def full_read_matches(replies, key, path, fact):
+    for reply in replies:
+        source, _, body = reply.partition("\n")
+        if source == path and contains_evidence(body, key, fact):
+            return True
+    return False
+
+
+def measure(profile, reader, repeats=3, matches=full_read_matches):
     docs = corpus(profile)
     report = []
     for key, path, fact in CASES:
         timings = []
+        correct = True
         for iteration in range(repeats):
             start = time.perf_counter_ns()
             replies, read_bytes = reader(docs, key, iteration)
             timings.append(time.perf_counter_ns() - start)
+            correct = matches(replies, key, path, fact) and correct
         sizes = [len(text.encode()) for text in replies]
-        report.append(dict(case=key, correct=any(path in r and fact in r for r in replies),
+        report.append(dict(case=key, correct=correct,
                            calls=len(replies), readBytes=read_bytes, sentBytes=sum(sizes),
                            repeatedBytes=sum(sizes)-sum(len(r.encode()) for r in set(replies)),
                            coldNs=timings[0], warmMedianNs=statistics.median(timings[1:]),
                            tokens=None))
     samples = [r["warmMedianNs"] for r in report]
-    return dict(profile=profile, cases=report, p50Ns=statistics.median(samples),
+    return dict(profile=profile, corpusVersion=CORPUS_VERSION, cases=report,
+                p50Ns=statistics.median(samples),
                 p95Ns=statistics.quantiles(samples, n=100, method="inclusive")[94])
 
 

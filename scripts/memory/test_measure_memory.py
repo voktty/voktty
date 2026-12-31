@@ -1,7 +1,9 @@
+import json
 import re
 import unittest
 from pathlib import Path
 
+from compare_memory import query_matches
 from measure_memory import CASES, PROFILES, full_read, measure
 
 
@@ -17,6 +19,30 @@ class BaselineTests(unittest.TestCase):
         report = measure("solo", lambda *_: (["missing", "missing"], 14))
         self.assertFalse(report["cases"][0]["correct"])
         self.assertEqual(report["cases"][0]["repeatedBytes"], 7)
+
+    def test_cold_miss_survives_warm_success(self):
+        def reader(docs, key, iteration):
+            if iteration == 0 and key == "TEST-4":
+                return ["continuity/CHANGELOG.md\n## TEST-4\nverification pending"], 0
+            return full_read(docs, key, iteration)
+
+        report = measure("solo", reader)
+        self.assertEqual(report["corpusVersion"], 2)
+        self.assertEqual([c["case"] for c in report["cases"] if not c["correct"]], ["TEST-4"])
+
+    def test_query_requires_same_item_source_and_heading(self):
+        path = "continuity/CHANGELOG.md"
+        fact = "verification failed: timeout"
+        items = [{"path": f".voktty/{path}", "text": f"## TEST-4\nverification pending\n## OTHER\n{fact}"},
+                 {"path": f"other/{path}", "text": f"## TEST-4\n{fact}"}]
+
+        def matches():
+            reply = json.dumps({"result": {"items": items}})
+            return query_matches([reply], "TEST-4", path, fact, external=False)
+
+        self.assertFalse(matches())
+        items[1]["path"] = f".voktty/{path}"
+        self.assertTrue(matches())
 
     def test_preservation_limits(self):
         root = Path(__file__).resolve().parents[2]

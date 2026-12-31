@@ -8,7 +8,14 @@ import subprocess
 import sys
 import tempfile
 
-from measure_memory import PROFILES, corpus, full_read, measure
+from measure_memory import PROFILES, contains_evidence, corpus, full_read, measure
+
+
+def query_matches(replies, key, path, fact, *, external):
+    prefix = "docs" if external and path.startswith("plans/") else ".voktty"
+    return any(item["path"] == f"{prefix}/{path}"
+               and contains_evidence(item["text"], key, fact)
+               for reply in replies for item in json.loads(reply)["result"]["items"])
 
 
 def snapshot(root):
@@ -49,8 +56,11 @@ def compare(cli, profile):
             return query
 
         baseline = measure(profile, full_read)
-        result = measure(profile, reader(False))
-        wrapper = measure(profile, reader(True))
+        def matches(replies, key, path, fact):
+            return query_matches(replies, key, path, fact, external=external)
+
+        result = measure(profile, reader(False), matches=matches)
+        wrapper = measure(profile, reader(True), matches=matches)
         if snapshot(root) != before_query:
             raise ValueError(f"Query changed the {profile} fixture")
         for before, after, mirrored in zip(baseline["cases"], result["cases"], wrapper["cases"]):
@@ -59,7 +69,7 @@ def compare(cli, profile):
             after["wrapperWarmMedianNs"] = mirrored["warmMedianNs"]
         version = subprocess.run([cli, "--version"], capture_output=True, check=True,
                                  timeout=10, text=True, cwd=root).stdout.strip()
-        result.update(corpusVersion=1, cliVersion=version, pythonVersion=platform.python_version(),
+        result.update(cliVersion=version, pythonVersion=platform.python_version(),
                       wrapperParity=True, projectUnchanged=True, providerCache=None,
                       runtimeInstructions=None, wrapperP50Ns=wrapper["p50Ns"],
                       wrapperP95Ns=wrapper["p95Ns"])
