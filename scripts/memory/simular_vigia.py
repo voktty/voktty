@@ -3,7 +3,10 @@ import argparse
 from dataclasses import replace
 import json
 from pathlib import Path
+import shutil
+import signal
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from wake_simulator import SimulatedRuntime
@@ -51,6 +54,15 @@ def simulate(cli, root):
     first = page(consumers[0])
     require(len(first["items"]) == 13, "unexpected first page")
     require(page(consumers[0]) == first, "lost receipt after restart")
+    if sys.platform == "linux" and shutil.which("prlimit"):
+        interrupted = subprocess.run(
+            ["prlimit", "--fsize=32:32", "--", cli, "memory", "ack", consumers[0],
+             "--state-dir", state, "--batch", first["batch"], "--json"],
+            cwd=project, capture_output=True, timeout=30)
+        require(interrupted.returncode == -signal.SIGXFSZ, "expected interrupted write")
+        require(page(consumers[0]) == first, "interrupted ack changed the delivery")
+    else:
+        print("Skipped interrupted write (requires Linux prlimit)", file=sys.stderr)
     page(consumers[1])
     ack(consumers[1], first["batch"], reject=True)
     changed = Path(first["items"][0]["source"]).name

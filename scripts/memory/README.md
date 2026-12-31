@@ -123,7 +123,9 @@ python3 -B scripts/memory/compare_memory.py --cli src-tauri/target/debug/voktty-
 
 The event simulation uses a disposable installation and separate CLI processes to replay
 100 handoffs for two consumers. It checks receipts across restarts, a changed revision,
-an unavailable project and simulated wake rejection. It does not kill a process mid-write.
+an unavailable project and simulated wake rejection. On Linux with `prlimit`, a 32-byte
+file size limit interrupts a child process writing an acknowledgement. The original
+batch must remain available. Temporary files stay inside the disposable fixture.
 
 The benchmark creates disposable installations and compares 12 synthetic retrieval cases at
 three sizes. It measures response bytes and retrieval time. It does not measure provider
