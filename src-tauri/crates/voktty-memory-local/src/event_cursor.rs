@@ -29,7 +29,7 @@ impl LocalMemoryStore {
         self.update_page(key, current, ack, limit, false)
     }
 
-    pub fn approval_page(
+    pub fn team_event_page(
         &self,
         key: &str,
         current: &BTreeMap<String, String>,

@@ -183,6 +183,15 @@ actually observed while polling. It remains separate from general worktree
 history and requires a live registration under the same reader name.
 An acknowledgement only marks the observation as seen.
 
+Use `--verdict-of developer` in place of `--approval-of developer` to watch
+verdicts addressed to your registered agent name. Use the same flag for
+polling, history and acknowledgement. Each stream has its own batches.
+The sender must publish through the local team session with a recorded
+task start and remain registered until observation and acknowledgement.
+The stream reports an opaque event ID. Read the actual report separately
+with `voktty agent result developer`. The history retains previously
+observed IDs after the sender leaves.
+
 ### Close an Agent Session
 ```bash
 voktty agent close developer

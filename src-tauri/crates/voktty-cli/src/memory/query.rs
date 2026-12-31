@@ -17,7 +17,7 @@ pub(crate) struct Options {
     mode: String,
     file: Option<String>,
     agent: Option<String>,
-    approval_of: Option<String>,
+    team_event: Option<(events::Signal, String)>,
     state: Option<PathBuf>,
     batch: Option<String>,
     review: Option<String>,
@@ -63,6 +63,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             | "--cursor"
             | "--agent"
             | "--approval-of"
+            | "--verdict-of"
             | "--state-dir"
             | "--batch"
             | "--accept-review"
@@ -102,13 +103,21 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         return Err(usage_error("--agent requires brief or delta"));
     }
     let state = values.remove("--state-dir").map(PathBuf::from);
-    let approval_of = values.remove("--approval-of");
-    if approval_of
-        .as_deref()
-        .is_some_and(|name| !matches!(mode, "events" | "ack") || !events::agent_name(name))
+    let team_event = match (
+        values.remove("--approval-of"),
+        values.remove("--verdict-of"),
+    ) {
+        (Some(name), None) => Some((events::Signal::Approval, name)),
+        (None, Some(name)) => Some((events::Signal::Verdict, name)),
+        (None, None) => None,
+        _ => return Err(usage_error("select only one team event stream")),
+    };
+    if team_event
+        .as_ref()
+        .is_some_and(|(_, name)| !matches!(mode, "events" | "ack") || !events::agent_name(name))
     {
         return Err(usage_error(
-            "--approval-of requires events or ack and an agent name",
+            "team streams require events or ack and an agent name",
         ));
     }
     let batch = values.remove("--batch");
@@ -234,7 +243,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         mode: mode.into(),
         file,
         agent,
-        approval_of,
+        team_event,
         state,
         batch,
         review,
@@ -335,7 +344,7 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         return Err(map_error(ReadError::Unavailable));
     }
     let root = resolved_root(&scope).ok_or_else(|| map_error(ReadError::Unavailable))?;
-    if o.history || o.approval_of.is_some() {
+    if o.history || o.team_event.is_some() {
         let result = events::page(root, &std::collections::BTreeMap::new(), &o, &control)?;
         if as_json {
             println!("{}", json!({"ok":true,"result":result}));

@@ -4,7 +4,7 @@ import {
   sendHarnessSessionMessage,
 } from "@/modules/harness/lib/harnessControlBridge";
 import type { AgentDefinition } from "@/modules/workspace-kit/lib/configTypes";
-import type { TeamBusMessage, TeamBusState, TeamMessageKind } from "../types";
+import type { TeamAgentState, TeamBusMessage, TeamBusState, TeamMessageKind } from "../types";
 import { isOrchestratorRole } from "./rosterValidation";
 import { writeRemoteMailboxMessage } from "./remoteMailbox";
 import {
@@ -195,6 +195,7 @@ export async function writeBus(
 }
 
 export type SendMessageOptions = {
+  onVerdictPublished?: (state: TeamAgentState) => void;
   projectPath: string;
   from: string;
   to: string;
@@ -392,6 +393,7 @@ export async function sendMessage(
       senderAgent.status = "idle";
       teamState.agents[from] = senderAgent;
       await writeTeamState(projectPath, teamState);
+      options.onVerdictPublished?.(senderAgent);
     }
 
     // 9. If new task, update recipient's currentTaskStartedAt and clear previous lastVerdict (F2)

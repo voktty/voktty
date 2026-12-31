@@ -13,18 +13,29 @@ pub(super) fn agent_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-fn approval(
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) enum Signal {
+    Approval,
+    Verdict,
+}
+
+fn team_page(
+    signal: Signal,
     root: &Path,
     parent: &Path,
     agent: &str,
     options: &Options,
     control: &DiscoveryControl,
 ) -> Result<Value, CliError> {
+    let (kind, condition, field) = match signal {
+        Signal::Approval => ("approval", "waiting_approval", "approvalRevision"),
+        Signal::Verdict => ("verdict", "verdict", "verdictRevision"),
+    };
     let reply = team_request(
         voktty_control_protocol::METHOD_AGENT_WAIT,
-        json!({"project":root,"agent":agent,"until":"waiting_approval","memoryObservation":true}),
+        json!({"project":root,"agent":agent,"until":condition,"memoryObservation":true}),
     )?;
-    let invalid = || usage_error("expected a live team approval observation");
+    let invalid = || usage_error("expected a live team observation");
     let reader = reply["reader"]
         .as_str()
         .filter(|s| agent_name(s))
@@ -32,11 +43,11 @@ fn approval(
     if reply["ok"] != true || reply["agent"] != agent {
         return Err(invalid());
     }
-    let revision = match (reply["matched"].as_bool(), reply.get("approvalRevision")) {
-        (Some(false), None) => None,
+    let revision = match (reply["matched"].as_bool(), reply.get(field)) {
+        (Some(false), None) if reply.get("condition").is_none() => None,
         (Some(true), Some(Value::String(value)))
-            if reply["condition"] == "waiting_approval"
-                && reply["status"] == "waiting_approval"
+            if reply["condition"] == condition
+                && (signal != Signal::Approval || reply["status"] == "waiting_approval")
                 && uuid::Uuid::parse_str(value)
                     .is_ok_and(|id| id.to_string() == *value && !id.is_nil()) =>
         {
@@ -46,7 +57,7 @@ fn approval(
     };
     let phase = control.read_control().map_err(map_error)?;
     let scope = hash(json!([
-        "approval-v1",
+        format!("{kind}-v1"),
         root,
         options.plans,
         reader,
@@ -62,7 +73,7 @@ fn approval(
             &phase,
         )
         .map_err(map_error)?;
-        page["scope"] = json!("team-approval");
+        page["scope"] = json!(format!("team-{kind}"));
         return Ok(page);
     }
     let store = LocalMemoryStore::create_private(parent, &phase).map_err(map_error)?;
@@ -72,20 +83,20 @@ fn approval(
         let id = hash(json!([scope, value]));
         if options.batch.is_none() {
             store
-                .record_event_history(&scope, &BTreeMap::from([(id.clone(), "approval".into())]))
+                .record_event_history(&scope, &BTreeMap::from([(id.clone(), kind.into())]))
                 .map_err(store_error)?;
         }
         ids.insert(scope.clone(), id);
     }
     let (batch, items) = store
-        .approval_page(&scope, &ids, options.batch.as_deref())
+        .team_event_page(&scope, &ids, options.batch.as_deref())
         .map_err(store_error)?;
     let items: Vec<_> = items
         .iter()
-        .map(|id| json!({"kind":"approval","source":agent,"id":id}))
+        .map(|id| json!({"kind":kind,"source":agent,"id":id}))
         .collect();
     Ok(
-        json!({"scope":"team-approval","batch":batch,"items":items,"acknowledged":options.batch.is_some()}),
+        json!({"scope":format!("team-{kind}"),"batch":batch,"items":items,"acknowledged":options.batch.is_some()}),
     )
 }
 
@@ -109,8 +120,8 @@ pub(super) fn page(
     {
         return Err(usage_error("state must be outside worktrees"));
     }
-    if let Some(agent) = &options.approval_of {
-        return approval(root, &parent, agent, options, control);
+    if let Some((signal, agent)) = &options.team_event {
+        return team_page(*signal, root, &parent, agent, options, control);
     }
     let phase = control.read_control().map_err(map_error)?;
     if options.history {

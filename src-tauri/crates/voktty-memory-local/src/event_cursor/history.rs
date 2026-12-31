@@ -24,7 +24,11 @@ struct History {
 }
 
 fn valid(id: &str, kind: &str) -> bool {
-    digest(id) && matches!(kind, "handoff" | "tracking" | "log" | "branch" | "approval")
+    digest(id)
+        && matches!(
+            kind,
+            "handoff" | "tracking" | "log" | "branch" | "approval" | "verdict"
+        )
 }
 
 impl History {

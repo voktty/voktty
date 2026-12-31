@@ -393,6 +393,45 @@ it("ignores persisted approval flags after the live session disconnects", async 
   expect(writeTextFile).not.toHaveBeenCalled();
 });
 
+it("observes only published verdicts for the intended reader and current task", async () => {
+  const timestamp = "2024-01-01T00:00:00Z";
+  snapshot(timestamp, timestamp);
+  files.set("bus.json", JSON.stringify({ version: 1, messages: [{
+    from: "author", to: "worker", kind: "task", id: "job", hop: 0, delivered: true, timestamp,
+  }] }));
+  const author = register("author-session", "author");
+  const worker = register("worker-session", "worker");
+  const observe = (caller = author) => dispatchAgentMethod("agent.wait", {
+    agent: "worker", until: "verdict", memoryObservation: true, project: root,
+  }, caller);
+  await expect(observe()).resolves.toMatchObject({ matched: false });
+  await dispatchAgentMethod("agent.send", {
+    to: "author", kind: "verdict", text: "private result", reply_to: "job",
+  }, worker);
+  const saved = files.get("agents.json");
+  if (!saved) throw new Error("Missing published team state");
+  vi.clearAllMocks();
+  const first = await observe();
+  expect(first).toEqual({
+    ok: true, agent: "worker", reader: "author", condition: "verdict",
+    matched: true, verdictRevision: expect.any(String),
+  });
+  await expect(observe()).resolves.toEqual(first);
+  await expect(observe(register("other", "lead"))).resolves.toMatchObject({ matched: false });
+  const next = register("author-session", "author");
+  const renewed = await observe(next);
+  expect(renewed).toMatchObject({ matched: true });
+  expect(renewed).not.toEqual(first);
+  const changed = JSON.parse(saved);
+  changed.agents.worker.task = "replacement";
+  files.set("agents.json", JSON.stringify(changed));
+  await expect(observe(next)).resolves.toMatchObject({ matched: false });
+  files.set("agents.json", saved);
+  await expect(observe(next)).resolves.toMatchObject({ matched: false });
+  expect(writeTextFile).not.toHaveBeenCalled();
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+});
+
 it("recovers a current verdict after losing the session without draining either queue", async () => {
   snapshot("2026-11-01T05:10:00-05:00");
   register("worker-session", "worker");

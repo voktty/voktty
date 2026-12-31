@@ -1,11 +1,12 @@
 import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
 import { currentVerdict } from "@/modules/teams/lib/currentVerdict";
+import { observeVerdict, recordVerdict } from "@/modules/teams/lib/verdictObservation";
 import {
   getHarnessSessionSnapshot,
   interruptHarnessSession,
 } from "@/modules/harness/lib/harnessControlBridge";
 import type { SshConnection } from "@/modules/ssh/types";
-import type { TeamAgentStatus, TeamMessageKind } from "../types";
+import type { TeamAgentState, TeamAgentStatus, TeamMessageKind } from "../types";
 import {
   openAgent,
   parseAgentCopyName,
@@ -425,6 +426,15 @@ export async function dispatchAgentMethod(
           kind: kind as TeamMessageKind,
           text,
           replyTo,
+          ...(kind === "verdict" && caller.session_id && !projectPath.startsWith("remote://")
+            ? {
+                onVerdictPublished: (state: TeamAgentState) => {
+                  if (getLiveAgentByToken(token) === callerAgent) {
+                    recordVerdict(callerAgent, to, state);
+                  }
+                },
+              }
+            : {}),
         });
         if (kind === "verdict" && projectPath.startsWith("remote://")) {
           const { invoke } = await import("@tauri-apps/api/core");
@@ -534,8 +544,23 @@ export async function dispatchAgentMethod(
       const until =
         typeof params.until === "string" ? params.until : "verdict";
       const observe = params.memoryObservation === true;
-      if (observe && (!caller.session_id || !requestedProject || callerAgent.remoteConnectionId)) {
+      if (observe && (!caller.session_id || !requestedProject || callerAgent.remoteConnectionId ||
+          callerAgent.isRemote || projectPath.startsWith("remote://"))) {
         throw new AgentControlError("forbidden", "Expected a local team observation");
+      }
+      if (observe && until === "verdict") {
+        return runProjectExclusive(projectPath, async () => {
+          const state = await readTeamState(projectPath);
+          checkReader();
+          const revision = observeVerdict(callerAgent, agentName, state.agents[agentName]);
+          return {
+            ok: true,
+            agent: agentName,
+            reader: callerAgent.agentName,
+            matched: Boolean(revision),
+            ...(revision ? { condition: until, verdictRevision: revision } : {}),
+          };
+        });
       }
       const teamState = await readTeamState(projectPath);
       checkReader();

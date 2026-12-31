@@ -6,6 +6,15 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn approval_receipts_require_the_same_reader_and_live_revision() {
+    check_stream("approval", "waiting_approval", "approvalRevision");
+}
+
+#[test]
+fn verdict_receipts_require_the_same_reader_and_live_revision() {
+    check_stream("verdict", "verdict", "verdictRevision");
+}
+
+fn check_stream(kind: &str, condition: &str, field: &str) {
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     let cli = || {
@@ -21,7 +30,7 @@ fn approval_receipts_require_the_same_reader_and_live_revision() {
         cmd.args([
             if batch.is_some() { "ack" } else { "events" },
             "one",
-            "--approval-of",
+            &format!("--{kind}-of"),
             "worker",
             "--json",
             "--state-dir",
@@ -58,14 +67,16 @@ fn approval_receipts_require_the_same_reader_and_live_revision() {
         let request: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["method"], "agent.wait");
         assert_eq!(request["params"]["memoryObservation"], true);
-        assert_eq!(request["params"]["until"], "waiting_approval");
+        assert_eq!(request["params"]["until"], condition);
         assert_eq!(request["caller"]["session_id"], "session");
         let mut result =
             json!({"ok":true,"reader":reader,"agent":"worker","matched":revision.is_some()});
         if let Some(value) = revision {
-            result["approvalRevision"] = json!(value);
-            result["status"] = json!("waiting_approval");
-            result["condition"] = json!("waiting_approval");
+            result[field] = json!(value);
+            if kind == "approval" {
+                result["status"] = json!("waiting_approval");
+            }
+            result["condition"] = json!(condition);
         }
         writeln!(
             socket,
@@ -83,7 +94,7 @@ fn approval_receipts_require_the_same_reader_and_live_revision() {
     let next = Some("aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff");
     let page = run("lead", first, None, false).unwrap();
     let batch = Some(page["batch"].as_str().unwrap());
-    assert_eq!(page["items"][0]["kind"], "approval");
+    assert_eq!(page["items"][0]["kind"], kind);
     assert_eq!(run("lead", first, None, false).unwrap(), page);
     assert!(run("other", first, batch, false).is_none());
     assert!(run("lead", None, batch, false).is_none());
