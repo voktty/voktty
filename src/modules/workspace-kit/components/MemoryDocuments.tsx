@@ -37,6 +37,11 @@ export function MemoryDocuments({
     files.find((item) => item.fact.kind === "file");
   const content = file?.fact.kind === "file" ? file.fact.text : "";
   const bytes = new TextEncoder().encode(content).length;
+  const size = new Intl.NumberFormat(undefined, {
+    style: "unit",
+    unit: "byte",
+    unitDisplay: "short",
+  });
   const lines = content.split("\n");
   const matches = needle
     ? lines.flatMap((line, index) =>
@@ -71,7 +76,7 @@ export function MemoryDocuments({
                   setSelected(null);
                 }}
               />
-              <output>{files.length}/{snapshot.files.length} · {bytes} B / 24 KiB</output>
+              <output>{files.length}/{snapshot.files.length} · {size.format(bytes)} / {size.format(24 * 1024)}</output>
             </div>
             {latest ? (
               <button

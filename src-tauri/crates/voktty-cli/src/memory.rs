@@ -25,7 +25,7 @@ mod query;
 #[derive(Debug, PartialEq)]
 pub(super) enum MemoryCommand {
     Help,
-    Query(query::Options),
+    Query(Box<query::Options>),
     Status { project: Option<PathBuf> },
     Activate(activate::ActivateOptions),
     Check(check::CheckOptions),
@@ -212,7 +212,7 @@ fn status_report(
 
 pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, CliError> {
     match command {
-        MemoryCommand::Query(options) => query::run(options, as_json),
+        MemoryCommand::Query(options) => query::run(*options, as_json),
         MemoryCommand::Help => {
             println!("Assign: voktty memory assignment (--preview | --accept-review <digest>) < assignment.json");
             println!("Watch: voktty memory ack <consumer> --state-dir <private-directory> --batch <id>");

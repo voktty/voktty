@@ -174,7 +174,8 @@ it("shows the latest handoff and filters evidence without another native request
   invoke.mockResolvedValueOnce(snapshot);
   await click("common.browse");
   expect(container.querySelector("pre")?.textContent).toBe("# T-42");
-  const input = container.querySelector<HTMLInputElement>("input[type=search]")!;
+  const input = container.querySelector<HTMLInputElement>("input[type=search]");
+  if (!input) throw new Error("Missing memory search input");
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "CAFÉ");
     input.dispatchEvent(new Event("input", { bubbles: true }));

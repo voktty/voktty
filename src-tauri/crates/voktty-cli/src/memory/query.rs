@@ -144,7 +144,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     if !(1024..=24576).contains(&budget) || !(1..=40).contains(&limit) {
         return Err(usage_error("budget must be 1024..24576 and limit 1..40"));
     }
-    Ok(MemoryCommand::Query(Options {
+    Ok(MemoryCommand::Query(Box::new(Options {
         mode: mode.into(),
         file,
         agent,
@@ -163,7 +163,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         since,
         budget,
         limit,
-    }))
+    })))
 }
 
 #[derive(Clone)]
