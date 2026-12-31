@@ -251,6 +251,51 @@ it.each(["resume", "manual compact", "automatic compact", "rewind"])(
   },
 );
 
+it("retires a read spanning compaction and refreshes the task on explicit retry and adapter change", async () => {
+  const f = fixture();
+  const turn = () => sendCodexTurn({ ...base, projectMemory: f.source });
+  const first = turn();
+  await wait("turn/start");
+  await finish(first);
+  const previous = f.delivery.receipt();
+  const pending = deferred<MemoryContextResult>();
+  f.read.mockReturnValueOnce(pending.promise);
+  const stale = turn().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(f.read).toHaveBeenCalledTimes(2));
+  notify("thread/compacted", { threadId: "provider-thread" });
+  pending.resolve(result());
+  expect(await stale).toBeInstanceOf(Error);
+  expect(f.delivery.receipt()).toBe(previous);
+  expect(bridge.messages.filter((m) => m.method === "turn/start")).toHaveLength(1);
+
+  const current = result();
+  if (!current.packet) throw new Error("Missing fixture packet");
+  const text = "PROJECT MEMORY (.voktty)\nT-42: integration pending";
+  const packet = {
+    ...current.packet,
+    text,
+    bytes: new TextEncoder().encode(text).length,
+    digest: "d".repeat(64),
+  };
+  f.read.mockResolvedValue({ ...current, packet });
+  const retry = turn();
+  expect((await wait("turn/start", 2)).params?.input).toEqual([
+    { type: "text", text },
+    { type: "text", text: base.text },
+  ]);
+  await finish(retry);
+  expect(f.delivery.receipt()?.packet).toEqual(packet);
+  const next = await f.source.prepare(
+    {},
+    { adapter: "claude", providerSessionId: "provider-thread" },
+    () => {},
+  );
+  expect(next?.prefix).toBe(text);
+  expect(next?.acknowledge()).toBe(true);
+  expect(f.delivery.receipt()?.adapter).toBe("claude");
+  expect(f.read).toHaveBeenCalledTimes(4);
+});
+
 it("delivers an enabled packet through steering without starting another turn", async () => {
   const pending = sendCodexTurn(base);
   await wait("turn/start");
