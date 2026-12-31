@@ -830,6 +830,24 @@ describe("OpenCode 2.x completion correlation", () => {
     await done;
   });
 
+  it("reports compaction only for the admitted prompt", async () => {
+    admittedIds[PROMPT] = ["msg_current"];
+    const events: HarnessEvent[] = [];
+    const done = turn(events);
+    await waitFor(() => calls(PROMPT) === 1, "prompt");
+    await drain();
+    v2("session.inbox.delivered", { inboxID: "msg_current" });
+    v2("session.compaction.started", { inputID: "msg_old" });
+    v2("session.compaction.started", { inputID: "msg_current" });
+    v2("session.compaction.ended", { inputID: "msg_current" });
+    v2("session.execution.succeeded");
+    await done;
+    expect(events.filter((event) => event.type === "context.compaction")).toEqual([
+      { type: "context.compaction", active: true },
+      { type: "context.compaction", active: false },
+    ]);
+  });
+
   it("waits for compaction to end before sending the next prompt", async () => {
     admittedIds[COMPACT] = ["msg_compact"];
     admittedIds[PROMPT] = ["msg_after"];

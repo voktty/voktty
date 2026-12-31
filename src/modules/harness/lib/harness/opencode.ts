@@ -1198,6 +1198,13 @@ function handleEvent(live: Live, event: Record<string, unknown>): void {
     if (!isDescendantSession(live, payloadSessionId)) return;
     if (live.muteUpdates || live.turnDone !== turn) return;
   } else if (live.client.generation === "v2") {
+    const awaited = live.awaitedInbox;
+    if (live.activeTurn && !live.muteUpdates && payloadSessionId === live.openCodeSessionId &&
+        awaited?.kind === "turn" && awaited.id && stringField(properties, "inputID") === awaited.id &&
+        (type === "session.compaction.started" || type === "session.compaction.ended" ||
+          type === "session.compaction.failed")) {
+      emitLive(live, { type: "context.compaction", active: type === "session.compaction.started" });
+    }
     live.inbox.observe(type, properties);
     if (gateAwaitedInbox(live, type, properties)) return;
   }

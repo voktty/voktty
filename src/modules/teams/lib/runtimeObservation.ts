@@ -23,9 +23,18 @@ function publish(sender: LiveAgentSession, signal: Signal, current: () => boolea
   };
 }
 
-export function beginTeamCompaction(id: string, current: () => boolean) {
+export function captureTeamCompaction(id: string, current: () => boolean) {
   const sender = localSession(id);
-  return sender && publish(sender, "compacting", current);
+  if (!sender) return;
+  return () => {
+    if (current() && getLiveAgentBySessionId(id) === sender) {
+      return publish(sender, "compacting", current);
+    }
+  };
+}
+
+export function beginTeamCompaction(id: string, current: () => boolean) {
+  return captureTeamCompaction(id, current)?.();
 }
 
 export function trackTeamWaits(id: string, current: () => boolean) {

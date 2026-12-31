@@ -1122,8 +1122,12 @@ function handleFrame(
     }
     if (type === "agent_end" && rec.isTerminal === false) return;
   }
-  if (type === "compaction_start") live.compacting = true;
-  if (type === "compaction_end") live.compacting = false;
+  if (type === "compaction_start" || type === "compaction_end") {
+    const active = type === "compaction_start";
+    const changed = live.compacting !== active;
+    live.compacting = active;
+    if (changed && live.activeTurn) emit(live, { type: "context.compaction", active });
+  }
   if (type === "auto_retry_start") live.retrying = true;
   if (type === "auto_retry_end") live.retrying = false;
 

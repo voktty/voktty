@@ -203,9 +203,11 @@ while previously observed event IDs remain available through `--history`.
 Use `--resolved-of developer` to see when a pending approval or question
 has been resolved in the current turn. A denial counts as a resolution.
 Cancellation and silence do not. Use `--compaction-of developer` to
-observe manual context compaction while it is running. Polling can miss
-short operations. History only includes observed revisions. An expired
-revision cannot be acknowledged.
+observe manual context compaction and explicit compaction signals during
+Pi, OMP and OpenCode v2 turns. OpenCode requires a matching prompt ID.
+If the end signal lacks that ID, the observation may last until the turn
+finishes. Polling can miss short operations. History only includes observed
+revisions. An expired revision cannot be acknowledged.
 
 ### Close an Agent Session
 ```bash

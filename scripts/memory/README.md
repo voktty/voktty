@@ -165,7 +165,7 @@ acknowledgement requests. The team streams require a registered local reader.
 | `--verdict-of developer` | Current verdict published to this agent |
 | `--messages-from developer` | Pending messages addressed to this agent |
 | `--resolved-of developer` | A paired approval or question resolution in the current turn |
-| `--compaction-of developer` | Manual context compaction in progress |
+| `--compaction-of developer` | Manual or adapter-reported context compaction |
 | `--test-of cargo:test` | Workbench has observed a local test process exit, successful or failed |
 | `--resource-ttl-seconds 3600` | Standalone age alert for resource reservations updated at least an hour ago |
 

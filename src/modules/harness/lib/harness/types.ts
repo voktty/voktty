@@ -15,6 +15,7 @@ export type HarnessEvent =
   | { type: "session.error"; message: string }
   | { type: "session.providerBound"; providerSessionId: string }
   | { type: "turn.started"; providerTurnId: string }
+  | { type: "context.compaction"; active: boolean }
   | {
       type: "session.configChanged";
       model?: string;

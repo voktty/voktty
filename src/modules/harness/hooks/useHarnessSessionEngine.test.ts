@@ -159,6 +159,42 @@ describe("instance-local Harness session execution", () => {
     return agent;
   }
 
+  it("observes structured compaction only until the operation or turn ends", async () => {
+    let sink!: (event: HarnessEvent) => void;
+    let finish!: () => void;
+    mocks.send.mockImplementation((input) => {
+      sink = input.onEvent;
+      return new Promise<void>((done) => { finish = done; });
+    });
+    const engine = mount([chat("worker")]);
+    register("worker");
+    const reader = register("reader");
+    const read = () => observeRuntime(reader, "worker", "compacting");
+    await act(async () => { engine().onSubmit("worker", "first"); });
+    act(() => sink({ type: "status", text: "Compacting context" }));
+    expect(read()).toBeUndefined();
+    const signal = (active: boolean) => sink({ type: "context.compaction", active });
+    act(() => signal(true));
+    const first = read();
+    expect(first).toEqual(expect.any(String));
+    act(() => signal(true));
+    expect(read()).toBe(first);
+    act(() => signal(false));
+    expect(read()).toBeUndefined();
+    act(() => signal(true));
+    expect(read()).not.toBe(first);
+    expect(read()).toEqual(expect.any(String));
+    await act(async () => { finish(); });
+    expect(read()).toBeUndefined();
+    act(() => signal(true));
+    expect(read()).toBeUndefined();
+    await act(async () => { engine().onSubmit("worker", "second"); });
+    register("worker");
+    act(() => signal(true));
+    expect(read()).toBeUndefined();
+    await act(async () => { finish(); });
+  });
+
   it("reports paired live resolutions and retires them on stop", async () => {
     let sink!: (event: HarnessEvent) => void;
     let finish!: () => void;

@@ -175,6 +175,24 @@ afterEach(async () => {
 describe.each([PI_FLAVOR, OMP_FLAVOR])(
   "$id retired actual writer drain",
   (flavor) => {
+    it("reports active compaction transitions only once within a turn", async () => {
+      const events: HarnessEvent[] = [];
+      intercept = ({ command, nativeId }) => {
+        if (command.type === "prompt") {
+          frame(nativeId, { type: "compaction_start" });
+          frame(nativeId, { type: "compaction_start" });
+          frame(nativeId, { type: "compaction_end" });
+        }
+        return undefined;
+      };
+      await sendTurn(flavor, input(flavor, events));
+      frame(spawns[0] ?? "missing", { type: "compaction_start" });
+      expect(events.filter((event) => event.type === "context.compaction")).toEqual([
+        { type: "context.compaction", active: true },
+        { type: "context.compaction", active: false },
+      ]);
+    });
+
     async function retired() {
       await sendTurn(flavor, input(flavor));
       const held = holdOne();

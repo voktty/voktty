@@ -1,5 +1,5 @@
 import { t } from "@/modules/i18n";
-import { beginTeamCompaction, trackTeamWaits } from "@/modules/teams/lib/runtimeObservation";
+import { beginTeamCompaction, captureTeamCompaction, trackTeamWaits } from "@/modules/teams/lib/runtimeObservation";
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -1088,7 +1088,11 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
         };
 
         const pendingEditedEvents: HarnessEvent[] = [];
-        const trackWait = trackTeamWaits(sessionId, () => isCurrentTurn(sessionId, gen, turnOwner));
+        const currentTurn = () => isCurrentTurn(sessionId, gen, turnOwner);
+        const trackWait = trackTeamWaits(sessionId, currentTurn);
+        const startCompaction = captureTeamCompaction(sessionId, currentTurn);
+        let finishCompaction: (() => void) | undefined;
+        let observing = true;
         const routeTurnEvent = (event: HarnessEvent) => {
           if (!isCurrentTurn(sessionId, gen, turnOwner)) return;
           if (editedResend && !editedResend.isAccepted()) {
@@ -1102,7 +1106,16 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
           ) {
             revealHandoff(wrap.text);
           }
-          trackWait?.(event);
+          if (event.type === "context.compaction") {
+            if (event.active && observing) {
+              finishCompaction ??= startCompaction?.();
+            } else {
+              finishCompaction?.();
+              finishCompaction = undefined;
+            }
+            return;
+          }
+          if (observing) trackWait?.(event);
           nudgeOpenEditors(event, workCwd);
           trackSessionEdits(sessionId, workCwd, event);
           const routed = routePlanEvent(event);
@@ -1270,6 +1283,8 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
             message,
           });
         } finally {
+          observing = false;
+          finishCompaction?.();
           promptSource?.release();
           if (editedResend) {
             editedResends.finish(sessionId);
