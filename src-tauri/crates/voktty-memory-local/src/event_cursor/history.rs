@@ -24,7 +24,7 @@ struct History {
 }
 
 fn valid(id: &str, kind: &str) -> bool {
-    digest(id) && matches!(kind, "handoff" | "tracking" | "log" | "branch")
+    digest(id) && matches!(kind, "handoff" | "tracking" | "log" | "branch" | "approval")
 }
 
 impl History {
@@ -118,17 +118,30 @@ impl LocalMemoryStore {
         limit: usize,
         control: &ReadControl,
     ) -> Result<Value, ReadError> {
-        crate::bootstrap::validate_parent(parent, control)?;
         let scope = Self::event_scope(root, plans).map_err(ReadError::Store)?;
+        Self::read_scoped_history(parent, &scope, cursor, limit, control)
+    }
+
+    pub fn read_scoped_history(
+        parent: &Path,
+        scope: &str,
+        cursor: Option<&str>,
+        limit: usize,
+        control: &ReadControl,
+    ) -> Result<Value, ReadError> {
+        crate::bootstrap::validate_parent(parent, control)?;
+        if !digest(scope) {
+            return Err(ReadError::InvalidInput);
+        }
         if !(1..=40).contains(&limit) || cursor.is_some_and(|value| value.len() > 150) {
             return Err(ReadError::InvalidInput);
         }
         let page = match fs::symlink_metadata(parent.join(crate::bootstrap::PRIVATE_DIRECTORY)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                History::default().page(&scope, cursor, limit)
+                History::default().page(scope, cursor, limit)
             }
             Err(_) => return Err(ReadError::Io),
-            Ok(_) => Self::open_private(parent, control)?.event_history(&scope, cursor, limit),
+            Ok(_) => Self::open_private(parent, control)?.event_history(scope, cursor, limit),
         };
         control.check()?;
         page.map_err(ReadError::Store)

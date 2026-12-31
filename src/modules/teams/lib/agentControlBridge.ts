@@ -533,6 +533,10 @@ export async function dispatchAgentMethod(
 
       const until =
         typeof params.until === "string" ? params.until : "verdict";
+      const observe = params.memoryObservation === true;
+      if (observe && (!caller.session_id || !requestedProject || callerAgent.remoteConnectionId)) {
+        throw new AgentControlError("forbidden", "Expected a local team observation");
+      }
       const teamState = await readTeamState(projectPath);
       checkReader();
       const agentState = teamState.agents[agentName];
@@ -566,6 +570,7 @@ export async function dispatchAgentMethod(
         return {
           ok: true,
           matched: pendingApproval,
+          ...(observe ? { reader: callerAgent.agentName } : {}),
           ...(approvalRevision ? { approvalRevision } : {}),
           agent: agentName,
           ...(pendingApproval ? { condition: until } : {}),

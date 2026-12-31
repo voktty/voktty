@@ -1,0 +1,102 @@
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+#[test]
+fn approval_receipts_require_the_same_reader_and_live_revision() {
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_voktty-cli"));
+        cmd.current_dir(project.path()).arg("memory");
+        cmd
+    };
+    assert!(cli().arg("init").output().unwrap().status.success());
+    let run = |reader: &str, revision: Option<&str>, batch: Option<&str>, history: bool| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut cmd = cli();
+        cmd.args([
+            if batch.is_some() { "ack" } else { "events" },
+            "one",
+            "--approval-of",
+            "worker",
+            "--json",
+            "--state-dir",
+        ])
+        .arg(state.path())
+        .env(
+            "VOKTTY_CONTROL_ADDR",
+            listener.local_addr().unwrap().to_string(),
+        )
+        .env("VOKTTY_CONTROL_TOKEN", "a".repeat(64))
+        .env("VOKTTY_AGENT_TOKEN", "b".repeat(32))
+        .env("VOKTTY_SESSION_ID", "session");
+        if let Some(value) = batch {
+            cmd.args(["--batch", value]);
+        }
+        if history {
+            cmd.arg("--history");
+        }
+        let child = std::thread::spawn(move || cmd.output().unwrap());
+        let start = Instant::now();
+        let mut socket = loop {
+            if let Ok((socket, _)) = listener.accept() {
+                break socket;
+            }
+            assert!(!child.is_finished() && start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(&socket).read_line(&mut line).unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "agent.wait");
+        assert_eq!(request["params"]["memoryObservation"], true);
+        assert_eq!(request["params"]["until"], "waiting_approval");
+        assert_eq!(request["caller"]["session_id"], "session");
+        let mut result =
+            json!({"ok":true,"reader":reader,"agent":"worker","matched":revision.is_some()});
+        if let Some(value) = revision {
+            result["approvalRevision"] = json!(value);
+            result["status"] = json!("waiting_approval");
+            result["condition"] = json!("waiting_approval");
+        }
+        writeln!(
+            socket,
+            "{}",
+            json!({"protocol":1,"id":request["id"],"ok":true,"result":result})
+        )
+        .unwrap();
+        let output = child.join().unwrap();
+        output
+            .status
+            .success()
+            .then(|| serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"].take())
+    };
+    let first = Some("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    let next = Some("aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff");
+    let page = run("lead", first, None, false).unwrap();
+    let batch = Some(page["batch"].as_str().unwrap());
+    assert_eq!(page["items"][0]["kind"], "approval");
+    assert_eq!(run("lead", first, None, false).unwrap(), page);
+    assert!(run("other", first, batch, false).is_none());
+    assert!(run("lead", None, batch, false).is_none());
+    assert!(run("lead", next, batch, false).is_none());
+    assert!(run("lead", Some("invalid"), None, false).is_none());
+    let changed = run("lead", next, None, false).unwrap();
+    assert_ne!(page["items"], changed["items"]);
+    assert_eq!(
+        run("lead", next, changed["batch"].as_str(), false).unwrap()["acknowledged"],
+        true
+    );
+    assert!(run("lead", next, changed["batch"].as_str(), false).is_none());
+    assert_eq!(run("lead", next, None, false).unwrap()["items"], json!([]));
+    assert_eq!(run("lead", None, None, true).unwrap()["retained"], 2);
+    assert_eq!(run("other", None, None, true).unwrap()["retained"], 0);
+}

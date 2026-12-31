@@ -17,6 +17,7 @@ pub(crate) struct Options {
     mode: String,
     file: Option<String>,
     agent: Option<String>,
+    approval_of: Option<String>,
     state: Option<PathBuf>,
     batch: Option<String>,
     review: Option<String>,
@@ -61,6 +62,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             | "--limit"
             | "--cursor"
             | "--agent"
+            | "--approval-of"
             | "--state-dir"
             | "--batch"
             | "--accept-review"
@@ -100,6 +102,15 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         return Err(usage_error("--agent requires brief or delta"));
     }
     let state = values.remove("--state-dir").map(PathBuf::from);
+    let approval_of = values.remove("--approval-of");
+    if approval_of
+        .as_deref()
+        .is_some_and(|name| !matches!(mode, "events" | "ack") || !events::agent_name(name))
+    {
+        return Err(usage_error(
+            "--approval-of requires events or ack and an agent name",
+        ));
+    }
     let batch = values.remove("--batch");
     let history = values.remove("--history").is_some();
     if history && mode != "events" {
@@ -223,6 +234,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         mode: mode.into(),
         file,
         agent,
+        approval_of,
         state,
         batch,
         review,
@@ -323,11 +335,11 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         return Err(map_error(ReadError::Unavailable));
     }
     let root = resolved_root(&scope).ok_or_else(|| map_error(ReadError::Unavailable))?;
-    if o.history {
+    if o.history || o.approval_of.is_some() {
         let result = events::page(root, &std::collections::BTreeMap::new(), &o, &control)?;
         if as_json {
             println!("{}", json!({"ok":true,"result":result}));
-        } else {
+        } else if o.history || !result["batch"].is_null() {
             println!("{result}");
         }
         return Ok(ExitCode::SUCCESS);

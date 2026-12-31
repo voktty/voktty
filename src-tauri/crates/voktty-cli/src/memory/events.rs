@@ -6,6 +6,89 @@ fn hash(value: Value) -> String {
     hex::encode(Sha256::digest(value.to_string()))
 }
 
+pub(super) fn agent_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn approval(
+    root: &Path,
+    parent: &Path,
+    agent: &str,
+    options: &Options,
+    control: &DiscoveryControl,
+) -> Result<Value, CliError> {
+    let reply = team_request(
+        voktty_control_protocol::METHOD_AGENT_WAIT,
+        json!({"project":root,"agent":agent,"until":"waiting_approval","memoryObservation":true}),
+    )?;
+    let invalid = || usage_error("expected a live team approval observation");
+    let reader = reply["reader"]
+        .as_str()
+        .filter(|s| agent_name(s))
+        .ok_or_else(invalid)?;
+    if reply["ok"] != true || reply["agent"] != agent {
+        return Err(invalid());
+    }
+    let revision = match (reply["matched"].as_bool(), reply.get("approvalRevision")) {
+        (Some(false), None) => None,
+        (Some(true), Some(Value::String(value)))
+            if reply["condition"] == "waiting_approval"
+                && reply["status"] == "waiting_approval"
+                && uuid::Uuid::parse_str(value)
+                    .is_ok_and(|id| id.to_string() == *value && !id.is_nil()) =>
+        {
+            Some(value)
+        }
+        _ => return Err(invalid()),
+    };
+    let phase = control.read_control().map_err(map_error)?;
+    let scope = hash(json!([
+        "approval-v1",
+        root,
+        options.plans,
+        reader,
+        agent,
+        options.terms
+    ]));
+    if options.history {
+        let mut page = LocalMemoryStore::read_scoped_history(
+            parent,
+            &scope,
+            options.cursor.as_deref(),
+            options.limit,
+            &phase,
+        )
+        .map_err(map_error)?;
+        page["scope"] = json!("team-approval");
+        return Ok(page);
+    }
+    let store = LocalMemoryStore::create_private(parent, &phase).map_err(map_error)?;
+    let mut ids = BTreeMap::new();
+    let store_error = |e| map_error(ReadError::Store(e));
+    if let Some(value) = revision {
+        let id = hash(json!([scope, value]));
+        if options.batch.is_none() {
+            store
+                .record_event_history(&scope, &BTreeMap::from([(id.clone(), "approval".into())]))
+                .map_err(store_error)?;
+        }
+        ids.insert(scope.clone(), id);
+    }
+    let (batch, items) = store
+        .approval_page(&scope, &ids, options.batch.as_deref())
+        .map_err(store_error)?;
+    let items: Vec<_> = items
+        .iter()
+        .map(|id| json!({"kind":"approval","source":agent,"id":id}))
+        .collect();
+    Ok(
+        json!({"scope":"team-approval","batch":batch,"items":items,"acknowledged":options.batch.is_some()}),
+    )
+}
+
 pub(super) fn page(
     root: &Path,
     docs: &BTreeMap<String, String>,
@@ -25,6 +108,9 @@ pub(super) fn page(
         || !parent.to_str().is_some_and(path_policy::writable)
     {
         return Err(usage_error("state must be outside worktrees"));
+    }
+    if let Some(agent) = &options.approval_of {
+        return approval(root, &parent, agent, options, control);
     }
     let phase = control.read_control().map_err(map_error)?;
     if options.history {

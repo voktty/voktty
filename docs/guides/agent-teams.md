@@ -168,6 +168,21 @@ reconstructing the requests can produce a new value. The field is absent
 on a miss and on older versions. It grants no permission and does not
 acknowledge a memory event.
 
+From a registered local team session, use an existing private directory
+outside any worktree to track observations across CLI invocations.
+
+```bash
+voktty memory events reviewer --approval-of developer --state-dir "$state" --json
+voktty memory ack reviewer --approval-of developer --state-dir "$state" --batch "$batch" --json
+voktty memory events reviewer --approval-of developer --state-dir "$state" --history --json
+```
+
+Set `batch` to the non-null batch returned by the first command. If the
+request changed or disappeared, poll again. History contains only revisions
+actually observed while polling. It remains separate from general worktree
+history and requires a live registration under the same reader name.
+An acknowledgement only marks the observation as seen.
+
 ### Close an Agent Session
 ```bash
 voktty agent close developer

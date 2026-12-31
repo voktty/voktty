@@ -174,11 +174,23 @@ it("observes approval only for the registered worker without submitting a turn",
     status: "waiting_approval",
   });
   await expect(wait("verdict")).rejects.toMatchObject({ code: "needs_input" });
+  const observation = {
+    agent: "worker",
+    until: "waiting_approval",
+    memoryObservation: true,
+    project: root,
+    reader: "forged",
+  };
+  await expect(dispatchAgentMethod("agent.wait", observation, caller))
+    .resolves.toMatchObject({ reader: "author" });
+  await expect(dispatchAgentMethod("agent.wait", observation, {
+    agent_token: caller.agent_token,
+  })).rejects.toMatchObject({ code: "forbidden" });
   register("worker-session", "another-worker");
   await expect(wait()).resolves.toMatchObject({ matched: false });
   register("worker-session", "worker", "/other");
   await expect(wait()).resolves.toMatchObject({ matched: false });
-  expect(live).toHaveBeenCalledTimes(2);
+  expect(live).toHaveBeenCalledTimes(3);
   expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
   expect(writeTextFile).not.toHaveBeenCalled();
 });

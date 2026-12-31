@@ -26,6 +26,26 @@ impl LocalMemoryStore {
         ack: Option<&str>,
         limit: usize,
     ) -> Result<(Option<String>, Vec<String>), StoreError> {
+        self.update_page(key, current, ack, limit, false)
+    }
+
+    pub fn approval_page(
+        &self,
+        key: &str,
+        current: &BTreeMap<String, String>,
+        ack: Option<&str>,
+    ) -> Result<(Option<String>, Vec<String>), StoreError> {
+        self.update_page(key, current, ack, 1, true)
+    }
+
+    fn update_page(
+        &self,
+        key: &str,
+        current: &BTreeMap<String, String>,
+        ack: Option<&str>,
+        limit: usize,
+        exact: bool,
+    ) -> Result<(Option<String>, Vec<String>), StoreError> {
         if !digest(key)
             || current.len() > 4096
             || !(1..=40).contains(&limit)
@@ -59,6 +79,9 @@ impl LocalMemoryStore {
             .seen
             .retain(|source, id| current.get(source) == Some(id));
         if let Some(batch) = ack {
+            if exact && state.delivery != *current {
+                return Err(StoreError::Conflict);
+            }
             if expired || state.batch.as_deref() != Some(batch) || state.delivery.is_empty() {
                 return Err(StoreError::Conflict);
             }
