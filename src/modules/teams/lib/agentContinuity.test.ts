@@ -113,7 +113,7 @@ afterEach(() => {
 
 const cli = process.env.VOKTTY_TEST_CLI;
 
-it.skipIf(!cli)("rechecks CLI approval batches across team registration changes", async () => {
+it.skipIf(!cli).each(["approval", "verdict"])("rechecks CLI %s batches across team registration changes", async (kind) => {
   if (!cli) throw new Error("Missing test CLI");
   const bridge = await vi.importActual<typeof import("@/modules/harness/lib/harnessControlBridge")>(
     "@/modules/harness/lib/harnessControlBridge",
@@ -167,11 +167,11 @@ it.skipIf(!cli)("rechecks CLI approval batches across team registration changes"
     const env = { PATH: process.env.PATH, HOME: folder };
     await execute(resolve(cli), ["memory", "init"], { cwd: project, env, timeout: 10000 });
     snapshot("2026-11-01T10:01:00Z");
-    register(session.id, "worker", project);
+    const worker = register(session.id, "worker", project);
     let reader = register("reader", "author", project);
     const poll = async (batch?: string, history = false) => {
       const { stdout } = await execute(resolve(cli), [
-        "memory", batch ? "ack" : "events", "reviewer", "--approval-of", "worker",
+        "memory", batch ? "ack" : "events", "reviewer", `--${kind}-of`, "worker",
         "--state-dir", state, "--json", ...(batch ? ["--batch", batch] : []),
         ...(history ? ["--history"] : []),
       ], {
@@ -187,6 +187,38 @@ it.skipIf(!cli)("rechecks CLI approval batches across team registration changes"
       });
       return JSON.parse(stdout).result;
     };
+    if (kind === "verdict") {
+      const timestamp = "2024-01-01T00:00:00Z";
+      snapshot(timestamp, timestamp);
+      expect((await poll()).items).toEqual([]);
+      files.set("bus.json", JSON.stringify({ version: 1, messages: [{
+        from: "author", to: "worker", kind: "task", id: "job", hop: 0, delivered: true, timestamp,
+      }] }));
+      await dispatchAgentMethod("agent.send", {
+        to: "author", kind, text: "private result", reply_to: "job",
+      }, worker);
+      vi.clearAllMocks();
+      const published = await poll();
+      expect(published.items).toMatchObject([{ kind, source: "worker" }]);
+      expect(JSON.stringify(published)).not.toContain("private result");
+      expect(await poll()).toEqual(published);
+      reader = register("reader", "author", project);
+      await expect(poll(published.batch)).rejects.toThrow();
+      const renewed = await poll();
+      expect(renewed.items).not.toEqual(published.items);
+      expect((await poll(renewed.batch)).acknowledged).toBe(true);
+      expect((await poll()).items).toEqual([]);
+      register(session.id, "worker", project);
+      reader = register("reader", "author", project);
+      expect((await poll()).items).toEqual([]);
+      const history = await poll(undefined, true);
+      expect(history.retained).toBe(2);
+      expect(JSON.stringify(history)).not.toContain("private result");
+      expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+      expect(writeTextFile).not.toHaveBeenCalled();
+      expect(submit).not.toHaveBeenCalled();
+      return;
+    }
     const original = await poll();
     expect(original.items).toMatchObject([{ kind: "approval", source: "worker" }]);
     register(session.id, "worker", project);
