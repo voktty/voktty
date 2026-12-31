@@ -8,6 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voktty_control_protocol::{CallerContext, HandoffAction, HandoffReceipt, HandoffRequest};
 
+#[path = "observation.rs"]
+pub(super) mod observation;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "assignment.rs"]
 pub(super) mod assignment;

@@ -378,6 +378,16 @@ fn route_request(
     }
 
     match request.method.as_str() {
+        voktty_control_protocol::METHOD_AGENT_WAIT
+            if request.params["memoryObservation"] == true =>
+        {
+            match app.try_state::<workspace::WorkspaceRegistry>() {
+                Some(registry) => handoff::observation::route(request, state, &registry, |query| {
+                    forward_to_frontend(query, app, state)
+                }),
+                None => ControlResponse::failure(request.id, "forbidden", "Workspace unavailable"),
+            }
+        }
         voktty_control_protocol::METHOD_MEMORY_HANDOFF => handoff::route(request, state),
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         voktty_control_protocol::METHOD_MEMORY_ASSIGNMENT
