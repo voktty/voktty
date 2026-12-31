@@ -135,6 +135,73 @@ it("observes approval only for the registered worker without submitting a turn",
   expect(writeTextFile).not.toHaveBeenCalled();
 });
 
+it("keeps live model and approval observations scoped to their registered project", async () => {
+  snapshot("2026-11-01T10:01:00Z");
+  const caller = register("reader", "author");
+  const live = vi.mocked(getHarnessSessionSnapshot);
+  live.mockReturnValue({
+    sessionId: "worker-session",
+    harness: "codex",
+    cwd: root,
+    title: "Worker",
+    state: "waiting",
+    model: "active-model",
+    pendingApproval: true,
+  });
+  const check = async (active: boolean) => {
+    const expected = {
+      status: active ? "waiting_approval" : "idle",
+      pendingApprovals: active ? 1 : 0,
+    };
+    await expect(
+      dispatchAgentMethod("agent.status", { agent: "worker" }, caller),
+    ).resolves.toMatchObject(expected);
+    await expect(dispatchAgentMethod("agent.list", {}, caller)).resolves.toMatchObject({
+      agents: expect.arrayContaining([
+        expect.objectContaining({
+          ...expected,
+          name: "worker",
+          model: active ? "active-model" : "default",
+        }),
+      ]),
+    });
+  };
+  register("worker-session", "worker", "/other");
+  await check(false);
+  register("worker-session", "another-worker");
+  await check(false);
+  expect(live).not.toHaveBeenCalled();
+  register("worker-session", "worker");
+  await check(true);
+  live.mockImplementationOnce(() => {
+    queueMicrotask(() => register("worker-session", "worker"));
+    return {
+      sessionId: "worker-session",
+      harness: "codex",
+      cwd: root,
+      title: "Worker",
+      state: "working",
+    };
+  });
+  await expect(dispatchAgentMethod("agent.list", {}, caller)).rejects.toMatchObject({
+    code: "request_failed",
+  });
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  expect(writeTextFile).not.toHaveBeenCalled();
+});
+
+it.each(["agent.list", "agent.status", "agent.result"])(
+  "retires a pending %s read when its caller is replaced",
+  async (method) => {
+    snapshot("2026-11-01T10:01:00Z");
+    const caller = register("reader", "author");
+    const pending = dispatchAgentMethod(method, { agent: "worker" }, caller);
+    register("reader", "author");
+    await expect(pending).rejects.toMatchObject({ code: "forbidden" });
+    expect(writeTextFile).not.toHaveBeenCalled();
+  },
+);
+
 it("ignores persisted approval flags after the live session disconnects", async () => {
   const caller = register("reader", "author");
   const wait = () =>

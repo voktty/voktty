@@ -111,6 +111,27 @@ export async function dispatchAgentMethod(
     );
   }
 
+  const checkReader = () => {
+    if (getLiveAgentByToken(token) !== callerAgent) {
+      throw new AgentControlError("forbidden", "The requesting session has retired");
+    }
+  };
+  const liveSnapshot = (
+    agentName: string,
+    sessionId: string,
+    checks?: Array<() => boolean>,
+  ) => {
+    checkReader();
+    const owner = getLiveAgentBySessionId(sessionId);
+    if (owner?.projectPath !== projectPath || owner.agentName !== agentName) {
+      return null;
+    }
+    const snapshot = getHarnessSessionSnapshot(sessionId);
+    if (snapshot?.sessionId !== sessionId) return null;
+    checks?.push(() => getLiveAgentBySessionId(sessionId) === owner);
+    return snapshot;
+  };
+
   // 3. Permission verification for management verbs (B6)
   const isManagementVerb =
     method === "agent.start" || method === "agent.stop" || method === "agent.close";
@@ -180,6 +201,7 @@ export async function dispatchAgentMethod(
         }
       }
 
+      const liveChecks: Array<() => boolean> = [];
       const agents = await Promise.all(
         allAgentEntries.map(async (entry) => {
           const state = teamState.agents[entry.name];
@@ -189,7 +211,7 @@ export async function dispatchAgentMethod(
           const host = entry.host ?? state?.host ?? "local";
 
           if (state?.sessionId) {
-            const snap = getHarnessSessionSnapshot(state.sessionId);
+            const snap = liveSnapshot(entry.name, state.sessionId, liveChecks);
             if (snap) {
               if (snap.model) {
                 activeModel = snap.model;
@@ -242,6 +264,10 @@ export async function dispatchAgentMethod(
         }),
       );
 
+      checkReader();
+      if (liveChecks.some((current) => !current())) {
+        throw new AgentControlError("request_failed", "The team changed during the listing");
+      }
       return {
         project: projectPath,
         agents,
@@ -439,7 +465,7 @@ export async function dispatchAgentMethod(
         agentState?.host ?? agentDef?.host ?? roster?.defaults?.host ?? "local";
 
       if (agentState?.sessionId) {
-        const snap = getHarnessSessionSnapshot(agentState.sessionId);
+        const snap = liveSnapshot(agentName, agentState.sessionId);
         if (snap) {
           if (snap.pendingApproval) {
             status = "waiting_approval";
@@ -466,6 +492,7 @@ export async function dispatchAgentMethod(
         }
       }
 
+      checkReader();
       return {
         agent: agentName,
         status,
@@ -486,20 +513,14 @@ export async function dispatchAgentMethod(
       const until =
         typeof params.until === "string" ? params.until : "verdict";
       const teamState = await readTeamState(projectPath);
-      if (getLiveAgentByToken(token) !== callerAgent) {
-        throw new AgentControlError("forbidden", "The waiting session has retired");
-      }
+      checkReader();
       const agentState = teamState.agents[agentName];
 
       let currentStatus: TeamAgentStatus = agentState?.status ?? "unopened";
       let pendingApproval = false;
       if (agentState?.sessionId) {
-        const owner = getLiveAgentBySessionId(agentState.sessionId);
-        const snap =
-          owner?.projectPath === projectPath && owner.agentName === agentName
-            ? getHarnessSessionSnapshot(owner.sessionId)
-            : null;
-        if (snap && snap.sessionId === agentState.sessionId) {
+        const snap = liveSnapshot(agentName, agentState.sessionId);
+        if (snap) {
           if (snap.pendingApproval) {
             currentStatus = "waiting_approval";
             pendingApproval = true;
@@ -586,6 +607,7 @@ export async function dispatchAgentMethod(
       }
 
       const teamState = await readTeamState(projectPath);
+      checkReader();
       const agentState = teamState.agents[agentName];
       if (!agentState?.lastVerdict) {
         throw new AgentControlError(

@@ -667,14 +667,28 @@ describe("agentControlBridge", () => {
         },
       });
 
-      vi.mocked(getHarnessSessionSnapshot).mockImplementation((sId) => {
-        if (sId === "s_dev") {
-          return { state: "idle" } as any; // session not working yet
-        }
-        if (sId === "s_dev2") {
-          return { state: "working" } as any;
-        }
-        return null;
+      for (const [sessionId, agentName] of [
+        ["s_dev", "developer"],
+        ["s_dev2", "developer-2"],
+      ]) {
+        createLiveAgent({
+          sessionId,
+          agentName,
+          projectPath: "/project",
+          role: "roles/developer.md",
+          isOrchestrator: false,
+          permissions: { canManageAgents: false },
+        });
+      }
+      vi.mocked(getHarnessSessionSnapshot).mockImplementation((sessionId) => {
+        if (sessionId !== "s_dev" && sessionId !== "s_dev2") return null;
+        return {
+          sessionId,
+          state: sessionId === "s_dev" ? "idle" : "working",
+          title: "Developer",
+          harness: "codex",
+          cwd: "/project",
+        };
       });
 
       const res: any = await dispatchAgentMethod(
