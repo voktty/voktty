@@ -1,0 +1,87 @@
+use serde_json::{json, Value};
+use std::{fs, path::Path, process::Command};
+
+fn fixture() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for file in voktty_workspace_kit::render_template(
+        json!({"project_name":"Test project","created_at":"2026-11-01"})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap()
+    {
+        let path = dir.path().join(file.path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, file.text).unwrap();
+    }
+    fs::write(
+        dir.path().join(".voktty/plans/task.md"),
+        "# T-42\n## H3\nCheck the queue\n## H4\nOther",
+    )
+    .unwrap();
+    let inbox = dir.path().join(".voktty/mailbox");
+    fs::create_dir_all(&inbox).unwrap();
+    fs::write(inbox.join("private.md"), "T-42 confidential").unwrap();
+    dir
+}
+
+fn cli(root: &Path, args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_voktty-cli"))
+        .current_dir(root)
+        .arg("memory")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    serde_json::from_slice(if output.status.success() {
+        &output.stdout
+    } else {
+        &output.stderr
+    })
+    .unwrap_or_else(|_| panic!("{output:?}"))
+}
+
+#[test]
+fn selects_a_milestone_and_detects_changes() {
+    let dir = fixture();
+    let root = dir.path();
+    let result = cli(root, &["brief", "T-42", "--section", "H3"]);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(
+        result["result"]["items"][0]["text"],
+        "## H3\nCheck the queue"
+    );
+    let digest = result["result"]["digest"].as_str().unwrap();
+    let args = ["delta", "T-42", "--section", "H3", "--since", digest];
+    assert_eq!(cli(root, &args)["result"]["changed"], false);
+    fs::write(root.join(".voktty/CONTEXT.md"), "T-42 updated").unwrap();
+    assert_eq!(cli(root, &args)["result"]["changed"], true);
+    let response = cli(root, &["query", "T-42"]);
+    assert!(!response.to_string().contains("confidential"));
+    assert_eq!(response["result"]["matches"], 2);
+}
+
+#[test]
+fn external_plans_require_matching_opt_in() {
+    let dir = fixture();
+    let root = dir.path();
+    let path = root.join(".voktty/kit.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["plans"]["dir"] = json!("docs/plans");
+    fs::write(path, config.to_string()).unwrap();
+    fs::create_dir_all(root.join("docs/plans")).unwrap();
+    fs::write(root.join("docs/plans/feature.md"), "T-990 external").unwrap();
+    assert_ne!(cli(root, &["query", "T-990"])["ok"], true);
+    let result = cli(root, &["query", "T-990", "--plans-dir", "docs/plans"]);
+    assert_eq!(result["result"]["matches"], 1, "{result}");
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_linked_documents() {
+    let dir = fixture();
+    let root = dir.path();
+    std::os::unix::fs::symlink("../mailbox/private.md", root.join(".voktty/plans/link.md"))
+        .unwrap();
+    assert_ne!(cli(root, &["query", "T-42"])["ok"], true);
+}

@@ -34,6 +34,10 @@ pub use documents::{
     NativeMemoryDocuments,
 };
 
+#[path = "query.rs"]
+mod query;
+pub use query::read_query_documents;
+
 #[path = "measurement.rs"]
 mod measurement;
 pub use measurement::{measure_local_memory, NativeMemoryMeasurements};

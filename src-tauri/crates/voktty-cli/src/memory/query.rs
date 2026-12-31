@@ -1,0 +1,222 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use voktty_memory_local::read_query_documents;
+use voktty_workspace_kit::query::select_memory;
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Options {
+    mode: String,
+    project: PathBuf,
+    terms: String,
+    section: Option<String>,
+    plans: Option<String>,
+    archive: bool,
+    cursor: Option<String>,
+    since: Option<String>,
+    limit: usize,
+    budget: usize,
+}
+
+pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
+    let mut args = args.into_iter();
+    let mut values = std::collections::BTreeMap::new();
+    let mut terms = Vec::new();
+    while let Some(arg) = args.next() {
+        let key = arg
+            .into_string()
+            .map_err(|_| usage_error("expected UTF-8 argument"))?;
+        if key == "--help" {
+            return Ok(MemoryCommand::Help);
+        }
+        if !key.starts_with('-') {
+            terms.push(key);
+            continue;
+        }
+        let value = match key.as_str() {
+            "--archive" => String::new(),
+            "--project" | "--plans-dir" | "--section" | "--budget" | "--limit" | "--cursor"
+            | "--since" => args
+                .next()
+                .and_then(|v| v.into_string().ok())
+                .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
+                .ok_or_else(|| usage_error("missing option value"))?,
+            _ => return Err(usage_error("unknown memory query option")),
+        };
+        if values.insert(key, value).is_some() {
+            return Err(usage_error("duplicate option"));
+        }
+    }
+    let terms = terms.join(" ");
+    let since = values.remove("--since");
+    if terms.trim().is_empty()
+        || terms.len() > 256
+        || terms.chars().any(char::is_control)
+        || (mode == "delta") != since.is_some()
+        || since
+            .as_ref()
+            .is_some_and(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(usage_error(
+            "expected search terms and --since <digest> only for delta",
+        ));
+    }
+    let number = |key: &str, default: usize| {
+        values
+            .get(key)
+            .map(|s| {
+                s.parse::<usize>()
+                    .map_err(|_| usage_error("expected positive integer"))
+            })
+            .unwrap_or(Ok(default))
+    };
+    let budget = number("--budget", if mode == "query" { 3072 } else { 6144 })?;
+    let limit = number("--limit", if mode == "query" { 5 } else { 12 })?;
+    if !(1024..=24576).contains(&budget) || !(1..=40).contains(&limit) {
+        return Err(usage_error("budget must be 1024..24576 and limit 1..40"));
+    }
+    Ok(MemoryCommand::Query(Options {
+        mode: mode.into(),
+        terms,
+        project: values
+            .remove("--project")
+            .unwrap_or_else(|| ".".into())
+            .into(),
+        plans: values.remove("--plans-dir"),
+        archive: values.contains_key("--archive"),
+        section: values.remove("--section"),
+        cursor: values.remove("--cursor"),
+        since,
+        budget,
+        limit,
+    }))
+}
+
+struct QueryAccess {
+    root: PathBuf,
+    plans: Option<PathBuf>,
+    archive: bool,
+}
+impl QueryAccess {
+    fn allowed(&self, path: &Path) -> bool {
+        if !path.to_str().is_some_and(path_policy::readable) {
+            return false;
+        }
+        if let Ok(rel) = path.strip_prefix(self.root.join(".voktty")) {
+            return rel.as_os_str().is_empty()
+                || ["domains", "architecture", "plans", "continuity"]
+                    .iter()
+                    .any(|d| rel.starts_with(d))
+                || (self.archive && rel.starts_with("archive"))
+                || ["PROJECT.md", "CONTEXT.md", "kit.json"]
+                    .iter()
+                    .any(|name| rel == Path::new(name));
+        }
+        self.plans.as_ref().is_some_and(|dir| path.starts_with(dir))
+    }
+}
+impl MemoryReadAccess for QueryAccess {
+    fn allows_workspace_root(&self, path: &Path) -> bool {
+        path == self.root && path.to_str().is_some_and(path_policy::readable)
+    }
+    fn allows_metadata(&self, path: &Path) -> bool {
+        self.allowed(path)
+            || path == self.root
+            || path.parent() == Some(self.root.join(".voktty").as_path())
+            || self
+                .plans
+                .as_ref()
+                .is_some_and(|dir| path.starts_with(&self.root) && dir.starts_with(path))
+    }
+    fn allows_read(&self, path: &Path) -> bool {
+        self.allowed(path)
+            && (path.extension().is_some_and(|x| x == "md")
+                || path == self.root.join(".voktty/kit.json"))
+    }
+    fn allows_enumeration(&self, path: &Path) -> bool {
+        self.allowed(path)
+    }
+}
+
+pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
+    let control = DiscoveryControl::new(Duration::from_secs(12));
+    let requested =
+        std::path::absolute(o.project).map_err(|_| map_error(ReadError::Unavailable))?;
+    let execution =
+        resolve_local_memory_directory(&requested, &control.read_control().map_err(map_error)?)
+            .map_err(map_error)?;
+    let scope = inspect_local_memory_scope(
+        &execution,
+        &MarkerAccess {
+            root: execution.clone(),
+        },
+        &control,
+    )
+    .map_err(map_error)?;
+    if scope.scope.state != "ready"
+        || !scope.scope.ancestry_complete
+        || !scope.blocked_paths.is_empty()
+    {
+        return Err(map_error(ReadError::Unavailable));
+    }
+    let root = resolved_root(&scope).ok_or_else(|| map_error(ReadError::Unavailable))?;
+    let access = QueryAccess {
+        root: root.to_owned(),
+        plans: o.plans.as_ref().map(|p| root.join(p)),
+        archive: o.archive,
+    };
+    let docs =
+        read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
+    let identity = hex::encode(Sha256::digest(root.as_os_str().as_encoded_bytes()));
+    let mut result = select_memory(
+        &docs,
+        &identity,
+        &o.terms,
+        o.section.as_deref(),
+        o.cursor.as_deref(),
+        o.budget,
+        o.limit,
+    )
+    .map_err(usage_error)?;
+    result["scope"] = json!(identity);
+    result["readBytes"] = json!(docs.values().map(String::len).sum::<usize>());
+    if let Some(since) = o.since {
+        let changed = result["digest"] != since;
+        result["changed"] = json!(changed);
+        if !changed {
+            result["items"] = json!([]);
+            result["cursor"] = Value::Null;
+        }
+    }
+    if as_json {
+        println!("{}", json!({"ok":true,"result":result}));
+    } else {
+        println!(
+            "{} matches, {} omitted. Digest {}",
+            result["matches"],
+            result["omitted"],
+            result["digest"].as_str().unwrap_or_default()
+        );
+        if result["changed"] == false {
+            println!("Unchanged");
+        }
+        if result["ambiguous"] == true {
+            println!("Multiple sections match. Select a source before acting.");
+        }
+        for item in result["items"].as_array().into_iter().flatten() {
+            println!(
+                "{}:{}-{}\n{}",
+                terminal_text(item["path"].as_str().unwrap_or_default()),
+                item["line"],
+                item["endLine"],
+                terminal_text(item["text"].as_str().unwrap_or_default())
+            );
+            if item["truncated"] == true {
+                println!("[excerpt]");
+            }
+        }
+        if let Some(cursor) = result["cursor"].as_str() {
+            println!("Next: --cursor {cursor}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}

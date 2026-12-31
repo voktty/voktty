@@ -12,6 +12,7 @@ mod migrate;
 mod policy;
 mod preservation;
 mod protected;
+pub mod query;
 mod rules;
 mod scope;
 mod template;
