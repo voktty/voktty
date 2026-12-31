@@ -8,7 +8,7 @@ bytes. Protected snapshots must come from their separate complete-inventory
 builder; TypeScript additionally captures and structurally bounds that metadata
 before asynchronous work. Structural validity never authenticates a snapshot.
 
-Each side shares the native inventory's 128-observation and 4 MiB document-body
+Each side shares the native inventory's 2,048-observation and 16 MiB document-body
 budget across factual and protected channels. Existing per-body, parsing, ID,
 record, link, temporal and search limits remain in force. TypeScript copies
 factual facts and protected observations before the first await and freezes its
