@@ -14,6 +14,7 @@ use voktty_workspace_kit::query::select_memory;
 #[derive(Debug, PartialEq)]
 pub(crate) struct Options {
     mode: String,
+    agent: Option<String>,
     state: Option<PathBuf>,
     batch: Option<String>,
     review: Option<String>,
@@ -46,7 +47,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         let value = match key.as_str() {
             "--archive" | "--preview" => String::new(),
             "--project" | "--plans-dir" | "--section" | "--budget" | "--limit" | "--cursor"
-            | "--state-dir" | "--batch" | "--accept-review" | "--since" => args
+            | "--agent" | "--state-dir" | "--batch" | "--accept-review" | "--since" => args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
@@ -56,6 +57,10 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         if values.insert(key, value).is_some() {
             return Err(usage_error("duplicate option"));
         }
+    }
+    let agent = values.remove("--agent");
+    if agent.is_some() && !matches!(mode, "brief" | "delta") {
+        return Err(usage_error("--agent requires brief or delta"));
     }
     let state = values.remove("--state-dir").map(PathBuf::from);
     let batch = values.remove("--batch");
@@ -100,7 +105,9 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     } else if preview || review.is_some() {
         return Err(usage_error("review options require finish or assignment"));
     }
-    if (!matches!(mode, "review" | "finish" | "assignment") && terms.trim().is_empty())
+    if (!matches!(mode, "review" | "finish" | "assignment")
+        && agent.is_none()
+        && terms.trim().is_empty())
         || terms.len() > 256
         || terms.chars().any(char::is_control)
         || (mode == "delta") != since.is_some()
@@ -128,6 +135,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }
     Ok(MemoryCommand::Query(Options {
         mode: mode.into(),
+        agent,
         state,
         batch,
         review,
@@ -146,8 +154,10 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }))
 }
 
+#[derive(Clone)]
 struct QueryAccess {
     root: PathBuf,
+    target: Option<PathBuf>,
     plans: Option<PathBuf>,
     archive: bool,
 }
@@ -175,6 +185,12 @@ impl MemoryReadAccess for QueryAccess {
     }
     fn allows_metadata(&self, path: &Path) -> bool {
         self.allowed(path)
+            || (self.target.is_some()
+                && path.parent() == Some(self.root.join(".voktty/locks").as_path())
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|s| {
+                    s.starts_with(".voktty-stage-")
+                        || (s.starts_with("task-") && s.ends_with(".lock"))
+                }))
             || path == self.root
             || path.parent() == Some(self.root.join(".voktty").as_path())
             || self
@@ -183,16 +199,17 @@ impl MemoryReadAccess for QueryAccess {
                 .is_some_and(|dir| path.starts_with(&self.root) && dir.starts_with(path))
     }
     fn allows_read(&self, path: &Path) -> bool {
-        self.allowed(path)
-            && (path.extension().is_some_and(|x| x == "md")
-                || path == self.root.join(".voktty/kit.json"))
+        self.target.as_deref() == Some(path)
+            || self.allowed(path)
+                && (path.extension().is_some_and(|x| x == "md")
+                    || path == self.root.join(".voktty/kit.json"))
     }
     fn allows_enumeration(&self, path: &Path) -> bool {
         self.allowed(path)
     }
 }
 
-pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
+pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     let control = DiscoveryControl::new(Duration::from_secs(12));
     let requested =
         std::path::absolute(&o.project).map_err(|_| map_error(ReadError::Unavailable))?;
@@ -216,6 +233,7 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     let root = resolved_root(&scope).ok_or_else(|| map_error(ReadError::Unavailable))?;
     let access = QueryAccess {
         root: root.to_owned(),
+        target: None,
         plans: o.plans.as_ref().map(|p| root.join(p)),
         archive: o.archive,
     };
@@ -243,7 +261,7 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         return Ok(ExitCode::SUCCESS);
     }
     if o.mode == "assignment" {
-        let result = assignment::assignment(root, &config, o.review.as_deref())?;
+        let result = assignment::assignment(root, &access, &control, &config, o.review.as_deref())?;
         println!(
             "{}",
             if as_json {
@@ -266,6 +284,20 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         );
         return Ok(ExitCode::SUCCESS);
     }
+    let mut assignment = Value::Null;
+    if o.terms.is_empty() {
+        let tasks = assignment::tasks(root, o.agent.as_deref().unwrap_or_default())?;
+        if tasks.len() != 1 {
+            let response = json!({"ok":true,"result":{"ambiguous":tasks.len()>1,"matches":tasks.len(),"candidates":tasks.iter().take(o.limit).collect::<Vec<_>>()}});
+            if response.to_string().len() > o.budget {
+                return Err(usage_error("reduce --limit or increase --budget"));
+            }
+            println!("{response}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        assignment = tasks[0].clone();
+        o.terms = assignment["task"].as_str().unwrap_or_default().into();
+    }
     let identity = hex::encode(Sha256::digest(root.as_os_str().as_encoded_bytes()));
     let mut context = Value::Null;
     let mut selection_scope = identity.clone();
@@ -285,10 +317,10 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             "head":check::git_text(root,&["rev-parse","--verify","HEAD"]).map(|s|s.trim().to_owned()),
             "branch":check::git_text(root,&["symbolic-ref","--short","HEAD"]).map(|s|s.trim().to_owned()),
             "dirty":changes.as_ref().map(|s|!s.is_empty()),
-            "authority":"evidence only"
+            "authority":"evidence only","assignment":assignment
         });
         selection_scope = hex::encode(Sha256::digest(
-            json!([identity, context, changes]).to_string(),
+            json!([identity, context, changes, config]).to_string(),
         ));
     }
     let mut result = select_memory(
@@ -318,11 +350,39 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             }
         }
     }
+    if o.mode != "query" {
+        if let Some((path, body)) = docs.iter().rev().find(|(path, body)| {
+            path.starts_with(".voktty/continuity/handoffs/")
+                && body
+                    .lines()
+                    .any(|line| line.strip_prefix("- task: ") == Some(o.terms.as_str()))
+        }) {
+            let mut last = json!({"path":path});
+            for key in [
+                "state",
+                "tested",
+                "skipped",
+                "risks",
+                "next",
+                "revision",
+                "integration",
+            ] {
+                let prefix = format!("- {key}: ");
+                if let Some(value) = body.lines().find_map(|line| line.strip_prefix(&prefix)) {
+                    last[key] = json!(value.chars().take(160).collect::<String>());
+                }
+            }
+            if result.to_string().len() + last.to_string().len() + 70 <= o.budget {
+                result["latestHandoff"] = last;
+            }
+        }
+    }
     if let Some(since) = o.since {
         let changed = result["digest"] != since;
         result["changed"] = json!(changed);
         if !changed {
             result["items"] = json!([]);
+            result["latestHandoff"] = Value::Null;
             result["cursor"] = Value::Null;
             result["related"] = Value::Null;
         }
@@ -347,6 +407,12 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
         if !result["worktree"].is_null() {
             println!("Worktree {}", result["worktree"]);
+        }
+        if !result["latestHandoff"].is_null() {
+            println!(
+                "Latest handoff {}",
+                terminal_text(&result["latestHandoff"].to_string())
+            );
         }
         for item in result["items"]
             .as_array()

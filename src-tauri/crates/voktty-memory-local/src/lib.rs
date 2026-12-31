@@ -62,7 +62,7 @@ mod reader_windows;
 pub use reader::{
     inspect_local_memory_scope, is_memory_document_path, measure_local_memory,
     observe_local_detected_inputs, observe_local_memory_preservation, observe_local_rule_overlaps,
-    publish_handoff, read_local_memory_documents, read_query_documents, resolve_local_memory_directory, LocalMemoryPreservation,
+    publish_memory_record, read_local_memory_documents, read_query_documents, resolve_local_memory_directory, LocalMemoryPreservation,
     LocalMemoryWorkspace, MemoryReadAccess, NativeContextObservation, NativeMemoryDocument,
     NativeMemoryDocuments, NativeMemoryMeasurements, NativeMemoryPreservation,
     ProjectContextObservation, ProjectMemoryWorkspace, ReadControl, ReadError,

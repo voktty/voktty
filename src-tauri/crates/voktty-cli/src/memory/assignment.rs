@@ -38,6 +38,8 @@ fn validate_locks(root: &Path) -> Result<(), CliError> {
 
 pub(super) fn assignment(
     root: &Path,
+    access: &QueryAccess,
+    control: &DiscoveryControl,
     config: &Value,
     review: Option<&str>,
 ) -> Result<Value, CliError> {
@@ -97,21 +99,28 @@ pub(super) fn assignment(
         if digest != hash {
             return Err(usage_error("stale assignment review"));
         }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .map_err(|_| unavailable())?;
-        use std::io::Write;
-        file.write_all(candidate_to_bytes(&candidate)?.as_slice())
-            .and_then(|_| file.sync_all())
-            .map_err(|_| unavailable())?;
+        let body = serde_json::to_string(&candidate).map_err(|_| unavailable())?;
+        voktty_memory_local::publish_memory_record(
+            root,
+            &name,
+            &body,
+            &QueryAccess {
+                target: Some(target.clone()),
+                ..access.clone()
+            },
+            &finish::Publication(target),
+            control,
+        )
+        .map_err(map_error)?;
     }
     Ok(
         json!({"scope":"worktree","branch":branch,"review":digest,"reserved":review.is_some(),"assignment":request,"lock":name,"slots":candidate.resource_slots,"activeReservations":existing.len(),"resources":policies}),
     )
 }
 
-fn candidate_to_bytes(candidate: &SlottedWorkReservation) -> Result<Vec<u8>, CliError> {
-    serde_json::to_vec(candidate).map_err(|_| unavailable())
+pub(super) fn tasks(root: &Path, agent: &str) -> Result<Vec<Value>, CliError> {
+    validate_locks(root)?;
+    let mut tasks:Vec<_>=list_slotted_reservations(root).map_err(|_|unavailable())?.into_iter().filter(|r|r.reservation.agent==agent).map(|r|json!({"task":r.reservation.task,"updatedAt":r.reservation.updated_at,"slots":r.resource_slots})).collect();
+    tasks.sort_by(|a, b| a["task"].as_str().cmp(&b["task"].as_str()));
+    Ok(tasks)
 }

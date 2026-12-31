@@ -163,6 +163,8 @@ fn assignments_require_review_and_exclude_competitors() {
         true
     );
     assert!(path.exists());
+    let summary = cli(dir.path(), &["brief", "--agent", "dev"]);
+    assert_eq!(summary["result"]["worktree"]["assignment"]["task"], "T-42");
     assert!(run(&["--preview"]).is_null());
 }
 

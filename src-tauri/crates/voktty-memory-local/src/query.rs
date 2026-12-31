@@ -159,7 +159,7 @@ pub fn read_query_documents(
     Ok((reader.files, parsed))
 }
 
-pub fn publish_handoff(
+pub fn publish_memory_record(
     root: &Path,
     name: &str,
     body: &str,
@@ -167,8 +167,19 @@ pub fn publish_handoff(
     writes: &dyn crate::MemoryWriteAccess,
     control: &crate::DiscoveryControl,
 ) -> Result<(), ReadError> {
+    let directory = if name
+        .strip_prefix("task-")
+        .and_then(|n| n.strip_suffix(".lock"))
+        .is_some_and(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        crate::coordination::parse_slotted_reservation(body).map_err(ReadError::Contract)?;
+        "locks"
+    } else if voktty_workspace_kit::handoff_created_at_ms(name).is_some() {
+        "continuity/handoffs"
+    } else {
+        return Err(ReadError::Denied);
+    };
     if !access.allows_workspace_root(root)
-        || voktty_workspace_kit::handoff_created_at_ms(name).is_none()
         || !name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
@@ -180,7 +191,7 @@ pub fn publish_handoff(
         root.to_owned(),
         platform::Directory::open_root(root, &phase)?,
     )?;
-    let path = format!(".voktty/continuity/handoffs/{name}");
+    let path = format!(".voktty/{directory}/{name}");
     memory
         .directory
         .create_text(root, &path, body, access, writes, &phase)?;

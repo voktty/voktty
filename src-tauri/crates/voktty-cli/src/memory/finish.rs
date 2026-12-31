@@ -1,7 +1,7 @@
 use super::*;
 use std::io::Read;
 
-struct Publication(PathBuf);
+pub(super) struct Publication(pub(super) PathBuf);
 impl voktty_memory_local::MemoryWriteAccess for Publication {
     fn allows_create(&self, path: &Path) -> bool {
         path.to_str().is_some_and(path_policy::writable)
@@ -134,7 +134,7 @@ pub(super) fn finish(
         if digest != hash {
             return Err(usage_error("stale review"));
         }
-        voktty_memory_local::publish_handoff(
+        voktty_memory_local::publish_memory_record(
             root,
             &name,
             &body,
