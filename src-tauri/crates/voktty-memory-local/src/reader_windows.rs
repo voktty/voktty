@@ -160,6 +160,8 @@ enum OpenKind {
     CreatePrivateDirectory,
     CreateFile,
     CreateClaim,
+    Reservation,
+    CreateReservationStage,
     MigrationFile,
     CreateMigrationFile,
 }
@@ -183,6 +185,7 @@ impl OpenKind {
                 | Self::CreatePrivateDirectory
                 | Self::CreateFile
                 | Self::CreateClaim
+                | Self::CreateReservationStage
                 | Self::CreateMigrationFile
         )
     }
@@ -242,13 +245,13 @@ fn open_kind(parent: Option<&File>, name: &OsStr, kind: OpenKind) -> io::Result<
             OpenKind::CreateFile | OpenKind::CreateClaim => {
                 FILE_READ_DATA | FILE_WRITE_DATA | DELETE
             }
-            OpenKind::MigrationFile => {
+            OpenKind::MigrationFile | OpenKind::Reservation => {
                 FILE_READ_DATA
                     | DELETE
                     | windows_sys::Win32::Storage::FileSystem::FILE_READ_EA
                     | windows_sys::Win32::Storage::FileSystem::READ_CONTROL
             }
-            OpenKind::CreateMigrationFile => {
+            OpenKind::CreateMigrationFile | OpenKind::CreateReservationStage => {
                 FILE_READ_DATA
                     | FILE_WRITE_DATA
                     | DELETE
@@ -268,6 +271,8 @@ fn open_kind(parent: Option<&File>, name: &OsStr, kind: OpenKind) -> io::Result<
             OpenKind::File
             | OpenKind::CreateFile
             | OpenKind::CreateClaim
+            | OpenKind::Reservation
+            | OpenKind::CreateReservationStage
             | OpenKind::MigrationFile
             | OpenKind::CreateMigrationFile => FILE_NON_DIRECTORY_FILE,
             OpenKind::Metadata => 0,
@@ -284,8 +289,13 @@ fn open_kind(parent: Option<&File>, name: &OsStr, kind: OpenKind) -> io::Result<
             0,
             // Rename opens the destination directory for FILE_ADD_FILE. Keep
             // directory writes compatible while still refusing directory deletion.
-            if kind == OpenKind::CreateClaim {
+            if matches!(
+                kind,
+                OpenKind::CreateClaim | OpenKind::CreateReservationStage
+            ) {
                 FILE_SHARE_READ
+            } else if kind == OpenKind::Reservation {
+                FILE_SHARE_READ | FILE_SHARE_DELETE
             } else if kind.directory() {
                 FILE_SHARE_READ | FILE_SHARE_WRITE
             } else {

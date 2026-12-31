@@ -21,7 +21,7 @@ use windows_sys::Win32::System::SystemServices::{
 const MAX_TEXT: usize = 256 * 1024;
 const MAX_SECURITY: usize = 64 * 1024;
 
-fn checked_text(
+pub(super) fn checked_text(
     file: &File,
     control: &ReadControl,
 ) -> Result<(String, FileState), PublicationError> {
@@ -59,7 +59,7 @@ fn checked_text(
     Ok((text, before))
 }
 
-fn security(file: &File) -> Result<Vec<u8>, PublicationError> {
+pub(super) fn security(file: &File) -> Result<Vec<u8>, PublicationError> {
     let fields = OWNER_SECURITY_INFORMATION
         | GROUP_SECURITY_INFORMATION
         | DACL_SECURITY_INFORMATION
@@ -160,7 +160,10 @@ fn plain_metadata(file: &File) -> Result<(), PublicationError> {
     Ok(())
 }
 
-fn compatible_metadata(original: &File, staging: &File) -> Result<Vec<u8>, PublicationError> {
+pub(super) fn compatible_metadata(
+    original: &File,
+    staging: &File,
+) -> Result<Vec<u8>, PublicationError> {
     plain_metadata(original)?;
     plain_metadata(staging)?;
     let descriptor = security(original)?;
@@ -231,7 +234,7 @@ fn authorized(reads: &dyn MemoryReadAccess, path: &Path, actual: &Path) -> bool 
         && reads.allows_read(actual)
 }
 
-fn preserve_uncertain_stage(staging: &mut Staging, expected: &Path) {
+pub(super) fn preserve_uncertain_stage(staging: &mut Staging, expected: &Path) {
     staging.published = final_path(&staging.file).map_or(true, |path| path != expected);
 }
 

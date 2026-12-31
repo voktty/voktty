@@ -8,10 +8,13 @@ use std::{
 use voktty_memory_local::{DiscoveryControl, MemoryReadAccess, MemoryWriteAccess};
 use voktty_workspace_kit::assignment::AssignmentIdentity;
 
-struct Access(PathBuf);
+struct Access {
+    root: PathBuf,
+    replace: bool,
+}
 impl MemoryReadAccess for Access {
     fn allows_metadata(&self, p: &Path) -> bool {
-        p.starts_with(&self.0)
+        p.starts_with(&self.root)
     }
     fn allows_read(&self, p: &Path) -> bool {
         self.allows_metadata(p)
@@ -21,18 +24,114 @@ impl MemoryReadAccess for Access {
     }
 }
 impl MemoryWriteAccess for Access {
+    fn allows_replace(&self, p: &Path) -> bool {
+        self.replace && self.allows_create(p) && p.extension().is_some_and(|ext| ext == "lock")
+    }
     fn allows_create(&self, p: &Path) -> bool {
-        p.starts_with(self.0.join(".voktty").join("locks"))
+        p.starts_with(self.root.join(".voktty").join("locks"))
     }
     fn allows_remove_staging(&self, p: &Path) -> bool {
         self.allows_create(p)
     }
 }
 
+#[test]
+fn reviewed_transfer_preserves_slots_and_rejects_changed_or_replayed_evidence() {
+    let (_dir, access) = workspace();
+    let root = &access.root;
+    let kit = root.join(".voktty").join("kit.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&kit).unwrap()).unwrap();
+    config["policies"]["resources"] = json!([{"name":"build","slots":1}]);
+    fs::write(kit, config.to_string()).unwrap();
+    let input = json!({
+        "role":"dev","limits":"src","deliverables":"patch","budget":"1h","verification":"unit",
+        "reservation":{"agent":"dev","task":"T-42","owner":"first","paths":["src"],
+            "resources":["build"],"updatedAt":"2026-11-01T13:20:00Z"}
+    })
+    .to_string();
+    let control = DiscoveryControl::default();
+    let prepare = |review| {
+        control.prepare_assignment(
+            root,
+            &access,
+            input.as_bytes(),
+            AssignmentIdentity::Registered {
+                agent: "dev",
+                owner: "first",
+            },
+            review,
+        )
+    };
+    let (review, preview) = prepare(None).unwrap();
+    preview().unwrap();
+    let (_, publish) = prepare(Some(&review)).unwrap();
+    let (_, proof) = publish().unwrap();
+    let locks = root.join(".voktty").join("locks");
+    let entries = || {
+        fs::read_dir(&locks)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let initial = entries();
+    let path = initial
+        .iter()
+        .find(|p| p.extension().is_some_and(|ext| ext == "lock"))
+        .unwrap();
+    let original = fs::read_to_string(path).unwrap();
+    let restricted = Access {
+        root: root.clone(),
+        replace: false,
+    };
+    assert!(control
+        .prepare_reservation_transfer(root, &restricted, "T-42", &proof, ("second", "dev-2"))
+        .is_err());
+    assert_eq!(entries(), initial);
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    let transfer =
+        || control.prepare_reservation_transfer(root, &access, "T-42", &proof, ("second", "dev-2"));
+    drop(transfer().unwrap());
+    assert_eq!(entries(), initial);
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    let stale = transfer().unwrap();
+    let changed = format!("{original}\n");
+    fs::write(path, &changed).unwrap();
+    assert!(stale().is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), changed);
+    assert_eq!(entries(), initial);
+    fs::write(path, &original).unwrap();
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":private");
+        fs::write(&stream, "preserve").unwrap();
+        let unsupported = transfer().unwrap();
+        assert!(unsupported().is_err());
+        assert_eq!(fs::read_to_string(&stream).unwrap(), "preserve");
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert_eq!(entries(), initial);
+        fs::remove_file(stream).unwrap();
+    }
+    let publish_transfer = transfer().unwrap();
+    let next = publish_transfer().unwrap();
+    assert_ne!(proof, next);
+    assert!(transfer().is_err());
+    let records = control.read_reservations(root, &access).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].reservation.owner, "second");
+    assert_eq!(records[0].reservation.agent, "dev-2");
+    assert_eq!(records[0].reservation.paths, ["src"]);
+    assert_eq!(records[0].resource_slots["build"], 1);
+    assert_eq!(entries(), initial);
+}
+
 fn workspace() -> (tempfile::TempDir, Access) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let access = Access(root.clone());
+    let access = Access {
+        root: root.clone(),
+        replace: true,
+    };
     for file in voktty_workspace_kit::render_template(
         json!({"project_name":"Test project","created_at":"2026-11-01"})
             .as_object()
@@ -53,7 +152,7 @@ fn workspace() -> (tempfile::TempDir, Access) {
 #[test]
 fn competing_confirmations_publish_once_and_preserve_foreign_claims() {
     let (_dir, access) = workspace();
-    let root = access.0.clone();
+    let root = access.root.clone();
     let input=json!({"role":"dev","limits":"src","deliverables":"patch","budget":"1h","verification":"unit",
  "reservation":{"agent":"dev","task":"T-42","owner":"session","paths":["src"],"resources":[],"updatedAt":"2026-11-01T13:20:00Z"}}).to_string();
     let control = DiscoveryControl::default();
@@ -117,7 +216,7 @@ fn competing_confirmations_publish_once_and_preserve_foreign_claims() {
 fn parallel_workers_keep_the_winning_claim_on_conflict_or_cancelled_retry() {
     for (second_path, slots) in [("src/api", 2), ("web", 1), ("web", 2)] {
         let (_dir, access) = workspace();
-        let root = &access.0;
+        let root = &access.root;
         let kit = root.join(".voktty").join("kit.json");
         let mut config: serde_json::Value =
             serde_json::from_slice(&fs::read(&kit).unwrap()).unwrap();

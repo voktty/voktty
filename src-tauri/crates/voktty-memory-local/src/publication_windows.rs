@@ -26,6 +26,18 @@ fn nt_result(status: i32) -> io::Result<()> {
 }
 
 fn rename_new(file: &File, parent: &File, name: &OsStr) -> io::Result<()> {
+    rename_relative(file, parent, name, false)
+}
+
+fn rename_relative(
+    file: &File,
+    parent: &File,
+    name: &OsStr,
+    replace_claim: bool,
+) -> io::Result<()> {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FileRenameInformationEx, FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
+    };
     let wide: Vec<_> = name.encode_wide().collect();
     if wide.is_empty() || wide.len() > 32767 || wide.iter().any(|c| matches!(*c, 0 | 47 | 92 | 58))
     {
@@ -34,8 +46,15 @@ fn rename_new(file: &File, parent: &File, name: &OsStr) -> io::Result<()> {
     let length = size_of::<FILE_RENAME_INFORMATION>() + wide.len() * 2;
     let mut storage = vec![0u64; length.div_ceil(8)];
     let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
-    // The zeroed union leaves ReplaceIfExists false. Both source and target
-    // parent are owned handles; a racing entry cannot be replaced.
+    // Only a reviewed reservation can replace an open destination.
+    let class = if replace_claim {
+        unsafe {
+            (*info).Anonymous.Flags = FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS;
+        }
+        FileRenameInformationEx
+    } else {
+        FileRenameInformation
+    };
     unsafe {
         (*info).RootDirectory = parent.as_raw_handle();
         (*info).FileNameLength = (wide.len() * 2) as u32;
@@ -48,7 +67,7 @@ fn rename_new(file: &File, parent: &File, name: &OsStr) -> io::Result<()> {
             &mut status,
             info.cast(),
             length as u32,
-            FileRenameInformation,
+            class,
         )
     })
 }
