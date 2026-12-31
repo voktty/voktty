@@ -11,6 +11,7 @@ use voktty_workspace_kit::assignment::AssignmentIdentity;
 struct Access {
     root: PathBuf,
     replace: bool,
+    after_staging: Option<fn(&Path, &Path)>,
 }
 impl MemoryReadAccess for Access {
     fn allows_metadata(&self, p: &Path) -> bool {
@@ -25,6 +26,17 @@ impl MemoryReadAccess for Access {
 }
 impl MemoryWriteAccess for Access {
     fn allows_replace(&self, p: &Path) -> bool {
+        if let Some(action) = self.after_staging {
+            let parent = p.parent().unwrap();
+            if let Some(stage) = fs::read_dir(parent).unwrap().flatten().find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".voktty-stage-")
+            }) {
+                action(p, &stage.path());
+            }
+        }
         self.replace && self.allows_create(p) && p.extension().is_some_and(|ext| ext == "lock")
     }
     fn allows_create(&self, p: &Path) -> bool {
@@ -82,6 +94,7 @@ fn reviewed_transfer_preserves_slots_and_rejects_changed_or_replayed_evidence() 
     let restricted = Access {
         root: root.clone(),
         replace: false,
+        after_staging: None,
     };
     assert!(control
         .prepare_reservation_transfer(root, &restricted, "T-42", &proof, ("second", "dev-2"))
@@ -100,6 +113,42 @@ fn reviewed_transfer_preserves_slots_and_rejects_changed_or_replayed_evidence() 
     assert_eq!(fs::read_to_string(path).unwrap(), changed);
     assert_eq!(entries(), initial);
     fs::write(path, &original).unwrap();
+    let racing = Access {
+        root: root.clone(),
+        replace: true,
+        after_staging: Some(|target, _| {
+            fs::rename(target, target.with_extension("saved")).unwrap();
+            fs::write(target, "foreign reservation").unwrap();
+        }),
+    };
+    let pending = control
+        .prepare_reservation_transfer(root, &racing, "T-42", &proof, ("second", "dev-2"))
+        .unwrap();
+    assert!(pending().is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "foreign reservation");
+    let saved = path.with_extension("saved");
+    assert_eq!(fs::read_to_string(&saved).unwrap(), original);
+    fs::remove_file(path).unwrap();
+    fs::rename(saved, path).unwrap();
+    assert_eq!(entries(), initial);
+    #[cfg(unix)]
+    {
+        let tampered = Access {
+            root: root.clone(),
+            replace: true,
+            after_staging: Some(|_, stage| {
+                let mut bytes = fs::read(stage).unwrap();
+                bytes[0] ^= 1;
+                fs::write(stage, bytes).unwrap();
+            }),
+        };
+        let pending = control
+            .prepare_reservation_transfer(root, &tampered, "T-42", &proof, ("second", "dev-2"))
+            .unwrap();
+        assert!(pending().is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert_eq!(entries(), initial);
+    }
     #[cfg(windows)]
     {
         let mut stream = path.as_os_str().to_owned();
@@ -131,6 +180,7 @@ fn workspace() -> (tempfile::TempDir, Access) {
     let access = Access {
         root: root.clone(),
         replace: true,
+        after_staging: None,
     };
     for file in voktty_workspace_kit::render_template(
         json!({"project_name":"Test project","created_at":"2026-11-01"})

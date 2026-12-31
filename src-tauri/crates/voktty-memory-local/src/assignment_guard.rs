@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 pub(crate) struct Guard {
@@ -82,12 +83,19 @@ impl Guard {
         let staging = path.join(&stage);
         let target = path.join(name);
         if !self.current()
+            || !access.allows_read(&target)
             || !access.allows_create(&staging)
             || !access.allows_remove_staging(&staging)
             || !access.allows_replace(&target)
             || Directory::open_root(path, phase)?.identity() != self.locks.identity()
         {
             return Err(ReadError::Denied);
+        }
+        let open_target = || open_at(&self.locks.file, OsStr::new(name), false);
+        let original = open_target().map_err(|_| ReadError::StaleRoot)?;
+        let before = original.metadata().map_err(|_| ReadError::Io)?;
+        if !before.is_file() || before.nlink() != 1 {
+            return Err(ReadError::StaleRoot);
         }
         let parent = self.locks.file.as_raw_fd();
         let source = CString::new(stage.as_str()).map_err(|_| ReadError::InvalidInput)?;
@@ -96,7 +104,7 @@ impl Guard {
             libc::openat(
                 parent,
                 source.as_ptr(),
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 0o600,
             )
         };
@@ -116,14 +124,29 @@ impl Guard {
                 .write_all(payload.as_bytes())
                 .and_then(|_| file.sync_all())
                 .map_err(|_| ReadError::Io)?;
+            let staged = file.metadata().map_err(|_| ReadError::Io)?;
             if !matches!(self.locks.read_text(path,name,access,phase)?,PathFact::File{text} if text==expected)
                 || !access.allows_replace(&target)
                 || !self.current()
-                || !owned().map_err(|_| ReadError::Io)?
                 || Directory::open_root(path, phase)?.identity() != self.locks.identity()
             {
                 return Err(ReadError::StaleRoot);
             }
+            let mut observed = vec![0; payload.len()];
+            file.read_exact_at(&mut observed, 0)
+                .map_err(|_| ReadError::StaleRoot)?;
+            if staged.len() != payload.len() as u64
+                || observed != payload.as_bytes()
+                || !open_at(&self.locks.file, OsStr::new(&stage), false)
+                    .and_then(|current| current.metadata())
+                    .is_ok_and(|current| same_file(&staged, &current))
+                || !open_target()
+                    .and_then(|current| current.metadata())
+                    .is_ok_and(|current| same_file(&before, &current))
+            {
+                return Err(ReadError::StaleRoot);
+            }
+            phase.check()?;
             if unsafe { libc::renameat(parent, source.as_ptr(), parent, destination.as_ptr()) } != 0
             {
                 return Err(ReadError::Io);
