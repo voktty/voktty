@@ -3,6 +3,7 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 const hiLocaleBase: TranslationSchema = mergeLocale(en, {
   projectMemory: {
     history: {
+      localOnly: "घटनाओं का इतिहास केवल स्थानीय प्रोजेक्ट के लिए उपलब्ध है।",
       title: "स्थानीय घटनाओं का इतिहास",
       branch: "शाखा",
       tracking: "ट्रैकिंग",

@@ -3,6 +3,7 @@ import type { TranslationSchema } from "./en";
 export const es: TranslationSchema = {
   projectMemory: {
     history: {
+      localOnly: "El historial de eventos solo está disponible para proyectos locales.",
       title: "Historial de eventos locales",
       branch: "Rama",
       tracking: "Seguimiento",

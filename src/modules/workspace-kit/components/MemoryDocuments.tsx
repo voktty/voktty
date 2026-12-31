@@ -64,7 +64,11 @@ export function MemoryDocuments({
             </p>
             {state.status === "documentsReady" && state.history ? (
               <MemoryHistory read={state.history} />
-            ) : null}
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {t("projectMemory.history.localOnly")}
+              </p>
+            )}
             <div className="flex items-center gap-2 text-xs">
               <input
                 type="search"

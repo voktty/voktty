@@ -3,6 +3,7 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 const jaBase = mergeLocale(en, {
   projectMemory: {
     history: {
+      localOnly: "イベント履歴はローカルプロジェクトでのみ利用できます。",
       title: "ローカルイベント履歴",
       branch: "ブランチ",
       tracking: "追跡",

@@ -6,6 +6,14 @@ import ProjectMemoryPanel from "@/modules/workspace-kit/components/ProjectMemory
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+const remoteInvoke = vi.hoisted(() => vi.fn());
+vi.mock("@/modules/workspace-kit/lib/remoteMemoryTransport", () => ({
+  createRemoteMemoryTransport: () => ({
+    invoke: remoteInvoke,
+    check: () => {},
+    release: async () => {},
+  }),
+}));
 vi.mock("@/modules/i18n", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -49,6 +57,35 @@ function historyPage(sequence: number) {
     items: [{ id, sequence, observedAt: 123, kind: sequence > 1 ? "branch" : "log" }],
   };
 }
+
+it.each(["ssh", "namespace"])("keeps %s documents separate from local history", async (route) => {
+  const respond = invoke.getMockImplementation();
+  if (!respond) throw new Error("Missing memory fixture");
+  remoteInvoke.mockReset().mockImplementation(respond);
+  const remote = route === "ssh"
+    ? {
+        ...target,
+        environment: {
+          kind: "ssh" as const,
+          root: "/owned",
+          connection: { id: "ssh", name: "SSH", host: "host" },
+        },
+      }
+    : { ...target, path: "remote://host/project" };
+  await act(async () => root.render(<ProjectMemoryPanel target={remote} />));
+  invoke.mockClear();
+  await click("common.browse");
+  expect(container.querySelector("pre")?.textContent).toBe(text);
+  expect(container.textContent).toContain("projectMemory.history.localOnly");
+  expect(container.textContent).not.toContain("projectMemory.history.title");
+  expect(invoke).not.toHaveBeenCalled();
+  expect(remoteInvoke.mock.calls.map(([command]) => command)).toEqual([
+    "project_memory_open",
+    "project_memory_select",
+    "project_memory_discover",
+    "project_memory_documents",
+  ]);
+});
 
 it("reads local history explicitly and pages with the original selection", async () => {
   await click("common.browse");

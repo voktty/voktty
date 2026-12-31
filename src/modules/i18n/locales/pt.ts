@@ -3,6 +3,7 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 const ptBase = mergeLocale(en, {
   projectMemory: {
     history: {
+      localOnly: "O histórico de eventos está disponível apenas para projetos locais.",
       title: "Histórico de eventos locais",
       branch: "Ramo",
       tracking: "Acompanhamento",

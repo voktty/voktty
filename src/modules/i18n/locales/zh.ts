@@ -3,6 +3,7 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 const zhBase = mergeLocale(en, {
   projectMemory: {
     history: {
+      localOnly: "只有本地项目可以查看事件历史。",
       title: "本地事件历史",
       branch: "分支",
       tracking: "跟踪",

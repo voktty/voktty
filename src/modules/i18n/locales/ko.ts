@@ -3,6 +3,7 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 const koBase = mergeLocale(en, {
   projectMemory: {
     history: {
+      localOnly: "이벤트 기록은 로컬 프로젝트에서만 사용할 수 있습니다.",
       title: "로컬 이벤트 기록",
       branch: "브랜치",
       tracking: "추적",

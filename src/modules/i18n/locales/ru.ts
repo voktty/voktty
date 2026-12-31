@@ -3,6 +3,7 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 const ruBase = mergeLocale(en, {
   projectMemory: {
     history: {
+      localOnly: "История событий доступна только для локальных проектов.",
       title: "История локальных событий",
       branch: "Ветка",
       tracking: "Отслеживание",

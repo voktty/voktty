@@ -3,6 +3,7 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 const arLocaleBatch: TranslationSchema = mergeLocale(en, {
   projectMemory: {
     history: {
+      localOnly: "سجل الأحداث متاح للمشاريع المحلية فقط.",
       title: "سجل الأحداث المحلية",
       branch: "الفرع",
       tracking: "المتابعة",

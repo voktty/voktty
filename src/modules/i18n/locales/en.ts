@@ -1,6 +1,7 @@
 export const en = {
   projectMemory: {
     history: {
+      localOnly: "Event history is only available for local projects.",
       title: "Local event history",
       branch: "Branch",
       tracking: "Tracking",
