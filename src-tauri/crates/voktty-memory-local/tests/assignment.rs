@@ -29,8 +29,7 @@ impl MemoryWriteAccess for Access {
     }
 }
 
-#[test]
-fn competing_confirmations_publish_once_and_preserve_foreign_claims() {
+fn workspace() -> (tempfile::TempDir, Access) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let access = Access(root.clone());
@@ -45,6 +44,13 @@ fn competing_confirmations_publish_once_and_preserve_foreign_claims() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, file.text).unwrap();
     }
+    (dir, access)
+}
+
+#[test]
+fn competing_confirmations_publish_once_and_preserve_foreign_claims() {
+    let (_dir, access) = workspace();
+    let root = access.0.clone();
     let input=json!({"role":"dev","limits":"src","deliverables":"patch","budget":"1h","verification":"unit",
  "reservation":{"agent":"dev","task":"T-42","owner":"session","paths":["src"],"resources":[],"updatedAt":"2026-11-01T13:20:00Z"}}).to_string();
     let control = DiscoveryControl::default();
@@ -88,4 +94,78 @@ fn competing_confirmations_publish_once_and_preserve_foreign_claims() {
     assert!(!claim.exists());
     assert_eq!(control.read_reservations(&root, &access).unwrap().len(), 1);
     assert!(prepare(Some(&digest)).is_err());
+}
+
+#[test]
+fn parallel_workers_keep_the_winning_claim_on_conflict_or_cancelled_retry() {
+    for (second_path, slots) in [("src/api", 2), ("web", 1), ("web", 2)] {
+        let (_dir, access) = workspace();
+        let root = &access.0;
+        let kit = root.join(".voktty/kit.json");
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&fs::read(&kit).unwrap()).unwrap();
+        config["policies"]["resources"] = json!([{"name":"build","slots":slots}]);
+        fs::write(kit, config.to_string()).unwrap();
+        let control = DiscoveryControl::default();
+        let workers = [
+            ("api", "session-a", "T-1", "src"),
+            ("web", "session-b", "T-2", second_path),
+        ];
+        let prepare = |i: usize, review: Option<&str>| {
+            let (agent, owner, task, path) = workers[i];
+            let input=json!({
+                "role":"dev","limits":path,"deliverables":"patch","budget":"1h","verification":"unit",
+                "reservation":{"agent":agent,"owner":owner,"task":task,"paths":[path],
+                    "resources":["build"],"updatedAt":"2026-11-01T13:20:00Z"}
+            }).to_string();
+            control.prepare_assignment(
+                root,
+                &access,
+                input.as_bytes(),
+                AssignmentIdentity::Registered { agent, owner },
+                review,
+            )
+        };
+        let reviews = [0, 1].map(|i| {
+            let (digest, preview) = prepare(i, None).unwrap();
+            assert_eq!(preview().unwrap().0["build"], 1);
+            digest
+        });
+        let barrier = Barrier::new(2);
+        let run = |i: usize| {
+            barrier.wait();
+            prepare(i, Some(&reviews[i]))
+                .and_then(|(_, publish)| publish())
+                .is_ok()
+        };
+        let winner = std::thread::scope(|s| {
+            let a = s.spawn(|| run(0));
+            let b = s.spawn(|| run(1));
+            let results = [a.join().unwrap(), b.join().unwrap()];
+            assert_ne!(results[0], results[1]);
+            usize::from(results[1])
+        });
+        let loser = 1 - winner;
+        let locks = root.join(".voktty/locks");
+        let saved = control.read_reservations(root, &access).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].reservation.owner, workers[winner].1);
+        assert_eq!(saved[0].resource_slots["build"], 1);
+        if slots == 1 || second_path == "src/api" {
+            assert!(prepare(loser, None).is_err());
+            assert_eq!(control.read_reservations(root, &access).unwrap(), saved);
+        } else {
+            let (digest, preview) = prepare(loser, None).unwrap();
+            assert_eq!(preview().unwrap().0["build"], 2);
+            let (_, cancelled) = prepare(loser, Some(&digest)).unwrap();
+            drop(cancelled);
+            assert_eq!(control.read_reservations(root, &access).unwrap(), saved);
+            let (_, publish) = prepare(loser, Some(&digest)).unwrap();
+            assert_eq!(publish().unwrap().0["build"], 2);
+            let both = control.read_reservations(root, &access).unwrap();
+            assert_eq!(both.len(), 2);
+            assert!(both.contains(&saved[0]));
+        }
+        assert!(!locks.join("claims.lock").exists());
+    }
 }
