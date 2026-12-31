@@ -165,3 +165,28 @@ fn assignments_require_review_and_exclude_competitors() {
     assert!(path.exists());
     assert!(run(&["--preview"]).is_null());
 }
+
+#[test]
+fn receipts_do_not_hide_later_changes() {
+    let dir = fixture();
+    let root = dir.path();
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().to_str().unwrap();
+    let read = || cli(root, &["events", "dev", "--state-dir", path]);
+    let first = read();
+    let batch = first["result"]["batch"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{first}"));
+    assert_eq!(read(), first);
+    fs::write(root.join(".voktty/plans/TRACKING.md"), "updated").unwrap();
+    let ack = |consumer| {
+        cli(
+            root,
+            &["ack", consumer, "--state-dir", path, "--batch", batch],
+        )
+    };
+    assert_eq!(ack("other")["ok"], false);
+    assert_eq!(ack("dev")["ok"], true);
+    assert_eq!(read()["result"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(ack("dev")["ok"], false);
+}

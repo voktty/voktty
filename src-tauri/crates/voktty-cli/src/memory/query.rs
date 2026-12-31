@@ -1,5 +1,7 @@
 #[path = "assignment.rs"]
 mod assignment;
+#[path = "events.rs"]
+mod events;
 #[path = "finish.rs"]
 mod finish;
 use super::*;
@@ -10,6 +12,8 @@ use voktty_workspace_kit::query::select_memory;
 #[derive(Debug, PartialEq)]
 pub(crate) struct Options {
     mode: String,
+    state: Option<PathBuf>,
+    batch: Option<String>,
     review: Option<String>,
     project: PathBuf,
     terms: String,
@@ -40,7 +44,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         let value = match key.as_str() {
             "--archive" | "--preview" => String::new(),
             "--project" | "--plans-dir" | "--section" | "--budget" | "--limit" | "--cursor"
-            | "--accept-review" | "--since" => args
+            | "--state-dir" | "--batch" | "--accept-review" | "--since" => args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
@@ -50,6 +54,23 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         if values.insert(key, value).is_some() {
             return Err(usage_error("duplicate option"));
         }
+    }
+    let state = values.remove("--state-dir").map(PathBuf::from);
+    let batch = values.remove("--batch");
+    if matches!(mode, "events" | "ack") {
+        if state.is_none()
+            || (mode == "ack") != batch.is_some()
+            || terms.len() != 1
+            || values
+                .keys()
+                .any(|k| !matches!(k.as_str(), "--limit" | "--project" | "--plans-dir"))
+        {
+            return Err(usage_error(
+                "expected consumer and --state-dir, plus --batch for ack",
+            ));
+        }
+    } else if state.is_some() || batch.is_some() {
+        return Err(usage_error("unexpected event options"));
     }
     let terms = terms.join(" ");
     let since = values.remove("--since");
@@ -95,6 +116,8 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }
     Ok(MemoryCommand::Query(Options {
         mode: mode.into(),
+        state,
+        batch,
         review,
         terms,
         project: values
@@ -160,7 +183,7 @@ impl MemoryReadAccess for QueryAccess {
 pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     let control = DiscoveryControl::new(Duration::from_secs(12));
     let requested =
-        std::path::absolute(o.project).map_err(|_| map_error(ReadError::Unavailable))?;
+        std::path::absolute(&o.project).map_err(|_| map_error(ReadError::Unavailable))?;
     let execution =
         resolve_local_memory_directory(&requested, &control.read_control().map_err(map_error)?)
             .map_err(map_error)?;
@@ -186,6 +209,15 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     };
     let (docs, config) =
         read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
+    if matches!(o.mode.as_str(), "events" | "ack") {
+        let result = events::page(root, &docs, &o, &control)?;
+        if as_json {
+            println!("{}", json!({"ok":true,"result":result}));
+        } else if !result["batch"].is_null() {
+            println!("{result}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if o.mode == "assignment" {
         let result = assignment::assignment(root, &config, o.review.as_deref())?;
         println!(
