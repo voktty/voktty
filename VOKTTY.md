@@ -534,6 +534,8 @@ The control plane connects orchestrator agents and the bundled CLI (`voktty agen
 
 Team list, status, wait and result queries leave queued messages untouched. Polling does not submit a Harness turn. The board and control queries discard verdicts with invalid timestamps or timestamps before the current task started. Timestamp comparisons use elapsed time across UTC offsets. Remote verdicts still require the native verdict store.
 
+The bus rejects a verdict before delivery if its parent predates the sender's current assignment or a later task for the sender follows that parent in the bus, even when timestamps tie.
+
 #### Security architecture and invariants
 
 Local team registration passes the effective roster name, including any copy suffix, to Desktop alongside the project and session. The optional IPC field `agentName` requires a project and 1 to 128 ASCII letters, digits, underscores or hyphens. A live scoped token cannot change or drop its bound name. Legacy unnamed registrations carry no agent identity. The name grants no write permission.

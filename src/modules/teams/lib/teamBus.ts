@@ -250,9 +250,11 @@ export async function sendMessage(
 
     // 6. Hop calculation and reply_to validation (B4 & R1)
     const busState = await readBus(projectPath);
+    const teamState = await readTeamState(projectPath);
     let hop = 0;
     if (replyTo) {
-      const parentMsg = busState.messages.find((m) => m.id === replyTo);
+      const parentIndex = busState.messages.findIndex((m) => m.id === replyTo);
+      const parentMsg = busState.messages[parentIndex];
       if (!parentMsg) {
         throw new Error(`invalid_params: reply_to message '${replyTo}' not found`);
       }
@@ -279,6 +281,19 @@ export async function sendMessage(
         );
       }
 
+      if (kind === "verdict") {
+        const start = teamState.agents[from]?.currentTaskStartedAt;
+        // Bus order distinguishes tasks assigned in the same millisecond.
+        const superseded = busState.messages.some(
+          (message, index) =>
+            index > parentIndex && message.kind === "task" && message.to === from,
+        );
+        const current = start === undefined ||
+          Date.parse(parentMsg.timestamp) >= Date.parse(start);
+        if (superseded || !current) {
+          throw new Error("invalid_params: verdict refers to a superseded task");
+        }
+      }
       parentMsg.replied = true;
       hop = parentMsg.hop + 1;
     }
@@ -306,7 +321,6 @@ export async function sendMessage(
     };
 
     // 7. Check recipient status in live team state and attempt delivery with safety header (B3)
-    const teamState = await readTeamState(projectPath);
     const targetAgent = teamState.agents[to];
     const targetSessionId = targetAgent?.sessionId;
 

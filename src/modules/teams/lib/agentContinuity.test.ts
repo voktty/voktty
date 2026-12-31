@@ -161,6 +161,41 @@ it("retries a disconnected worker only on explicit resume and preserves the othe
   ).resolves.toMatchObject({ messageId: "reply-42" });
 });
 
+it.each([true, false])(
+  "rejects a late verdict before delivery (same timestamp %s)",
+  async (sameTime) => {
+    const timestamp = "2026-11-01T10:00:00Z";
+    snapshot(timestamp);
+    const task = {
+      from: "author",
+      to: "worker",
+      kind: "task",
+      hop: 0,
+      delivered: true,
+      timestamp,
+    };
+    const messages = sameTime
+      ? [
+          { ...task, id: "old" },
+          { ...task, id: "current" },
+        ]
+      : [{ ...task, id: "old", timestamp: "2026-11-01T09:00:00Z" }];
+    files.set("bus.json", JSON.stringify({ version: 1, messages }));
+    const worker = register("worker-session", "worker");
+    const report = (reply_to: string) =>
+      dispatchAgentMethod(
+        "agent.send",
+        { to: "author", kind: "verdict", text: "done", reply_to },
+        worker,
+      );
+    await expect(report("old")).rejects.toThrow("superseded task");
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+    if (sameTime)
+      await expect(report("current")).resolves.toMatchObject({ ok: true });
+  },
+);
+
 it.each([
   ["2026-11-01T11:00:00+02:00", "2026-11-01T10:00:00Z"],
   ["invalid", "2026-11-01T10:00:00Z"],
