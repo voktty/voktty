@@ -50,8 +50,10 @@ pub(super) fn assignment(
         .map_err(|_| usage_error("cannot read assignment"))?;
     let request: Value =
         serde_json::from_slice(&bytes).map_err(|_| usage_error("expected JSON assignment"))?;
+    let fields = ["role", "limits", "deliverables", "verification", "budget"];
     if bytes.len() > 16384
-        || ["role", "limits", "deliverables", "verification", "budget"]
+        || request.as_object().map(|m| m.len()) != Some(fields.len() + 1)
+        || fields
             .iter()
             .any(|key| !request[key].as_str().is_some_and(|s| !s.trim().is_empty()))
     {
@@ -59,6 +61,9 @@ pub(super) fn assignment(
     }
     let reservation = parse_work_reservation(&request["reservation"].to_string())
         .map_err(|_| usage_error("invalid reservation"))?;
+    if request["reservation"] != serde_json::to_value(&reservation).map_err(|_| unavailable())? {
+        return Err(usage_error("unexpected reservation fields"));
+    }
     let policies: Vec<ResourcePolicy> =
         serde_json::from_value(config["policies"]["resources"].clone())
             .map_err(|_| unavailable())?;
@@ -124,9 +129,12 @@ pub(super) fn assignment(
         )
         .map_err(map_error)?;
     }
-    Ok(
-        json!({"scope":"worktree","branch":branch,"review":digest,"reserved":review.is_some(),"assignment":request,"lock":name,"slots":candidate.resource_slots,"activeReservations":existing.len(),"resources":policies}),
-    )
+    Ok(json!({
+        "scope":"worktree", "ownerSource":"declared", "branch":branch,
+        "review":digest, "reserved":review.is_some(), "assignment":request,
+        "lock":name, "slots":candidate.resource_slots,
+        "activeReservations":existing.len(), "resources":policies
+    }))
 }
 
 struct ReservationAccess<'a>(&'a Path);

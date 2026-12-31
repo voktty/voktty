@@ -195,16 +195,24 @@ fn publishes_once_after_review() {
 fn assignments_require_review_and_exclude_competitors() {
     use std::io::Write;
     let dir = fixture();
-    let run = |options: &[&str]| {
+    let data = json!({
+        "role":"dev", "limits":"src only", "deliverables":"patch",
+        "budget":"1h", "verification":"unit",
+        "reservation":{
+            "agent":"dev", "task":"T-42", "owner":"dev-1", "paths":["src"],
+            "resources":[], "updatedAt":"2026-11-01T13:20:00Z"
+        }
+    });
+    let submit = |options: &[&str], data: &Value| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_voktty-cli"))
             .current_dir(dir.path())
             .args(["memory", "assignment", "--json"])
             .args(options)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        let data = json!({"role":"dev","limits":"src only","deliverables":"patch","budget":"1h","verification":"unit","reservation":{"agent":"dev","task":"T-42","owner":"dev-1","paths":["src"],"resources":[],"updatedAt":"2026-11-01T13:20:00Z"}});
         child
             .stdin
             .take()
@@ -212,21 +220,37 @@ fn assignments_require_review_and_exclude_competitors() {
             .write_all(data.to_string().as_bytes())
             .unwrap();
         let output = child.wait_with_output().unwrap();
-        serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default()
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("private-fixture"));
+        if !output.status.success() {
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            return Value::Null;
+        }
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
+    let run = |args: &[&str]| submit(args, &data);
     let preview = run(&["--preview"]);
+    assert_eq!(preview["result"]["ownerSource"], "declared");
+    let accept = [
+        "--accept-review",
+        preview["result"]["review"].as_str().unwrap(),
+    ];
+    for pointer in ["", "/reservation"] {
+        let mut forged = data.clone();
+        let fields = forged.pointer_mut(pointer).unwrap();
+        fields["agentToken"] = json!("private-fixture");
+        fields["ownerSource"] = json!("authenticated");
+        assert!(submit(&["--preview"], &forged).is_null());
+        assert!(submit(&accept, &forged).is_null());
+    }
     let path = dir
         .path()
         .join(".voktty/locks")
         .join(preview["result"]["lock"].as_str().unwrap());
     assert!(!path.exists());
-    assert_eq!(
-        run(&[
-            "--accept-review",
-            preview["result"]["review"].as_str().unwrap()
-        ])["result"]["reserved"],
-        true
-    );
+    let applied = run(&accept);
+    assert_eq!(applied["result"]["reserved"], true);
+    assert_eq!(applied["result"]["ownerSource"], "declared");
     assert!(path.exists());
     let summary = cli(dir.path(), &["brief", "--agent", "dev"]);
     assert_eq!(summary["result"]["worktree"]["assignment"]["task"], "T-42");

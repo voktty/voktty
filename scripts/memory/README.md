@@ -101,6 +101,10 @@ Example assignment
 ```
 
 Save the assignment output for the recipient. Only the reservation and slots are persisted.
+The standalone command accepts exactly the fields shown above. Both preview and
+confirmation report `ownerSource: "declared"`. The owner and agent labels come from
+the input, even inside a team session. They provide no authenticated identity or
+authority to transfer a reservation. Omit credentials and session tokens.
 The claims guard coordinates one worktree. Independent hosts and worktrees have separate
 locks. The CLI cannot observe free RAM for a resource with `minFreeMemGb` and rejects
 that assignment. Use a unique owner per session. A handoff does not release or transfer a lock.
