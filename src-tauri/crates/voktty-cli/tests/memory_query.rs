@@ -192,6 +192,81 @@ fn publishes_once_after_review() {
 }
 
 #[test]
+fn team_assignment_requires_desktop_and_never_writes_locally() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    let dir = fixture();
+    let input = json!({
+        "role":"dev","limits":"src","deliverables":"patch","budget":"1h","verification":"unit",
+        "reservation":{"agent":"dev","task":"T-42","owner":"session","paths":["src"],
+            "resources":[],"updatedAt":"2026-11-01T13:20:00Z"}
+    });
+    let submit = |address: Option<String>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_voktty-cli"));
+        command
+            .current_dir(dir.path())
+            .args(["memory", "assignment", "--preview", "--json"])
+            .env("VOKTTY_AGENT_TOKEN", "a".repeat(32))
+            .env("VOKTTY_SESSION_ID", "session")
+            .env("VOKTTY_CONTROL_TOKEN", "b".repeat(64))
+            .env_remove("VOKTTY_CONTROL_ADDR");
+        if let Some(address) = address {
+            command.env("VOKTTY_CONTROL_ADDR", address);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    assert!(!submit(None).status.success());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    listener.set_nonblocking(true).unwrap();
+    std::thread::scope(|s| {
+        let pending = s.spawn(|| submit(Some(address)));
+        let start = std::time::Instant::now();
+        let mut stream = loop {
+            if let Ok((stream, _)) = listener.accept() {
+                break stream;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "memory.assignment");
+        assert_eq!(request["caller"]["session_id"], "session");
+        assert_eq!(request["params"]["input"], input.to_string());
+        let response = json!({"protocol":1,"id":request["id"],"ok":true,"result":{
+            "review":"c".repeat(64),"reserved":false,"slots":{}
+        }});
+        writeln!(stream, "{response}").unwrap();
+        let output = pending.join().unwrap();
+        assert!(output.status.success());
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["result"]["ownerSource"], "registered");
+        assert!(!dir.path().join(".voktty/locks/claims.lock").exists());
+    });
+}
+
+#[test]
 fn assignments_require_review_and_exclude_competitors() {
     use std::io::Write;
     let dir = fixture();

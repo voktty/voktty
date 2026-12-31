@@ -37,6 +37,59 @@ fn validate_locks(root: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
+fn registered_assignment(
+    root: &Path,
+    bytes: &[u8],
+    review: Option<&str>,
+) -> Result<Value, CliError> {
+    use voktty_control_protocol::{
+        AssignmentReceipt, AssignmentRequest, ControlRequest, METHOD_MEMORY_ASSIGNMENT,
+        PROTOCOL_VERSION,
+    };
+    let caller = crate::current_caller_context();
+    if caller.session_id.is_none()
+        || caller.agent_token.is_none()
+        || std::env::var_os("VOKTTY_CONTROL_ADDR").is_none()
+        || std::env::var_os("VOKTTY_CONTROL_TOKEN").is_none()
+    {
+        return Err(usage_error("assignment requires a live local team session"));
+    }
+    let endpoint = crate::load_endpoint()?;
+    let params = AssignmentRequest {
+        project: root.to_str().ok_or_else(unavailable)?.into(),
+        input: std::str::from_utf8(bytes)
+            .map_err(|_| unavailable())?
+            .into(),
+        review: review.map(str::to_owned),
+    };
+    let request = ControlRequest {
+        protocol: PROTOCOL_VERSION,
+        id: crate::request_id(),
+        token: endpoint.token,
+        method: METHOD_MEMORY_ASSIGNMENT.into(),
+        params: json!(params),
+        caller,
+    };
+    let response = crate::send_request(&endpoint.address, &request)?;
+    if !response.ok {
+        return Err(usage_error("assignment unavailable or team review expired"));
+    }
+    let receipt: AssignmentReceipt =
+        serde_json::from_value(response.result.unwrap_or_default()).map_err(|_| unavailable())?;
+    if receipt.review.len() != 64
+        || !receipt.review.bytes().all(|b| b.is_ascii_hexdigit())
+        || receipt.reserved != review.is_some()
+        || review.is_some_and(|id| id != receipt.review)
+    {
+        return Err(unavailable());
+    }
+    let assignment: Value = serde_json::from_slice(bytes).map_err(|_| unavailable())?;
+    Ok(
+        json!({"scope":"worktree","ownerSource":"registered","assignment":assignment,
+        "review":receipt.review,"reserved":receipt.reserved,"slots":receipt.slots}),
+    )
+}
+
 pub(super) fn assignment(
     root: &Path,
     access: &QueryAccess,
@@ -51,6 +104,9 @@ pub(super) fn assignment(
         .map_err(|_| usage_error("cannot read assignment"))?;
     let assignment =
         Assignment::parse(&bytes, config, AssignmentIdentity::Declared).map_err(usage_error)?;
+    if std::env::var_os("VOKTTY_AGENT_TOKEN").is_some() {
+        return registered_assignment(root, &bytes, review);
+    }
     validate_locks(root)?;
     let name = format!(
         "task-{}.lock",

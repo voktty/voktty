@@ -101,10 +101,18 @@ Example assignment
 ```
 
 Save the assignment output for the recipient. Only the reservation and slots are persisted.
-The standalone command accepts exactly the fields shown above. Both preview and
-confirmation report `ownerSource: "declared"`. The owner and agent labels come from
-the input, even inside a team session. They provide no authenticated identity or
-authority to transfer a reservation. Omit credentials and session tokens.
+The standalone command accepts exactly the fields shown above. Without an agent
+token, preview and confirmation report `ownerSource: "declared"`. These labels
+provide no authenticated identity or authority to transfer a reservation.
+
+In a local team session on Linux or macOS, use the registered agent name (including
+any copy suffix) and the session ID as the owner. Keep credentials and tokens out
+of the input. Desktop checks both labels against the live registration and returns
+`ownerSource: "registered"`. Pass the preview's `review` value to `--accept-review`
+with the same input within two minutes. Each confirmation consumes its receipt.
+An unavailable or incompatible Desktop rejects the request. The CLI never retries
+a team request as a standalone write.
+
 The claims guard coordinates one worktree. Independent hosts and worktrees have separate
 locks. The CLI cannot observe free RAM for a resource with `minFreeMemGb` and rejects
 that assignment. Use a unique owner per session. A handoff does not release or transfer a lock.

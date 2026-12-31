@@ -7,8 +7,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voktty_control_protocol::{CallerContext, HandoffAction, HandoffReceipt, HandoffRequest};
-use voktty_memory_local::coordination::AutoClaimsGuard;
-use voktty_workspace_kit::assignment::{Assignment, AssignmentIdentity};
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "assignment.rs"]
+pub(super) mod assignment;
 
 const LIFETIME: Duration = Duration::from_secs(600);
 
@@ -30,6 +32,8 @@ struct Offer {
 #[derive(Default)]
 pub(super) struct Registry {
     sessions: HashMap<String, Arc<Registration>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    reviews: HashMap<String, assignment::Review>,
     offers: HashMap<String, Offer>,
 }
 
@@ -90,6 +94,8 @@ impl Registry {
 
     pub(super) fn revoke(&mut self, session: &str) {
         self.sessions.remove(session);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        self.reviews.remove(session);
         self.offers
             .retain(|owner, offer| owner != session && offer.successor != session);
     }
@@ -169,56 +175,6 @@ impl Registry {
     }
 }
 
-impl ControlState {
-    /// The caller owns workspace authorization and review checks. Only the final
-    /// publication runs under the registry mutex, never the wait for K5.
-    pub fn with_registered_assignment<'a, T, Publish>(
-        &self,
-        caller: &CallerContext,
-        project: &'a str,
-        input: &[u8],
-        config: &serde_json::Value,
-        prepare: impl FnOnce(Assignment) -> Option<(AutoClaimsGuard<'a>, Publish)>,
-    ) -> Option<T>
-    where
-        Publish: FnOnce() -> T,
-    {
-        let session = caller.session_id.as_deref()?;
-        let token = caller.agent_token.as_deref()?;
-        let (instance, agent) = {
-            let registry = self.0.agent_tokens.lock().ok()?;
-            let registration = registry.sessions.get(session)?;
-            if self.0.shutting_down.load(Ordering::Acquire)
-                || registration.project.as_deref() != Some(project)
-                || !constant_time_eq(registration.token.as_bytes(), token.as_bytes())
-            {
-                return None;
-            }
-            (
-                Arc::downgrade(registration),
-                registration.agent_name.clone()?,
-            )
-        };
-        let assignment = Assignment::parse(
-            input,
-            config,
-            AssignmentIdentity::Registered {
-                agent: &agent,
-                owner: session,
-            },
-        )
-        .ok()?;
-        let (_guard, publish) = prepare(assignment)?;
-        let registry = self.0.agent_tokens.lock().ok()?;
-        if self.0.shutting_down.load(Ordering::Acquire)
-            || !Arc::ptr_eq(registry.sessions.get(session)?, &instance.upgrade()?)
-        {
-            return None;
-        }
-        Some(publish())
-    }
-}
-
 pub(super) fn route(request: ControlRequest, state: &ControlState) -> ControlResponse {
     let result = serde_json::from_value(request.params)
         .ok()
@@ -254,54 +210,6 @@ mod tests {
             head: "e".repeat(40),
             action,
         }
-    }
-
-    #[test]
-    fn assignment_rechecks_registration_under_claims_guard() {
-        let state = ControlState::default();
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let project = root.to_str().unwrap();
-        let register = || {
-            assert!(state.0.agent_tokens.lock().unwrap().register_agent(
-                "session-2".into(),
-                "b".repeat(32),
-                Some(project.into()),
-                Some("dev-2".into())
-            ))
-        };
-        register();
-        let input = serde_json::json!({
-            "role":"dev","limits":"src","deliverables":"patch","budget":"1h","verification":"unit",
-            "reservation":{"agent":"dev-2","task":"T-42","owner":"session-2","paths":["src"],
-                "resources":[],"updatedAt":"2026-11-01T13:20:00Z"}
-        })
-        .to_string();
-        let config = serde_json::json!({"policies":{"resources":[]}});
-        let run = |digit, replace| {
-            state.with_registered_assignment(
-                &caller("session-2", digit),
-                project,
-                input.as_bytes(),
-                &config,
-                |assignment| {
-                    let blocker = AutoClaimsGuard::acquire(root, "other", None).unwrap();
-                    if replace {
-                        register();
-                    }
-                    blocker.release().unwrap();
-                    let guard = AutoClaimsGuard::acquire(root, "writer", None).unwrap();
-                    let plan = assignment.prepare(&mut []).unwrap();
-                    Some((guard, move || {
-                        assert!(AutoClaimsGuard::acquire(root, "other", None).is_err());
-                        plan.candidate.reservation.task
-                    }))
-                },
-            )
-        };
-        assert_eq!(run("a", false), None);
-        assert_eq!(run("b", true), None);
-        assert_eq!(run("b", false).as_deref(), Some("T-42"));
     }
 
     #[test]

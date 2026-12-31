@@ -28,6 +28,7 @@ pub const METHOD_AGENT_RESULT: &str = "agent.result";
 pub const METHOD_AGENT_STOP: &str = "agent.stop";
 pub const METHOD_AGENT_CLOSE: &str = "agent.close";
 pub const METHOD_MEMORY_HANDOFF: &str = "memory.handoff";
+pub const METHOD_MEMORY_ASSIGNMENT: &str = "memory.assignment";
 pub const SERVER_RESPONSE_ID: &str = "server";
 pub const METHODS: &[&str] = &[
     METHOD_PING,
@@ -55,7 +56,25 @@ pub const METHODS: &[&str] = &[
     METHOD_AGENT_STOP,
     METHOD_AGENT_CLOSE,
     METHOD_MEMORY_HANDOFF,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    METHOD_MEMORY_ASSIGNMENT,
 ];
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssignmentRequest {
+    pub project: String,
+    pub input: String,
+    pub review: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssignmentReceipt {
+    pub review: String,
+    pub reserved: bool,
+    pub slots: std::collections::BTreeMap<String, u32>,
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

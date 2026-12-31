@@ -6,6 +6,8 @@ use voktty_workspace_kit::{
     ClaimsGuard,
 };
 
+type AssignmentResult = Result<BTreeMap<String, u32>, ReadError>;
+
 impl crate::DiscoveryControl {
     /// Confirmation retains the claims lock until the caller either publishes
     /// under its live session registry or discards the prepared operation.
@@ -16,7 +18,7 @@ impl crate::DiscoveryControl {
         input: &[u8],
         identity: AssignmentIdentity<'_>,
         review: Option<&str>,
-    ) -> Result<(String, impl FnOnce() -> Result<(), ReadError> + 'a), ReadError> {
+    ) -> Result<(String, impl FnOnce() -> AssignmentResult + 'a), ReadError> {
         if !root.is_absolute() || root.parent().is_none() || !access.allows_workspace_root(root) {
             return Err(ReadError::Denied);
         }
@@ -122,7 +124,7 @@ impl crate::DiscoveryControl {
                     .locks
                     .create_text(&locks, &name, &payload, access, access, &phase)?;
             }
-            Ok(())
+            Ok(plan.candidate.resource_slots)
         }))
     }
 }

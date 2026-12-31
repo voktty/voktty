@@ -379,6 +379,13 @@ fn route_request(
 
     match request.method.as_str() {
         voktty_control_protocol::METHOD_MEMORY_HANDOFF => handoff::route(request, state),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        voktty_control_protocol::METHOD_MEMORY_ASSIGNMENT => {
+            match app.try_state::<workspace::WorkspaceRegistry>() {
+                Some(registry) => handoff::assignment::route(request, state, &registry),
+                None => ControlResponse::failure(request.id, "forbidden", "Workspace unavailable"),
+            }
+        }
         METHOD_PING => ControlResponse::success(
             request.id,
             json!({
