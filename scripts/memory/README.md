@@ -258,6 +258,27 @@ The engine and SSH tests simulate transports. The Python check uses a mock
 Desktop control endpoint for offers. These checks do not exercise a graphical
 session, a live SSH host or a real provider.
 
+## Checking a Desktop restart on Linux
+
+Run this opt-in check as an unprivileged user in a disposable graphical
+session with a private D-Bus session and a free loopback port 5173. Stop the
+development server first. Use a separate network namespace on shared hosts.
+
+```sh
+(cd src-tauri && cargo build --locked -p voktty --bin voktty -p voktty-cli --bin voktty-cli)
+xvfb-run -a dbus-run-session -- node scripts/memory/check-desktop-observation.mjs
+```
+
+The check serves a temporary test view from memory on the Desktop development
+origin. The view mounts the React control bridge, registers two synthetic local
+sessions and signals compaction. The fixture passes its disposable reader token
+to the runner over loopback. The CLI uses the actual Desktop control endpoint.
+The runner stops Desktop with an outstanding batch, starts a second process
+with the same temporary profile, and checks history pagination, rejection of
+the old batch, acknowledgement and an empty subsequent poll. It removes the
+temporary project and profile on exit. This exercises the graphical runtime
+without opening a provider session or testing the full Memory panel.
+
 ## Reproducing measurements
 
 ```sh

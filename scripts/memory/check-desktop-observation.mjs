@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { build } from "vite";
+
+const root = resolve(import.meta.dirname, "../..");
+const desktop = join(root, "src-tauri/target/debug/voktty");
+const cli = desktop + "-cli";
+const execute = promisify(execFile);
+const origin = "http://127.0.0.1:5173";
+const bundle = await build({
+  configFile: false,
+  publicDir: false,
+  envFile: false,
+  logLevel: "error",
+  resolve: { alias: { "@": join(root, "src") } },
+  build: {
+    write: false,
+    target: "es2022",
+    rollupOptions: {
+      input: join(import.meta.dirname, "desktop-observation.js"),
+      output: { entryFileNames: "main.js" },
+    },
+  },
+});
+const chunks = new Map(
+  bundle.output
+    .filter((item) => item.type === "chunk")
+    .map((item) => ["/" + item.fileName, item.code]),
+);
+const home = await mkdtemp(join(tmpdir(), "voktty-observation-"));
+const project = join(home, "project");
+const state = join(home, "private");
+const env = {
+  PATH: process.env.PATH,
+  DISPLAY: process.env.DISPLAY,
+  XAUTHORITY: process.env.XAUTHORITY,
+  DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+  LANG: "C.UTF-8",
+  HOME: home,
+  XDG_CONFIG_HOME: join(home, "config"),
+  XDG_DATA_HOME: join(home, "data"),
+  XDG_CACHE_HOME: join(home, "cache"),
+  XDG_RUNTIME_DIR: home,
+  WEBKIT_DISABLE_DMABUF_RENDERER: "1",
+};
+
+let registration;
+const server = createServer((req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.headers.host !== "127.0.0.1:5173") return res.writeHead(403).end();
+  if (req.method === "GET") {
+    if (req.url === "/") {
+      res.setHeader("Content-Type", "text/html");
+      return res.end(
+        '<div id="root"></div><script type="module" src="/main.js"></script>',
+      );
+    }
+    if (req.url === "/project") return res.end(project);
+    if (chunks.has(req.url)) {
+      res.setHeader("Content-Type", "text/javascript");
+      return res.end(chunks.get(req.url));
+    }
+  }
+  if (req.method === "POST" && req.headers.origin === origin && registration) {
+    const current = registration;
+    if (req.url === "/failed") {
+      current.reject(new Error("Desktop registration failed"));
+      return res.end();
+    }
+    if (req.url === "/ready" && req.headers["content-length"] === "32") {
+      let token = "";
+      req.setEncoding("utf8").on("data", (part) => {
+        token += part;
+      });
+      req.on("end", () => {
+        if (/^[a-f0-9]{32}$/.test(token)) current.resolve(token);
+        res.end();
+      });
+      return;
+    }
+  }
+  res.writeHead(404).end();
+});
+
+async function check(previous) {
+  registration = Promise.withResolvers();
+  const child = spawn(desktop, [project], {
+    cwd: project,
+    env,
+    stdio: "ignore",
+  });
+  const exited = once(child, "exit");
+  const timer = setTimeout(
+    () => registration.reject(new Error("Desktop startup timeout")),
+    45000,
+  );
+  try {
+    const token = await Promise.race([
+      registration.promise,
+      exited.then(() => {
+        throw new Error("Desktop exited before registration");
+      }),
+    ]);
+    const descriptor = join(env.XDG_CACHE_HOME, "voktty/control.json");
+    const endpoint = JSON.parse(await readFile(descriptor, "utf8"));
+    assert.equal(endpoint.pid, child.pid);
+    async function poll(batch, ...args) {
+      const { stdout } = await execute(
+        cli,
+        [
+          "memory",
+          batch ? "ack" : "events",
+          "reviewer",
+          "--compaction-of",
+          "worker",
+          "--state-dir",
+          state,
+          "--json",
+          ...(batch ? ["--batch", batch] : []),
+          ...args,
+        ],
+        {
+          cwd: project,
+          timeout: 12000,
+          env: {
+            ...env,
+            VOKTTY_AGENT_TOKEN: token,
+            VOKTTY_SESSION_ID: "reader",
+            VOKTTY_CONTROL_ADDR: endpoint.address,
+            VOKTTY_CONTROL_TOKEN: endpoint.token,
+          },
+        },
+      );
+      return JSON.parse(stdout).result;
+    }
+    // The control listener becomes ready independently of team registration.
+    let history;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        history = await poll(null, "--history");
+        break;
+      } catch (error) {
+        if (attempt === 5 || error.killed) throw error;
+        await delay(200 * (attempt + 1));
+      }
+    }
+    if (previous) {
+      assert.equal(history.items[0].id, previous.items[0].id);
+      await assert.rejects(
+        poll(previous.batch),
+        (error) => JSON.parse(error.stderr).error.code === "memory_changed",
+      );
+    } else {
+      assert.equal(history.retained, 0);
+    }
+    const page = await poll();
+    assert.ok(page.batch);
+    assert.equal(page.items.length, 1);
+    assert.equal(page.items[0].kind, "compaction");
+    assert.deepEqual(await poll(), page);
+    if (previous) {
+      assert.notEqual(page.batch, previous.batch);
+      const latest = await poll(null, "--history", "--limit", "1");
+      assert.equal(latest.retained, 2);
+      assert.equal(latest.items[0].id, page.items[0].id);
+      const older = await poll(null, "--history", "--cursor", latest.cursor);
+      assert.equal(older.items[0].id, previous.items[0].id);
+      assert.equal((await poll(page.batch)).acknowledged, true);
+      assert.deepEqual((await poll()).items, []);
+    }
+    return page;
+  } finally {
+    clearTimeout(timer);
+    registration = null;
+    child.kill();
+    const force = setTimeout(() => child.kill("SIGKILL"), 5000);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(force);
+    }
+  }
+}
+
+try {
+  await mkdir(project);
+  await mkdir(state, { mode: 0o700 });
+  await execute(cli, ["memory", "init"], { cwd: project, env, timeout: 12000 });
+  server.listen(5173, "127.0.0.1");
+  await once(server, "listening");
+  await check(await check());
+  console.log(
+    "Desktop restart, private history and acknowledgement checks passed",
+  );
+} finally {
+  server.close();
+  server.closeAllConnections();
+  await rm(home, { recursive: true, force: true });
+}
