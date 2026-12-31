@@ -129,5 +129,6 @@ file size limit interrupts a child process writing an acknowledgement. The origi
 batch must remain available. Temporary files stay inside the disposable fixture.
 
 The benchmark creates disposable installations and compares 12 synthetic retrieval cases at
-three sizes. It measures response bytes and retrieval time. It does not measure provider
+three sizes. It checks repeatability and exact wrapper parity, compares project file
+hashes and modification times, and measures response bytes and retrieval time. It does not measure provider
 tokens, cache hits, end-to-end agent accuracy or mandatory startup instructions.
