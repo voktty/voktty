@@ -40,6 +40,39 @@ describe("TeamBoard", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows inherited adapters, an unspecified model and roster-wide bans", async () => {
+    const roster: AgentRoster = {
+      version: 1,
+      defaults: { runtime: { adapter: "codex" } },
+      forbiddenModels: ["blocked-*"],
+      agents: [
+        { name: "worker", role: "roles/dev.md", start: "on-demand" },
+        {
+          name: "reviewer",
+          role: "roles/review.md",
+          start: "on-demand",
+          runtime: { adapter: "opencode", model: "Blocked-test" },
+        },
+      ],
+    };
+    vi.spyOn(teamFs, "readRoster").mockResolvedValue({ roster });
+    vi.spyOn(teamFs, "readTeamState").mockResolvedValue({
+      version: 1, updatedAt: "", agents: {}, $schema: "urn:voktty:team-state:1",
+    });
+    vi.spyOn(teamFs, "readGenericApprovals").mockResolvedValue({});
+    vi.spyOn(teamHosts, "readTeamHosts").mockResolvedValue({
+      version: 1, updatedAt: "", hosts: {}, $schema: "urn:voktty:team-hosts:1",
+    });
+    await act(async () => {
+      root.render(<TeamBoard projectPath="/repo" />);
+    });
+    expect(node.textContent).toContain("codex");
+    expect(node.textContent).toContain("opencode");
+    expect(node.textContent).toContain("common.default");
+    expect(node.textContent).not.toContain("claude-3-7-sonnet");
+    expect(node.textContent).toContain("teams.forbiddenModel: Blocked-test");
+  });
+
   it("displays hostUnconfigured badge and link host button for unconfigured SSH host", async () => {
     const roster: AgentRoster = {
       version: 1,

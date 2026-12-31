@@ -1,3 +1,5 @@
+import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
+import { isModelForbidden } from "@/modules/teams/lib/rosterValidation";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   BookOpen01Icon,
@@ -58,33 +60,6 @@ export type TeamBoardProps = {
 };
 
 const MAX_TEAM_AGENTS = 6;
-
-function resolveAgentModel(
-  agent: AgentDefinition,
-  roster: AgentRoster,
-): string {
-  return (
-    agent.runtime?.model ??
-    roster.defaults?.runtime?.model ??
-    "claude-3-7-sonnet"
-  );
-}
-
-function resolveAgentAdapter(
-  agent: AgentDefinition,
-  roster: AgentRoster,
-): string {
-  return (
-    agent.runtime?.adapter ?? roster.defaults?.runtime?.adapter ?? "claude"
-  );
-}
-
-function isModelForbidden(model: string, roster: AgentRoster): boolean {
-  const forbidden = roster.policies?.forbiddenModels || [];
-  return forbidden.some((f: string) =>
-    model.toLowerCase().includes(f.toLowerCase()),
-  );
-}
 
 export function TeamBoard({
   projectPath,
@@ -188,7 +163,7 @@ export function TeamBoard({
       sessionId?: string;
     } => {
       const model = resolveAgentModel(agent, roster);
-      const isForbidden = isModelForbidden(model, roster);
+      const isForbidden = isModelForbidden(model ?? "", roster);
 
       const agentSaved = state?.agents[agent.name];
       const sessionId = agentSaved?.sessionId;
@@ -462,8 +437,8 @@ export function TeamBoard({
               teamState,
               teamHosts,
             );
-            const model = resolveAgentModel(agent, roster);
-            const adapter = resolveAgentAdapter(agent, roster);
+            const model = resolveAgentModel(agent, roster) ?? t("common.default");
+            const adapter = rosterAdapter(agent, roster);
             const effort =
               agent.runtime?.effort ?? roster.defaults?.runtime?.effort;
             const isGeneric = adapter === "generic";

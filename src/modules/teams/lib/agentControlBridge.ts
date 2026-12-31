@@ -1,3 +1,4 @@
+import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
 import {
   getHarnessSessionSnapshot,
   interruptHarnessSession,
@@ -140,9 +141,8 @@ export async function dispatchAgentMethod(
         allAgentEntries.push({
           name: agentDef.name,
           role: agentDef.role,
-          adapter: agentDef.runtime?.adapter ?? "claude-code",
-          defaultModel:
-            agentDef.runtime?.model || roster?.defaults?.runtime?.model,
+          adapter: rosterAdapter(agentDef, roster),
+          defaultModel: resolveAgentModel(agentDef, roster),
           effort: agentDef.runtime?.effort ?? roster?.defaults?.runtime?.effort,
           host: agentDef.host ?? roster?.defaults?.host ?? "local",
           def: agentDef,
@@ -160,9 +160,8 @@ export async function dispatchAgentMethod(
             allAgentEntries.push({
               name: stateName,
               role: baseDef.role,
-              adapter: baseDef.runtime?.adapter ?? "claude-code",
-              defaultModel:
-                baseDef.runtime?.model || roster?.defaults?.runtime?.model,
+              adapter: rosterAdapter(baseDef, roster),
+              defaultModel: resolveAgentModel(baseDef, roster),
               effort:
                 baseDef.runtime?.effort ?? roster?.defaults?.runtime?.effort,
               host:
@@ -271,11 +270,8 @@ export async function dispatchAgentMethod(
       // Check forbidden models policy using unified validator (B5)
       const requestedModel =
         typeof params.model === "string" ? params.model : undefined;
-      const model =
-        requestedModel ??
-        agentDef.runtime?.model ??
-        roster.defaults?.runtime?.model;
-      if (model && isModelForbidden(model, roster.policies?.forbiddenModels)) {
+      const model = resolveAgentModel(agentDef, roster, requestedModel);
+      if (model && isModelForbidden(model, roster)) {
         throw new AgentControlError(
           "forbidden_model",
           `Model '${model}' is forbidden by team policy`,

@@ -1,3 +1,5 @@
+import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
+export { resolveAgentModel } from "@/modules/teams/lib/agentRuntime";
 import type {
   AgentDefinition,
   AgentRoster,
@@ -183,8 +185,7 @@ export function resolveAgentAdapter(
   agent: AgentDefinition,
   roster: AgentRoster,
 ): HarnessId {
-  const adapter =
-    agent.runtime?.adapter ?? roster.defaults?.runtime?.adapter ?? "claude-code";
+  const adapter = rosterAdapter(agent, roster);
   // Map kit adapter names to HarnessId
   if (adapter === "claude-code" || adapter === "claude") return "claude";
   if (adapter === "antigravity" || adapter === "gemini") return "gemini";
@@ -337,19 +338,6 @@ export function resolveAgentEffortWithSource(
   return { effort: undefined, source: "none" };
 }
 
-export function resolveAgentModel(
-  agent: AgentDefinition,
-  roster: AgentRoster,
-  overrideModel?: string,
-): string | undefined {
-  return (
-    overrideModel ||
-    agent.runtime?.model ||
-    roster.defaults?.runtime?.model ||
-    undefined
-  );
-}
-
 export function resolveAgentSupervised(
   agent: AgentDefinition,
   _roster: AgentRoster,
@@ -434,7 +422,7 @@ export async function openAgent(
     }
 
     const model = resolveAgentModel(agentDef, roster, params.model);
-    if (model && isModelForbidden(model, roster.policies?.forbiddenModels)) {
+    if (model && isModelForbidden(model, roster)) {
       return {
         ok: false,
         agent: effectiveAgentName,
@@ -446,10 +434,7 @@ export async function openAgent(
       };
     }
 
-    const rawAdapter =
-      agentDef.runtime?.adapter ??
-      roster.defaults?.runtime?.adapter ??
-      "claude-code";
+    const rawAdapter = rosterAdapter(agentDef, roster);
 
     if (rawAdapter === "generic") {
       const command = agentDef.runtime?.command;

@@ -228,8 +228,9 @@ describe("agentControlBridge", () => {
             runtime: { adapter: "claude-code", model: "claude-3-7-sonnet" },
           },
         ],
+        forbiddenModels: ["FORBIDDEN-ai"],
         policies: {
-          forbiddenModels: ["gpt-4*", "FORBIDDEN-ai"],
+          forbiddenModels: ["gpt-4*"],
         },
       },
     });
@@ -502,12 +503,12 @@ describe("agentControlBridge", () => {
     vi.mocked(readRoster).mockResolvedValue({
       roster: {
         version: 1,
+        defaults: { runtime: { adapter: "codex" } },
         agents: [
           {
             name: "codex-worker",
             role: "roles/developer.md",
             start: "on-demand",
-            runtime: { adapter: "codex" }, // No model specified!
           },
         ],
       },
@@ -519,6 +520,7 @@ describe("agentControlBridge", () => {
       updatedAt: "",
       agents: {
         "codex-worker": { status: "unopened" },
+        "codex-worker-2": { status: "idle", sessionId: "copy" },
       },
     });
 
@@ -529,6 +531,10 @@ describe("agentControlBridge", () => {
     );
 
     const worker = res.agents.find((a: any) => a.name === "codex-worker");
+    expect(res.agents.map((entry: { adapter: string }) => entry.adapter)).toEqual([
+      "codex",
+      "codex",
+    ]);
     expect(worker.model).toBe("default");
     expect(worker.model).not.toBe("claude-3-7-sonnet");
   });
