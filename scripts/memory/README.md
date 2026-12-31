@@ -258,6 +258,25 @@ The engine and SSH tests simulate transports. The Python check uses a mock
 Desktop control endpoint for offers. These checks do not exercise a graphical
 session, a live SSH host or a real provider.
 
+## Checking project memory over OpenSSH
+
+On Linux x86_64 with OpenSSH client and server, iproute2 and util-linux,
+run the following from the repository root in a trusted checkout. The runner
+needs root to create private mount, PID and network namespaces.
+
+```sh
+(cd src-tauri && cargo build --locked -p voktty-remote)
+sudo bash scripts/memory/check-ssh.sh
+```
+
+Only loopback is available. The runner pins a temporary host key, uses
+public-key authentication and runs Node and the helper as UID 65534.
+It checks capability negotiation, project creation, document contents,
+rejection of a different root and an unsupported history operation, then
+reads the bound context. The client and server share a temporary project.
+This tests the helper protocol independently of Desktop connection setup.
+The release test runs the same requests directly against the bundled helper.
+
 ## Checking a Desktop restart on Linux
 
 Run this opt-in check as an unprivileged user in a disposable graphical

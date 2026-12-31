@@ -9,17 +9,21 @@ import { fileURLToPath } from "node:url";
 
 const helperPath = fileURLToPath(new URL("../../src-tauri/resources/remote/linux-x86_64/voktty-remote", import.meta.url));
 
-test("the shipped SSH helper creates project files and supplies project-only context", {
+const sshFixture = process.env.VOKTTY_MEMORY_SSH_FIXTURE;
+test(sshFixture ? "SSH reads project documents and refuses local history" :
+  "the shipped SSH helper creates project files and supplies project-only context", {
   skip: process.platform !== "linux" || process.arch !== "x64",
   timeout: 30_000,
 }, async () => {
-  const owned = fs.mkdtempSync(path.join(os.tmpdir(), "voktty-helper-contract-"));
+  const owned = fs.mkdtempSync(path.join(sshFixture ? "/tmp" : os.tmpdir(), "voktty-helper-contract-"));
   const project = fs.mkdtempSync("/dev/shm/voktty-helper-project-");
   const helper = path.join(owned, "helper");
   const privateData = path.join(owned, "private");
-  fs.copyFileSync(helperPath, helper);
+  fs.copyFileSync(sshFixture ? path.resolve("src-tauri/target/debug/voktty-remote") : helperPath, helper);
   fs.chmodSync(helper, 0o700);
-  const child = spawn(helper, ["--stdio"], {
+  const child = spawn(sshFixture ? "ssh" : helper, sshFixture
+    ? ["-F", sshFixture, "127.0.0.1", `XDG_DATA_HOME='${privateData}' '${helper}' --stdio`]
+    : ["--stdio"], {
     env: { ...process.env, XDG_DATA_HOME: privateData },
     stdio: ["pipe", "pipe", "ignore"],
   });
@@ -55,7 +59,7 @@ test("the shipped SSH helper creates project files and supplies project-only con
       fail(error);
     }
   });
-  async function request(method, params) {
+  async function request(method, params, expectedError) {
     const id = String(++sequence);
     const body = Buffer.from(JSON.stringify({ protocol: 2, id, method, params }));
     const length = Buffer.alloc(4);
@@ -70,6 +74,12 @@ test("the shipped SSH helper creates project files and supplies project-only con
       child.stdin.write(Buffer.concat([length, Buffer.from([1]), body]));
     }).finally(() => clearTimeout(timer));
     assert.equal(response.protocol, 2);
+    if (expectedError) {
+      assert.equal(response.ok, false);
+      assert.equal(response.error?.code, expectedError);
+      assert.equal(response.result, undefined);
+      return;
+    }
     assert.equal(response.ok, true, `Remote request ${method} failed`);
     return response.result;
   }
@@ -96,6 +106,15 @@ test("the shipped SSH helper creates project files and supplies project-only con
     assert.match(fs.readFileSync(path.join(project, "AGENTS.md"), "utf8"), /\.voktty\/INIT\.md/);
     assert.match(fs.readFileSync(path.join(project, "CLAUDE.md"), "utf8"), /@AGENTS\.md/);
     assert.equal((await memory({ operation: "inspect", ...selected })).scope.state, "ready");
+    const query = { operation: "documents", ...selected, root: project };
+    const snapshot = await memory(query);
+    assert.equal(snapshot.root, project);
+    assert.equal(snapshot.schema, 1);
+    assert.ok(snapshot.files.some(({ fact }) => fact.kind === "file" && fact.text.includes("SSH fixture")));
+    const foreign = await request("memory.manage", { ...query, root: owned });
+    assert.equal(foreign.ok, false);
+    assert.equal(foreign.result, undefined);
+    await request("memory.manage", { ...query, operation: "history" }, "invalid_params");
     const context = await memory({ operation: "contextOpen" });
     const bound = await memory({ operation: "contextBindProject", schema: 2, context, ...selected });
     assert.equal(bound.schema, 2);
