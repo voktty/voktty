@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const arLocaleBatch: TranslationSchema = mergeLocale(en, {
   projectMemory: {
+    filesRead: "الملفات المقروءة",
+    textLoaded: "النص المحمّل",
+    selectedFile: "الملف المحدد",
     recordHandoff: "تسجيل تسليم المهمة",
     handoffInput: "أكمل حقول JSON أو الصق نتيجة من CLI بحد أقصى 16 KiB.",
     handoffFailed: "تحقق من النتيجة وصلاحية الوصول إلى المشروع والمراجعة الحالية ثم أعد المعاينة.",

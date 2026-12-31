@@ -15,7 +15,7 @@ vi.mock("@/modules/workspace-kit/lib/remoteMemoryTransport", () => ({
   }),
 }));
 vi.mock("@/modules/i18n", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, language: "es" }),
 }));
 let container: HTMLDivElement;
 let root: Root;
@@ -77,6 +77,7 @@ it.each(["ssh", "namespace"])("keeps %s documents separate from local history", 
   await click("common.browse");
   expect(container.querySelector("pre")?.textContent).toBe(text);
   expect(container.textContent).toContain("projectMemory.history.localOnly");
+  expect(container.textContent).toContain("projectMemory.filesRead 1/3");
   expect(container.textContent).not.toContain("projectMemory.recordHandoff");
   expect(container.textContent).not.toContain("projectMemory.history.title");
   expect(invoke).not.toHaveBeenCalled();
@@ -86,6 +87,35 @@ it.each(["ssh", "namespace"])("keeps %s documents separate from local history", 
     "project_memory_discover",
     "project_memory_documents",
   ]);
+});
+
+it("keeps UTF-8 snapshot coverage separate from the selected file and search results", async () => {
+  const snapshot = reply();
+  const extra = "é".repeat(13000);
+  snapshot.files.push({ path: ".voktty/plans/extra.md", fact: { kind: "file", text: extra } });
+  invoke.mockResolvedValueOnce(snapshot);
+  await click("common.browse");
+  const size = new Intl.NumberFormat("es", {
+    style: "unit", unit: "byte", unitDisplay: "short",
+  });
+  const total = new TextEncoder().encode(text).length + 26000;
+  const budget = `projectMemory.textLoaded ${size.format(total)} / ${size.format(2097152)}`;
+  expect(container.textContent).toContain(budget);
+  await click(".voktty/plans/missing.md");
+  expect(container.textContent).not.toContain("projectMemory.selectedFile");
+  const input = container.querySelector<HTMLInputElement>("input[type=search]");
+  if (!input) throw new Error("Missing memory search input");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "extra");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(container.querySelector("output")?.textContent).toBe("1/4");
+  expect(container.textContent).toContain("projectMemory.filesRead 2/4");
+  expect(container.textContent).toContain(budget);
+  expect(container.textContent).toContain(
+    `projectMemory.selectedFile ${size.format(26000)} / ${size.format(262144)}`,
+  );
+  expect(invoke).toHaveBeenCalledTimes(4);
 });
 
 it("reads local history explicitly and pages with the original selection", async () => {

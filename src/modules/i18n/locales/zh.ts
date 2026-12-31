@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const zhBase = mergeLocale(en, {
   projectMemory: {
+    filesRead: "已读取文件",
+    textLoaded: "已加载文本",
+    selectedFile: "所选文件",
     recordHandoff: "记录交接",
     handoffInput: "填写 JSON 或粘贴来自 CLI 的结论（最大 16 KiB）。",
     handoffFailed: "请检查结论、项目访问权限和当前版本，然后重新预览。",

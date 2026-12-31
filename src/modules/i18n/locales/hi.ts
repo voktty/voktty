@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const hiLocaleBase: TranslationSchema = mergeLocale(en, {
   projectMemory: {
+    filesRead: "पढ़ी गई फ़ाइलें",
+    textLoaded: "लोड किया गया टेक्स्ट",
+    selectedFile: "चुनी गई फ़ाइल",
     recordHandoff: "हस्तांतरण दर्ज करें",
     handoffInput: "JSON भरें या CLI का निर्णय पेस्ट करें (अधिकतम 16 KiB)।",
     handoffFailed: "निर्णय, प्रोजेक्ट की पहुँच और मौजूदा संशोधन जाँचें और फिर से पूर्वावलोकन करें।",

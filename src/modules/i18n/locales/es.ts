@@ -2,6 +2,9 @@ import type { TranslationSchema } from "./en";
 
 export const es: TranslationSchema = {
   projectMemory: {
+    filesRead: "Archivos leídos",
+    textLoaded: "Texto cargado",
+    selectedFile: "Archivo seleccionado",
     recordHandoff: "Registrar relevo",
     handoffInput: "Completa el JSON o pega un veredicto de la CLI (máximo 16 KiB).",
     handoffFailed: "Comprueba el veredicto, el acceso al proyecto y la revisión actual. Vuelve a generar la vista previa.",

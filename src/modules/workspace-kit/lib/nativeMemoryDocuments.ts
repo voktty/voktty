@@ -1,5 +1,8 @@
 import { isMemoryDocumentPath } from "@/modules/workspace-kit/lib/memoryDocumentPaths";
 
+export const MAX_DOCUMENT_BYTES = 256 * 1024;
+export const MAX_SNAPSHOT_TEXT_BYTES = 2 * 1024 * 1024;
+
 export type MemoryDocument = Readonly<{
   path: string;
   fact:
@@ -11,6 +14,8 @@ export type MemoryDocuments = Readonly<{
   root: string;
   complete: boolean;
   blockedCount: number;
+  filesRead: number;
+  textBytes: number;
   files: readonly MemoryDocument[];
 }>;
 
@@ -66,6 +71,7 @@ export function parseMemoryDocuments(
   if (encoder.encode(wire).length > 4 * 1024 * 1024) invalid();
   const seen = new Set<string>();
   let total = 0;
+  let filesRead = 0;
   let blocked = 0;
   const files = data.files.map((raw): MemoryDocument => {
     const file = record(raw);
@@ -87,7 +93,8 @@ export function parseMemoryDocuments(
       }
       const bytes = encoder.encode(fact.text).length;
       total += bytes;
-      if (bytes > 256 * 1024 || total > 2 * 1024 * 1024) invalid();
+      if (bytes > MAX_DOCUMENT_BYTES || total > MAX_SNAPSHOT_TEXT_BYTES) invalid();
+      filesRead += 1;
       return Object.freeze({
         path: file.path,
         fact: Object.freeze({ kind: "file", text: fact.text }),
@@ -107,6 +114,8 @@ export function parseMemoryDocuments(
     root: data.root,
     complete: data.complete,
     blockedCount: data.blockedCount as number,
+    filesRead,
+    textBytes: total,
     files: Object.freeze(files),
   });
 }

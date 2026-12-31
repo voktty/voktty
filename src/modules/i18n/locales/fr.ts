@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const frBase = mergeLocale(en, {
   projectMemory: {
+    filesRead: "Fichiers lus",
+    textLoaded: "Texte chargé",
+    selectedFile: "Fichier sélectionné",
     recordHandoff: "Enregistrer un relais",
     handoffInput: "Complétez le JSON ou collez un verdict de la CLI (16 Kio maximum).",
     handoffFailed: "Vérifiez le verdict, l’accès au projet et la révision actuelle, puis relancez l’aperçu.",

@@ -6,6 +6,10 @@ import { MemoryHistory } from "@/modules/workspace-kit/components/MemoryHistory"
 import { MemoryHandoff } from "@/modules/workspace-kit/components/MemoryHandoff";
 import { handoffSummary, latestHandoffs } from "@/modules/workspace-kit/lib/handoffSummary";
 import type { MemoryDocumentsState } from "@/modules/workspace-kit/lib/memoryPanel";
+import {
+  MAX_DOCUMENT_BYTES,
+  MAX_SNAPSHOT_TEXT_BYTES,
+} from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
 
 export function MemoryDocuments({
   state,
@@ -16,7 +20,7 @@ export function MemoryDocuments({
   onBack: () => void;
   onRefresh: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [selected, setSelected] = useState<string | null>(null);
   const snapshot = state.status === "documentsReady" ? state.snapshot : null;
   const [query, setQuery] = useState("");
@@ -38,7 +42,7 @@ export function MemoryDocuments({
   const reference = summary?.reference;
   const content = file?.fact.kind === "file" ? file.fact.text : "";
   const bytes = new TextEncoder().encode(content).length;
-  const size = new Intl.NumberFormat(undefined, {
+  const size = new Intl.NumberFormat(language, {
     style: "unit",
     unit: "byte",
     unitDisplay: "short",
@@ -87,7 +91,23 @@ export function MemoryDocuments({
                   setSelected(null);
                 }}
               />
-              <output>{files.length}/{snapshot.files.length} · {size.format(bytes)} / {size.format(24 * 1024)}</output>
+              {needle ? <output>{files.length}/{snapshot.files.length}</output> : null}
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>
+                {t("projectMemory.filesRead")}{" "}
+                <bdi>{snapshot.filesRead}/{snapshot.files.length}</bdi>
+              </span>
+              <span>
+                {t("projectMemory.textLoaded")}{" "}
+                <bdi>{size.format(snapshot.textBytes)} / {size.format(MAX_SNAPSHOT_TEXT_BYTES)}</bdi>
+              </span>
+              {file?.fact.kind === "file" ? (
+                <span>
+                  {t("projectMemory.selectedFile")}{" "}
+                  <bdi>{size.format(bytes)} / {size.format(MAX_DOCUMENT_BYTES)}</bdi>
+                </span>
+              ) : null}
             </div>
             {latest.map((handoff) => (
               <button

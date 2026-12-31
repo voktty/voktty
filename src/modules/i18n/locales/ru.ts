@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const ruBase = mergeLocale(en, {
   projectMemory: {
+    filesRead: "Прочитано файлов",
+    textLoaded: "Загружено текста",
+    selectedFile: "Выбранный файл",
     recordHandoff: "Записать передачу работы",
     handoffInput: "Заполните JSON или вставьте вердикт из CLI (до 16 КиБ).",
     handoffFailed: "Проверьте вердикт, доступ к проекту и текущую ревизию, затем повторите предпросмотр.",
