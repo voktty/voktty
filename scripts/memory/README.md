@@ -204,6 +204,40 @@ exclude a candidate. The check is conservative across lines within each document
 Check references, open tasks, waits and project-specific language manually. An incomplete
 report means the bounded reference scan stopped early. Check preservation after manual moves.
 
+## Handoff support by transport
+
+| Surface | Reading and publication | Identity and limits |
+| --- | --- | --- |
+| Local Harness | Browse shows documents and local history. Record handoff previews and saves in the default plans scope. | One receipt per selection, consumed on confirmation or replaced on preview. It expires after two minutes. Saving does not submit a turn. |
+| Standalone CLI | Use brief and delta for task evidence. Confirm finish with the review digest and identical input. | Assignment ownership is declared. Team offers, registered transfers and authenticated agent results require Desktop. |
+| CLI in a registered local Desktop session | The same document commands run locally. Use explicit team actions for acknowledgements and reservations. | Both sessions must be live in the same project. Registered assignment and transfer require Linux or macOS. A document alone cannot authenticate a verdict. |
+| Harness over SSH | Browse reads host documents through a compatible authenticated helper. Managed context depends on the adapter and host capabilities. | No local history fallback, Record handoff, local acknowledgement or registered reservation transfer. A CLI launched independently on the host operates on that host without a Desktop team identity. |
+
+### Cross-surface acceptance
+
+Run from the repository root on Linux with GNU timeout. The two cross-surface
+tests require a freshly built CLI and are opt-in. The commands below use the
+default Cargo target directory.
+
+```sh
+(cd src-tauri && cargo build --locked -p voktty-cli)
+export VOKTTY_TEST_CLI="$PWD/src-tauri/target/debug/voktty-cli"
+(cd src-tauri && cargo nextest run --locked --run-ignored only cross_surface_handoff)
+pnpm exec vitest run crossSurfaceHandoff.test.ts useHarnessSessionEngine.memoryDelivery.test.ts memoryConversations.remote.test.ts MemoryDocuments.test.tsx memoryPanel.test.ts
+python3 -B scripts/memory/check_handoff.py --cli "$VOKTTY_TEST_CLI"
+```
+
+The native test compares both publication orders in disposable projects using
+[the blocked verdict](blocked-verdict.json). It checks preview bytes, one new
+file, retries and the CLI delta. The frontend test publishes the same input
+with the CLI, reads it through the Browse selectors and supplies the selected
+fields as simulated context to the Codex and Claude delivery layer. Each adapter
+needs its own acknowledgement before it can omit an unchanged prefix.
+This does not establish automatic inclusion of handoffs in context.
+The engine and SSH tests simulate transports. The Python check uses a mock
+Desktop control endpoint for offers. These checks do not exercise a graphical
+session, a live SSH host or a real provider.
+
 ## Reproducing measurements
 
 ```sh

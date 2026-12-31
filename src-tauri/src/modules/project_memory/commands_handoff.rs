@@ -138,6 +138,129 @@ mod tests {
     use std::fs;
 
     #[test]
+    #[ignore = "requires a freshly built VOKTTY_TEST_CLI"]
+    fn cross_surface_handoff() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let cli = fs::canonicalize(std::env::var_os("VOKTTY_TEST_CLI").unwrap()).unwrap();
+        for desktop_first in [true, false] {
+            let (_state, app, resource) = super::super::tests::fixture();
+            let dir = project();
+            let registry = WorkspaceRegistry::default();
+            let root = registry.authorize(dir.path()).unwrap();
+            populate(&root);
+            let token = resource
+                .select_with_inspection(
+                    &app,
+                    &registry,
+                    root.clone(),
+                    &WorkspaceEnv::Local,
+                    1,
+                    true,
+                )
+                .unwrap();
+            let verdict =
+                include_str!("../../../../scripts/memory/blocked-verdict.json").to_owned();
+            let entries = || {
+                fs::read_dir(root.join(".voktty/continuity/handoffs"))
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            let mut expected = entries();
+            let memory = |args: &[&str]| {
+                let mut child = Command::new("timeout")
+                    .env_clear()
+                    .env("PATH", std::env::var_os("PATH").unwrap())
+                    .env("HOME", _state.path())
+                    .current_dir(&root)
+                    .arg("30")
+                    .arg(&cli)
+                    .arg("memory")
+                    .args(args)
+                    .arg("--json")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                if args[0] == "finish" {
+                    child
+                        .stdin
+                        .take()
+                        .unwrap()
+                        .write_all(verdict.as_bytes())
+                        .unwrap();
+                }
+                let output = child.wait_with_output().unwrap();
+                assert!(output.status.success());
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["result"]
+                    .take()
+            };
+            let desktop = |request| {
+                execute(
+                    &app,
+                    &registry,
+                    &resource,
+                    &token,
+                    root.to_str().unwrap().into(),
+                    request,
+                )
+            };
+            let preview = || Request::Preview {
+                verdict: verdict.clone(),
+            };
+            runtime().block_on(async {
+                let before = memory(&["brief", "T-42"]);
+                let plan = memory(&["finish", "--preview"]);
+                let review = desktop(preview()).await.unwrap();
+                assert_eq!(plan["published"], false);
+                assert_eq!(review["published"], false);
+                assert_eq!(review["text"], plan["text"]);
+                assert_eq!(review["path"], plan["path"]);
+                let path = root.join(plan["path"].as_str().unwrap());
+                assert!(!path.exists());
+                assert_eq!(entries(), expected);
+                let save = || {
+                    memory(&[
+                        "finish",
+                        "--accept-review",
+                        plan["review"].as_str().unwrap(),
+                    ])
+                };
+                if desktop_first {
+                    let result = desktop(Request::Confirm {
+                        receipt: review["receipt"].as_str().unwrap().into(),
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(result["published"], true);
+                } else {
+                    assert_eq!(save()["published"], true);
+                }
+                assert_eq!(fs::read_to_string(&path).unwrap(), plan["text"]);
+                for retry in [desktop(preview()).await.unwrap(), save()] {
+                    assert_eq!(retry["published"], true);
+                    assert_eq!(retry["path"], plan["path"]);
+                    assert_eq!(retry["text"], plan["text"]);
+                }
+                let delta = memory(&[
+                    "delta",
+                    "T-42",
+                    "--since",
+                    before["digest"].as_str().unwrap(),
+                ]);
+                assert_eq!(delta["changed"], true);
+                assert_eq!(delta["latestHandoff"]["path"], plan["path"]);
+                assert_eq!(delta["latestHandoff"]["state"], "blocked");
+                assert!(expected.insert(path));
+                assert_eq!(entries(), expected);
+                assert!(!root.join(".opencode").exists());
+            });
+        }
+    }
+
+    #[test]
     fn only_a_current_review_can_publish_once_at_the_observed_root() {
         let (_state, app, resource) = super::super::tests::fixture();
         let dir = project();

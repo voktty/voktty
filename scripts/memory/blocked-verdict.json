@@ -1,0 +1,14 @@
+{
+  "task": "T-42",
+  "milestone": "H3",
+  "agent": "dev",
+  "deliveredAt": "2026-01-01-1200",
+  "base": "unknown",
+  "revision": "unknown",
+  "state": "blocked",
+  "tested": "unit",
+  "skipped": "integration",
+  "risks": "lock held",
+  "next": "release lock and verify",
+  "references": ".voktty/PROJECT.md"
+}
