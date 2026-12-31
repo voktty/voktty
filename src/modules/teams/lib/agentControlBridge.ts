@@ -11,7 +11,11 @@ import {
   parseAgentCopyName,
   resolveAgentIdentity,
 } from "./agentLauncher";
-import { getLiveAgentByToken, revokeLiveAgent } from "./agentRegistry";
+import {
+  getLiveAgentBySessionId,
+  getLiveAgentByToken,
+  revokeLiveAgent,
+} from "@/modules/teams/lib/agentRegistry";
 import { isModelForbidden } from "./rosterValidation";
 import { deliverPendingMessages, sendMessage } from "./teamBus";
 import {
@@ -482,13 +486,20 @@ export async function dispatchAgentMethod(
       const until =
         typeof params.until === "string" ? params.until : "verdict";
       const teamState = await readTeamState(projectPath);
+      if (getLiveAgentByToken(token) !== callerAgent) {
+        throw new AgentControlError("forbidden", "The waiting session has retired");
+      }
       const agentState = teamState.agents[agentName];
 
       let currentStatus: TeamAgentStatus = agentState?.status ?? "unopened";
       let pendingApproval = false;
       if (agentState?.sessionId) {
-        const snap = getHarnessSessionSnapshot(agentState.sessionId);
-        if (snap) {
+        const owner = getLiveAgentBySessionId(agentState.sessionId);
+        const snap =
+          owner?.projectPath === projectPath && owner.agentName === agentName
+            ? getHarnessSessionSnapshot(owner.sessionId)
+            : null;
+        if (snap && snap.sessionId === agentState.sessionId) {
           if (snap.pendingApproval) {
             currentStatus = "waiting_approval";
             pendingApproval = true;
@@ -500,6 +511,16 @@ export async function dispatchAgentMethod(
             currentStatus = "idle";
           }
         }
+      }
+
+      if (until === "waiting_approval") {
+        return {
+          ok: true,
+          matched: pendingApproval,
+          agent: agentName,
+          ...(pendingApproval ? { condition: until } : {}),
+          status: currentStatus,
+        };
       }
 
       if (pendingApproval) {
@@ -538,17 +559,6 @@ export async function dispatchAgentMethod(
           matched: true,
           agent: agentName,
           condition: "idle",
-          status: currentStatus,
-        };
-      } else if (
-        until === "waiting_approval" &&
-        currentStatus === "waiting_approval"
-      ) {
-        return {
-          ok: true,
-          matched: true,
-          agent: agentName,
-          condition: "waiting_approval",
           status: currentStatus,
         };
       } else if (until === "any" && currentStatus !== "working") {

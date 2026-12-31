@@ -7,7 +7,10 @@ import {
 } from "@/modules/teams/lib/agentRegistry";
 import { readTeamState } from "@/modules/teams/lib/teamFs";
 import { readTextFile, writeTextFile } from "@/modules/teams/lib/teamFileIo";
-import { sendHarnessSessionMessage } from "@/modules/harness/lib/harnessControlBridge";
+import {
+  getHarnessSessionSnapshot,
+  sendHarnessSessionMessage,
+} from "@/modules/harness/lib/harnessControlBridge";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => true) }));
 vi.mock("@/modules/teams/lib/teamFileIo", () => ({
@@ -22,13 +25,13 @@ vi.mock("@/modules/harness/lib/harnessControlBridge", () => ({
 
 const root = "/fixture";
 const files = new Map<string, string>();
-function register(sessionId: string, agentName: string) {
+function register(sessionId: string, agentName: string, projectPath = root) {
   const agentToken = crypto.randomUUID();
   registerLiveAgent({
     sessionId,
     agentName,
     agentToken,
-    projectPath: root,
+    projectPath,
     role: "roles/dev.md",
     isOrchestrator: false,
     permissions: { canManageAgents: false },
@@ -96,9 +99,66 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.mocked(getHarnessSessionSnapshot).mockReturnValue(null);
   clearLiveAgentRegistry();
   files.clear();
   vi.clearAllMocks();
+});
+
+it("observes approval only for the registered worker without submitting a turn", async () => {
+  snapshot("2026-11-01T10:01:00Z");
+  const caller = register("reader", "author");
+  register("worker-session", "worker");
+  const wait = (until = "waiting_approval") =>
+    dispatchAgentMethod("agent.wait", { agent: "worker", until }, caller);
+  const live = vi.mocked(getHarnessSessionSnapshot);
+  live.mockReturnValue({
+    sessionId: "worker-session",
+    harness: "codex",
+    cwd: root,
+    title: "Worker",
+    state: "working",
+    pendingApproval: true,
+  });
+  await expect(wait()).resolves.toMatchObject({
+    matched: true,
+    condition: "waiting_approval",
+    status: "waiting_approval",
+  });
+  await expect(wait("verdict")).rejects.toMatchObject({ code: "needs_input" });
+  register("worker-session", "another-worker");
+  await expect(wait()).resolves.toMatchObject({ matched: false });
+  register("worker-session", "worker", "/other");
+  await expect(wait()).resolves.toMatchObject({ matched: false });
+  expect(live).toHaveBeenCalledTimes(2);
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  expect(writeTextFile).not.toHaveBeenCalled();
+});
+
+it("ignores persisted approval flags after the live session disconnects", async () => {
+  const caller = register("reader", "author");
+  const wait = () =>
+    dispatchAgentMethod(
+      "agent.wait",
+      { agent: "worker", until: "waiting_approval" },
+      caller,
+    );
+  for (const status of ["waiting_approval", "awaiting_owner"]) {
+    files.set(
+      "agents.json",
+      JSON.stringify({
+        agents: { worker: { sessionId: "worker-session", status } },
+      }),
+    );
+    await expect(wait()).resolves.toMatchObject({ matched: false });
+  }
+  vi.mocked(readTextFile).mockImplementationOnce(async () => {
+    register("reader", "author");
+    return "{}";
+  });
+  await expect(wait()).rejects.toMatchObject({ code: "forbidden" });
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  expect(writeTextFile).not.toHaveBeenCalled();
 });
 
 it("recovers a current verdict after losing the session without draining either queue", async () => {

@@ -154,6 +154,13 @@ voktty agent wait developer --until verdict --timeout 300
 voktty agent result developer
 ```
 
+Use `voktty agent wait developer --until waiting_approval --timeout 300 --json`
+to observe a permission request in the registered agent's live Harness session.
+Check `matched` because saved status can outlive a session. A supervised task
+awaiting dispatch does not satisfy this condition. Other waits report
+`needs_input` when a live approval is pending. Polling leaves the request
+and queued messages untouched.
+
 ### Close an Agent Session
 ```bash
 voktty agent close developer
