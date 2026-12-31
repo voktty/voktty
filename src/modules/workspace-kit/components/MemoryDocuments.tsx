@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { useTranslation } from "@/modules/i18n";
-import { MemoryHistory } from "@/modules/workspace-kit/components/MemoryHistory";
+import { MemoryHistory, TeamMemoryHistory } from "@/modules/workspace-kit/components/MemoryHistory";
+import type { TeamHistoryReader } from "@/modules/teams/lib/agentRegistry";
 import { MemoryHandoff } from "@/modules/workspace-kit/components/MemoryHandoff";
 import { handoffSummary, latestHandoffs } from "@/modules/workspace-kit/lib/handoffSummary";
 import type { MemoryDocumentsState } from "@/modules/workspace-kit/lib/memoryPanel";
@@ -13,10 +14,12 @@ import {
 
 export function MemoryDocuments({
   state,
+  teamReader,
   onBack,
   onRefresh,
 }: {
   state: MemoryDocumentsState;
+  teamReader?: TeamHistoryReader;
   onBack: () => void;
   onRefresh: () => void;
 }) {
@@ -72,7 +75,12 @@ export function MemoryDocuments({
               <MemoryHandoff key={snapshot.root} submit={state.handoff} />
             ) : null}
             {state.status === "documentsReady" && state.history ? (
-              <MemoryHistory read={state.history} />
+              <>
+                <MemoryHistory read={state.history} />
+                {teamReader?.project === snapshot.root ? (
+                  <TeamMemoryHistory reader={teamReader} read={state.history} />
+                ) : null}
+              </>
             ) : (
               <p className="text-xs text-muted-foreground">
                 {t("projectMemory.history.localOnly")}

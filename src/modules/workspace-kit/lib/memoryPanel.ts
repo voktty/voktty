@@ -11,7 +11,7 @@ import type {
 } from "@/modules/workspace-kit/lib/nativeMemory";
 import { authorizeNativeMemoryDirectory } from "@/modules/workspace-kit/lib/nativeMemoryAuthorization";
 import type { MemoryDocuments } from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
-import type { HistoryPage } from "@/modules/workspace-kit/lib/memoryHistory";
+import type { HistoryRead } from "@/modules/workspace-kit/lib/memoryHistory";
 import type { HandoffClient } from "@/modules/workspace-kit/lib/memoryHandoff";
 import type { NativeMemoryRecoveryReview } from "@/modules/workspace-kit/lib/nativeMemoryRecovery";
 export type MemoryPanelTarget = Readonly<{
@@ -63,7 +63,7 @@ export type MemoryDocumentsState =
   | {
       status: "documentsReady";
       snapshot: MemoryDocuments;
-      history?: (cursor: string | null) => Promise<HistoryPage>;
+      history?: HistoryRead;
       handoff?: HandoffClient;
     }
   | { status: "documentsError"; code: string };
@@ -415,9 +415,9 @@ export function createMemoryPanelController(
           status: "documentsReady",
           snapshot,
           handoff: handoff ? (input) => handoff(receipt, root, input, check) : undefined,
-          history: history ? async (cursor) => {
+          history: history ? async (cursor, stream) => {
             check();
-            const page = await history(receipt, root, cursor);
+            const page = await history(receipt, root, cursor, stream);
             check();
             return page;
           } : undefined,

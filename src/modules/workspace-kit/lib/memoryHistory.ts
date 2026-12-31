@@ -1,9 +1,28 @@
 const kinds = ["branch", "tracking", "log", "handoff"] as const;
+export const teamKinds = [
+  "approval",
+  "messages",
+  "verdict",
+  "resolved",
+  "compaction",
+  "test",
+] as const;
+export type TeamKind = (typeof teamKinds)[number];
+export type TeamStream = {
+  reader: import("@/modules/teams/lib/agentRegistry").TeamHistoryReader;
+  kind: TeamKind;
+  target: string;
+  consumer: string;
+};
+export type HistoryRead = (
+  cursor: string | null,
+  stream?: TeamStream,
+) => Promise<HistoryPage>;
 type Observation = {
   id: string;
   sequence: number;
   observedAt: number;
-  kind: (typeof kinds)[number];
+  kind: (typeof kinds)[number] | TeamKind;
 };
 export type HistoryPage = {
   items: Observation[];
@@ -35,13 +54,13 @@ function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-export function parseHistoryPage(value: unknown): HistoryPage {
+export function parseHistoryPage(value: unknown, kind?: TeamKind): HistoryPage {
   if (!value || typeof value !== "object") invalid();
   const page = value as Record<string, unknown>;
   if (
     page.schema !== 1 ||
     page.history !== true ||
-    page.scope !== "worktree" ||
+    page.scope !== (kind ? `team-${kind}` : "worktree") ||
     !count(page.retained) ||
     page.retained > 4096 ||
     !count(page.discarded) ||
@@ -54,7 +73,7 @@ export function parseHistoryPage(value: unknown): HistoryPage {
   const items = page.items.map((row: Observation) => {
     if (
       !row ||
-      !kinds.includes(row.kind) ||
+      (kind ? row.kind !== kind : !kinds.some((item) => item === row.kind)) ||
       typeof row.id !== "string" ||
       !/^[a-f0-9]{64}$/i.test(row.id) ||
       seen.has(row.id) ||

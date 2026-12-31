@@ -80,14 +80,14 @@ fn team_page(
         _ => return Err(invalid()),
     };
     let phase = control.read_control().map_err(map_error)?;
-    let scope = hash(json!([
-        format!("{kind}-v1"),
+    let scope = LocalMemoryStore::team_event_scope(
+        kind,
         root,
-        options.plans,
+        options.plans.as_deref(),
         reader,
         agent,
-        options.terms
-    ]));
+        &options.terms,
+    );
     if options.history {
         let mut page = LocalMemoryStore::read_scoped_history(
             parent,

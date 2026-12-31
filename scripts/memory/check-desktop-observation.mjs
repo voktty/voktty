@@ -36,7 +36,7 @@ const chunks = new Map(
 );
 const home = await mkdtemp(join(tmpdir(), "voktty-observation-"));
 const project = join(home, "project");
-const state = join(home, "private");
+const state = join(home, "data", "app.voktty.voktty");
 const env = {
   PATH: process.env.PATH,
   DISPLAY: process.env.DISPLAY,
@@ -52,6 +52,7 @@ const env = {
 };
 
 let registration;
+let expectedId;
 const server = createServer((req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (req.headers.host !== "127.0.0.1:5173") return res.writeHead(403).end();
@@ -63,6 +64,7 @@ const server = createServer((req, res) => {
       );
     }
     if (req.url === "/project") return res.end(project);
+    if (req.url === "/prior") return res.end(expectedId ?? "");
     if (chunks.has(req.url)) {
       res.setHeader("Content-Type", "text/javascript");
       return res.end(chunks.get(req.url));
@@ -90,6 +92,7 @@ const server = createServer((req, res) => {
 });
 
 async function check(previous) {
+  expectedId = previous?.items[0].id;
   registration = Promise.withResolvers();
   const child = spawn(desktop, [project], {
     cwd: project,
@@ -191,7 +194,7 @@ async function check(previous) {
 
 try {
   await mkdir(project);
-  await mkdir(state, { mode: 0o700 });
+  await mkdir(state, { mode: 0o700, recursive: true });
   await execute(cli, ["memory", "init"], { cwd: project, env, timeout: 12000 });
   server.listen(5173, "127.0.0.1");
   await once(server, "listening");

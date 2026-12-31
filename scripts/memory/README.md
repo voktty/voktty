@@ -273,6 +273,12 @@ The check serves a temporary test view from memory on the Desktop development
 origin. The view mounts the React control bridge, registers two synthetic local
 sessions and signals compaction. The fixture passes its disposable reader token
 to the runner over loopback. The CLI uses the actual Desktop control endpoint.
+Both processes use the temporary application data directory. Before each CLI
+polling sequence, the view reads through the native Memory history client.
+It checks the previous compaction ID after restart and verifies that the shared
+history and another consumer remain empty. On the second launch it also mounts
+the private history component, selects compaction, enters the worker name and
+checks the displayed event ID after clicking Search.
 The runner stops Desktop with an outstanding batch, starts a second process
 with the same temporary profile, and checks history pagination, rejection of
 the old batch, acknowledgement and an empty subsequent poll. It removes the

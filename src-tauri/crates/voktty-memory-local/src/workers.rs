@@ -10,6 +10,11 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
 const CAPACITY: usize = 4;
+pub struct HistoryRequest {
+    pub cursor: Option<String>,
+    pub team_scope: Option<String>,
+}
+
 static ACTIVE: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
 
 #[derive(Clone, Copy)]
@@ -175,6 +180,29 @@ impl MemoryWorkers {
         access: Arc<dyn MemoryReadAccess>,
         control: DiscoveryControl,
     ) -> Result<MemoryJob<serde_json::Value>, MemoryWorkError> {
+        self.history_page(
+            requested,
+            expected_root,
+            parent,
+            HistoryRequest {
+                cursor,
+                team_scope: None,
+            },
+            access,
+            control,
+        )
+    }
+
+    pub fn history_page(
+        &self,
+        requested: PathBuf,
+        expected_root: String,
+        parent: PathBuf,
+        page: HistoryRequest,
+        access: Arc<dyn MemoryReadAccess>,
+        control: DiscoveryControl,
+    ) -> Result<MemoryJob<serde_json::Value>, MemoryWorkError> {
+        let HistoryRequest { cursor, team_scope } = page;
         validate_path(&requested)?;
         validate_path(&parent)?;
         validate_path(Path::new(&expected_root))?;
@@ -199,10 +227,13 @@ impl MemoryWorkers {
             let root = resolve()?;
             let phase = control.read_control()?;
             LocalMemoryStore::check_application_parent(&parent, &phase)?;
-            let page = LocalMemoryStore::read_project_history(
+            let scope = match team_scope {
+                Some(scope) => scope,
+                None => LocalMemoryStore::event_scope(&root, None).map_err(ReadError::Store)?,
+            };
+            let page = LocalMemoryStore::read_scoped_history(
                 &parent,
-                &root,
-                None,
+                &scope,
                 cursor.as_deref(),
                 8,
                 &phase,

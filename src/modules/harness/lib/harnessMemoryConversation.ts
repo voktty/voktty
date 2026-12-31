@@ -2,6 +2,7 @@ import type { useHarnessSessionEngine } from "@/modules/harness/hooks/useHarness
 import { qualifyHarnessMemorySession } from "@/modules/harness/lib/harnessMemorySessions";
 import type { createHarnessWindowViews } from "@/modules/harness/lib/harnessWindowViews";
 import type { MemoryConversationCapture } from "@/modules/workspace-kit/lib/memoryConversation";
+import { captureTeamHistoryReader } from "@/modules/teams/lib/agentRegistry";
 
 export function captureHarnessMemoryConversation(
   engine: Pick<
@@ -82,18 +83,20 @@ export function captureHarnessMemoryConversation(
       return null;
     }
     const qualified = qualifyHarnessMemorySession(session, current);
+    const subscribe = (listener: () => void) => {
+      if (!current()) return () => undefined;
+      if (!listeners.has(listener) && listeners.size >= 256)
+        throw new RangeError("Harness memory observer capacity exceeded");
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    };
     return Object.freeze({
       conversation: Object.freeze({
         ...qualified,
-        subscribe(listener: () => void) {
-          if (!current()) return () => undefined;
-          if (!listeners.has(listener) && listeners.size >= 256)
-            throw new RangeError("Harness memory observer capacity exceeded");
-          listeners.add(listener);
-          return () => {
-            listeners.delete(listener);
-          };
-        },
+        subscribe,
+        teamReader: session.environment?.kind === "local"
+          ? captureTeamHistoryReader(focus.sessionId, projectCwd, current, subscribe)
+          : undefined,
       }),
       release,
     });

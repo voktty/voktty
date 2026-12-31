@@ -15,6 +15,7 @@ import { createHarnessWindowSessionHolds } from "@/modules/harness/lib/harnessWi
 import { createHarnessProjectReservations } from "@/modules/harness/lib/harnessProjectReservations";
 import { createPersistenceAdmission } from "@/modules/harness/lib/persistenceAdmission";
 import { newTab } from "@/modules/harness/lib/layout";
+import { clearLiveAgentRegistry, registerLiveAgent } from "@/modules/teams/lib/agentRegistry";
 import type { MemoryConversationCapture } from "@/modules/workspace-kit/lib/memoryConversation";
 
 const { captured } = vi.hoisted(() => ({
@@ -53,6 +54,7 @@ vi.mock("@/modules/harness/lib/harnessEnvStore", () => ({
   }),
 }));
 afterEach(() => {
+  clearLiveAgentRegistry();
   publishActiveSurface(null);
   vi.unstubAllGlobals();
 });
@@ -112,14 +114,29 @@ it("captures the registered conversation by gesture using its worktree and retir
       ),
     );
     expect(captureMemorySession).not.toHaveBeenCalled();
+    registerLiveAgent({
+      sessionId: "conversation",
+      agentName: "reviewer",
+      projectPath: "/harness",
+      role: "roles/dev.md",
+      isOrchestrator: false,
+      permissions: { canManageAgents: false },
+      launchedAt: new Date().toISOString(),
+      agentToken: "a".repeat(32),
+    });
     const capture = memorySurfaceRegistry.getSnapshot()?.captureConversation();
     if (!capture) throw new Error("Missing conversation capture");
     expect(captureMemorySession).toHaveBeenCalledWith("conversation");
     expect(capture.conversation.cwd).toBe("/worktree");
+    const reader = capture.conversation.teamReader;
+    expect(reader?.name).toBe("reviewer");
+    expect(reader?.project).toBe("/harness");
+    expect(reader?.isCurrent()).toBe(true);
     expect(captured.target?.path).toBe("/harness/browsed");
     await act(async () => publishActiveSurface(null));
     await act(async () => publishActiveSurface(surface));
     expect(capture.conversation.isCurrent()).toBe(false);
+    expect(reader?.isCurrent()).toBe(false);
     expect(session.status()).toBe("inactive");
     capture.release();
     const held = captured.captureConversation?.();

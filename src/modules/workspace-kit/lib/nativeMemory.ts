@@ -3,7 +3,8 @@ import type { KitLock } from "@/modules/workspace-kit/lib/configTypes";
 import type { KitDeploymentEntry } from "@/modules/workspace-kit/lib/deployment";
 import type { MemoryTransport } from "@/modules/workspace-kit/lib/memoryTransport";
 import { loadMemoryDocuments } from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
-import { parseHistoryPage } from "@/modules/workspace-kit/lib/memoryHistory";
+import { parseHistoryPage, type TeamStream } from "@/modules/workspace-kit/lib/memoryHistory";
+import { teamHistoryCredentials } from "@/modules/teams/lib/agentRegistry";
 import { parseHandoffReply, type HandoffRequest } from "@/modules/workspace-kit/lib/memoryHandoff";
 import {
   memoryRecoveryReview,
@@ -355,16 +356,26 @@ export function createNativeMemoryPresentation(transport?: MemoryTransport) {
       });
       return parseHandoffReply(reply, input);
     },
-    async history(receipt: NativeMemorySelection, root: string, cursor: string | null) {
+    async history(receipt: NativeMemorySelection, root: string, cursor: string | null, stream?: TeamStream) {
       if (transport || !capture(receipt).local) cancelled();
+      const team = stream && {
+        ...teamHistoryCredentials(stream.reader, root),
+        target: stream.target,
+        consumer: stream.consumer,
+        kind: stream.kind,
+      };
       const page = await reviewRequest(
         receipt,
         "project_memory_history",
-        { root, cursor },
-        () => capture(receipt),
+        { root, cursor, ...(team ? { team } : {}) },
+        () => {
+          capture(receipt);
+          if (stream && !stream.reader.isCurrent()) cancelled();
+        },
       );
       capture(receipt);
-      return parseHistoryPage(page);
+      if (stream && !stream.reader.isCurrent()) cancelled();
+      return parseHistoryPage(page, stream?.kind);
     },
     async documents(receipt: NativeMemorySelection, root: string) {
       capture(receipt);

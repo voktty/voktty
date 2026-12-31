@@ -53,6 +53,7 @@ export const inactiveMemoryDelivery: MemoryDeliveryState = Object.freeze({
   receipt: null,
 });
 export type MemoryConversation = Readonly<{
+  teamReader?: import("@/modules/teams/lib/agentRegistry").TeamHistoryReader;
   projectCwd: string;
   cwd: string;
   environment?: WorkspaceEnv;

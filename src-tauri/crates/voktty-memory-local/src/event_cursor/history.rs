@@ -113,6 +113,19 @@ impl History {
 }
 
 impl LocalMemoryStore {
+    pub fn team_event_scope(
+        kind: &str,
+        root: &Path,
+        plans: Option<&str>,
+        reader: &str,
+        target: &str,
+        consumer: &str,
+    ) -> String {
+        hex::encode(Sha256::digest(
+            json!([format!("{kind}-v1"), root, plans, reader, target, consumer]).to_string(),
+        ))
+    }
+
     /// Use the resolved project root and the same relative plans override as the poller.
     pub fn event_scope(root: &Path, plans: Option<&str>) -> Result<String, StoreError> {
         if !root.is_absolute() || root.to_str().is_none() {

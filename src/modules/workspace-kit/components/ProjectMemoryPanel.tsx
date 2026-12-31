@@ -125,6 +125,7 @@ export default function ProjectMemoryPanel({
   return managementTarget ? (
     supportedMemoryPanelTarget(managementTarget) ? (
       <MemoryObservation
+        teamReader={conversation?.teamReader}
         key={`${revision}:${managementTarget.path}`}
         target={managementTarget}
         extra={extra}
@@ -146,11 +147,13 @@ export default function ProjectMemoryPanel({
 }
 
 function MemoryObservation({
+  teamReader,
   target,
   extra,
   onReload,
   prepareInitialMemory,
 }: {
+  teamReader?: Conversation["teamReader"];
   target: MemoryPanelTarget;
   extra: ReactNode;
   onReload: () => void;
@@ -218,6 +221,7 @@ function MemoryObservation({
   )
     return (
       <MemoryDocuments
+        teamReader={teamReader}
         state={state}
         onBack={() => controller.current?.backDocuments()}
         onRefresh={() => {

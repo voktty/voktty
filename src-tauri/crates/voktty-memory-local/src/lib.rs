@@ -48,6 +48,7 @@ pub use publication::{
     PublicationWriteRequirements, RecoveryFile, RecoveryRestore, PROJECT_INITIALIZATION_RECORD,
 };
 pub use storage_diagnostics::{StorageFailure, StorageStage};
+pub use workers::HistoryRequest;
 pub use workers::{
     HandoffRequest, HandoffResult, HandoffReview, MemoryContextRead, MemoryContextSession,
     MemoryContextSessionJob, MemoryDeploymentJob, MemoryDeploymentWorkError, MemoryJob,

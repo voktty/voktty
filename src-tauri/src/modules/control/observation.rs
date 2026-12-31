@@ -7,6 +7,69 @@ use voktty_workspace_kit::handoff_plan::valid_team_agent_name;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TeamHistory {
+    session_id: String,
+    agent_token: String,
+    pub(crate) kind: String,
+    target: String,
+    consumer: String,
+}
+
+impl TeamHistory {
+    pub(crate) fn authorize<'a>(
+        &self,
+        project: &str,
+        state: &'a ControlState,
+        workspace: &'a WorkspaceRegistry,
+    ) -> Option<(String, impl Fn() -> bool + 'a)> {
+        if self.consumer.trim().is_empty()
+            || self.consumer.len() > 256
+            || self.consumer.chars().any(char::is_control)
+            || !valid_session_id(&self.session_id)
+            || !valid_agent_token(&self.agent_token)
+        {
+            return None;
+        }
+        let until = match self.kind.as_str() {
+            "approval" => "waiting_approval",
+            "verdict" => "verdict",
+            "messages" => "pending_message",
+            "resolved" => "wait_resolved",
+            "compaction" => "compacting",
+            "test" => "test_finished",
+            _ => return None,
+        };
+        let query = Observation {
+            project: project.into(),
+            agent: self.target.clone(),
+            until: until.into(),
+            memory_observation: true,
+        };
+        query.revision_field()?;
+        let caller = CallerContext {
+            session_id: Some(self.session_id.clone()),
+            agent_token: Some(self.agent_token.clone()),
+            pane_id: None,
+        };
+        let reader = query.reader(&caller, state, workspace)?;
+        let scope = voktty_memory_local::LocalMemoryStore::team_event_scope(
+            &self.kind,
+            Path::new(project),
+            None,
+            reader.agent_name.as_deref()?,
+            &self.target,
+            &self.consumer,
+        );
+        Some((scope, move || {
+            query
+                .reader(&caller, state, workspace)
+                .is_some_and(|live| Arc::ptr_eq(&reader, &live))
+        }))
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Observation {
     project: String,
     agent: String,
@@ -162,6 +225,45 @@ mod tests {
         };
         register(&state, &request);
         (dir, workspace, state, request)
+    }
+
+    #[test]
+    fn private_history_requires_the_original_unique_reader_and_valid_stream() {
+        let (_dir, workspace, state, request) = fixture();
+        let project = request.params["project"].as_str().unwrap();
+        let mut team = TeamHistory {
+            session_id: "session".into(),
+            agent_token: "a".repeat(32),
+            kind: "verdict".into(),
+            target: "worker".into(),
+            consumer: "reviewer".into(),
+        };
+        let (scope, current) = team.authorize(project, &state, &workspace).unwrap();
+        assert!(current());
+        assert_eq!(
+            scope,
+            voktty_memory_local::LocalMemoryStore::team_event_scope(
+                "verdict",
+                Path::new(project),
+                None,
+                "reader",
+                "worker",
+                "reviewer"
+            )
+        );
+        register(&state, &request);
+        assert!(!current());
+        team.consumer = "other".into();
+        assert_ne!(
+            scope,
+            team.authorize(project, &state, &workspace).unwrap().0
+        );
+        team.kind = "test".into();
+        assert!(team.authorize(project, &state, &workspace).is_none());
+        team.target = "cargo:test".into();
+        assert!(team.authorize(project, &state, &workspace).is_some());
+        team.consumer = "x".repeat(257);
+        assert!(team.authorize(project, &state, &workspace).is_none());
     }
 
     #[test]

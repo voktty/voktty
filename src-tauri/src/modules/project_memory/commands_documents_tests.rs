@@ -20,6 +20,7 @@ fn history_uses_the_authorized_root_without_creating_state_or_acknowledging() {
             path.to_str().unwrap().into(),
             state.path().into(),
             cursor,
+            None,
         )
     };
     runtime().block_on(async {
@@ -50,6 +51,56 @@ fn history_uses_the_authorized_root_without_creating_state_or_acknowledging() {
         );
         resource.retire();
         assert_eq!(query(&root, None).await.unwrap_err().code, "cancelled");
+    });
+}
+
+#[test]
+fn private_team_pages_do_not_mix_with_project_history() {
+    let (state, app, resource) = super::super::tests::fixture();
+    let dir = project();
+    let registry = WorkspaceRegistry::default();
+    let root = registry.authorize(dir.path()).unwrap();
+    populate(&root);
+    let token = resource
+        .select_with_inspection(&app, &registry, root.clone(), &WorkspaceEnv::Local, 1, true)
+        .unwrap();
+    let store = LocalMemoryStore::create_private(state.path(), &Default::default()).unwrap();
+    let scope = |reader| {
+        LocalMemoryStore::team_event_scope("compaction", &root, None, reader, "worker", "reviewer")
+    };
+    let events = (1..=9)
+        .map(|i| (format!("{i:064x}"), "compaction".into()))
+        .collect();
+    store
+        .record_event_history(&scope("reader"), &events)
+        .unwrap();
+    let query = |team, cursor| {
+        history(
+            &app,
+            &resource,
+            &token,
+            root.to_str().unwrap().into(),
+            state.path().into(),
+            cursor,
+            team,
+        )
+    };
+    runtime().block_on(async {
+        assert_eq!(query(None, None).await.unwrap()["retained"], 0);
+        assert_eq!(
+            query(Some(scope("other")), None).await.unwrap()["retained"],
+            0
+        );
+        let page = query(Some(scope("reader")), None).await.unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 8);
+        let cursor = page["cursor"].as_str().unwrap().to_string();
+        assert!(query(Some(scope("other")), Some(cursor.clone()))
+            .await
+            .is_err());
+        let older = query(Some(scope("reader")), Some(cursor)).await.unwrap();
+        assert_eq!(older["items"][0]["sequence"], 1);
+        resource.retire();
+        assert!(query(Some(scope("reader")), None).await.is_err());
     });
 }
 

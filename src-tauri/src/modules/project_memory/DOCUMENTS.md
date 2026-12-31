@@ -52,8 +52,8 @@ they do not assert interruption of a pending operating-system call.
 After Browse, Local event history explicitly requests `project_memory_history`.
 The command rechecks the local selection, authorized project root and complete
 scope around each read. The native application resolves its local data directory
-and checks its ownership. The webview supplies only the presentation handle,
-selection, expected root and optional cursor. Jobs share the four worker slots
+and checks its ownership. For shared history the webview supplies the presentation
+handle, selection, expected root and optional cursor. Jobs share the four worker slots
 and a five-second deadline. Remote selections have no local history fallback.
 
 To populate this view, run `voktty memory events reviewer --state-dir <app-local-data> --json`
@@ -66,6 +66,21 @@ Each schema-1 page shows up to eight observations, newest first, with retained
 and discarded totals. The cursor identifies the last observation on the page.
 Select Older events to replace the page or Local event history to start again.
 Reads neither poll sources nor acknowledge deliveries, create state or start an agent.
+
+### Private team history
+
+Open Browse from a focused local team conversation and expand Private team
+history. Select a signal and enter the target agent (a Workbench task ID for
+test completion) and the CLI consumer name. The default consumer is `reviewer`.
+Search reads only previously observed IDs and metadata for this stream.
+
+The optional `team` object on `project_memory_history` contains `sessionId`,
+`agentToken`, `kind`, `target` and `consumer`. Only the main window can request
+this mode. Rust derives the reader from a unique live registration, verifies
+the exact project and token, and checks the same registration after the read.
+The scope uses the CLI's default plans configuration. The response scope is
+`team-<kind>`. Losing focus or replacing the reader invalidates the view.
+Neither the token nor the registration is part of the stored history.
 
 ## Local handoff publication
 

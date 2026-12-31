@@ -86,16 +86,16 @@ impl NativeMemoryApplication {
         selected: &NativeMemorySelectionReceipt,
         root: String,
         parent: PathBuf,
-        cursor: Option<String>,
+        page: voktty_memory_local::HistoryRequest,
     ) -> Result<NativeMemoryRead<serde_json::Value>, MemoryWorkError> {
         self.with_owners(window, |owners, receipt| {
             let source = owners.selection(receipt, presentation)?.current(selected)?;
             Ok(NativeMemoryRead {
-                job: MemoryWorkers::default().project_history(
+                job: MemoryWorkers::default().history_page(
                     source.requested.clone(),
                     root,
                     parent,
-                    cursor,
+                    page,
                     source.access.clone(),
                     DiscoveryControl::new(std::time::Duration::from_secs(5)),
                 )?,

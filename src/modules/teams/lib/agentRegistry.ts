@@ -138,4 +138,55 @@ export async function revokeLiveAgent(sessionId: string): Promise<void> {
 export function clearLiveAgentRegistry(): void {
   sessionsById.clear();
   sessionsByToken.clear();
+  changed();
+}
+
+export type TeamHistoryReader = Readonly<{
+  project: string;
+  name: string;
+  isCurrent: () => boolean;
+  subscribe: typeof subscribe;
+}>;
+
+const historyReaders = new WeakMap<TeamHistoryReader, LiveAgentSession>();
+
+export function captureTeamHistoryReader(
+  sessionId: string,
+  project: string,
+  focused: () => boolean,
+  subscribeFocus: typeof subscribe,
+): TeamHistoryReader | undefined {
+  const owner = sessionsById.get(sessionId);
+  if (!owner || owner.projectPath !== project || owner.isRemote ||
+      owner.remoteConnectionId || (owner.host && owner.host !== "local") ||
+      project.startsWith("remote://")) return;
+  const isCurrent = () =>
+    focused() && sessionsById.get(sessionId) === owner &&
+    sessionsByToken.get(owner.agentToken) === owner &&
+    !listLiveAgents(project).some((other) =>
+      other !== owner && other.agentName === owner.agentName,
+    );
+  if (!isCurrent()) return;
+  const reader: TeamHistoryReader = Object.freeze({
+    project,
+    name: owner.agentName,
+    isCurrent,
+    subscribe(listener: () => void) {
+      const releaseFocus = subscribeFocus(listener);
+      const releaseRegistry = subscribe(listener);
+      return () => {
+        releaseFocus();
+        releaseRegistry();
+      };
+    },
+  });
+  historyReaders.set(reader, owner);
+  return reader;
+}
+
+export function teamHistoryCredentials(reader: TeamHistoryReader, root: string) {
+  const owner = historyReaders.get(reader);
+  if (!owner || reader.project !== root || !reader.isCurrent())
+    throw new Error("Team history reader retired");
+  return { sessionId: owner.sessionId, agentToken: owner.agentToken };
 }

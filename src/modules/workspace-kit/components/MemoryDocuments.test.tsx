@@ -3,6 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ProjectMemoryPanel from "@/modules/workspace-kit/components/ProjectMemoryPanel";
+import {
+  captureTeamHistoryReader,
+  clearLiveAgentRegistry,
+  registerLiveAgent,
+} from "@/modules/teams/lib/agentRegistry";
+import type { MemoryConversation } from "@/modules/workspace-kit/lib/memoryConversation";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -144,6 +150,66 @@ it("reads local history explicitly and pages with the original selection", async
   expect(invoke).toHaveBeenCalledTimes(6);
 });
 
+it.each(["focus", "registration", "clear"])("retires private history on %s loss", async (loss) => {
+  const projectPath = "/canonical/project";
+  const owner = {
+    sessionId: "reader-session", agentName: "reader", projectPath,
+    role: "roles/dev.md", isOrchestrator: false, permissions: { canManageAgents: false },
+    launchedAt: new Date().toISOString(), agentToken: "a".repeat(32),
+  };
+  registerLiveAgent(owner);
+  let focused = true;
+  const listeners = new Set<() => void>();
+  const subscribe = (fn: () => void) => {
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+  };
+  const teamReader = captureTeamHistoryReader(owner.sessionId, projectPath, () => focused, subscribe);
+  expect(JSON.stringify(teamReader)).not.toContain(owner.agentToken);
+  const conversation: MemoryConversation = {
+    projectCwd: projectPath, cwd: target.path, environment: target.environment,
+    isCurrent: () => focused, status: () => "inactive", subscribe,
+    bind: async () => {}, read: async () => null, close: async () => {}, teamReader,
+  };
+  await act(async () => root.render(<ProjectMemoryPanel target={target} conversation={conversation} />));
+  await click("common.browse");
+  expect(invoke.mock.calls.some(([cmd]) => cmd === "project_memory_history")).toBe(false);
+  const field = container.querySelector<HTMLInputElement>("details input");
+  if (!field) throw new Error("Missing team target");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "worker");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const page = historyPage(2);
+  const team = { ...page, scope: "team-approval", items: [{ ...page.items[0], kind: "approval" }] };
+  invoke.mockResolvedValueOnce(page);
+  await click("common.search");
+  expect(container.querySelector("details [role=alert]")).not.toBeNull();
+  invoke.mockResolvedValueOnce(team);
+  await click("common.search");
+  expect(invoke).toHaveBeenLastCalledWith("project_memory_history", expect.objectContaining({
+    root: projectPath, cursor: null,
+    team: { sessionId: owner.sessionId, agentToken: owner.agentToken,
+      target: "worker", kind: "approval", consumer: "reviewer" },
+  }));
+  expect(container.querySelector<HTMLElement>("details code")?.title).toBe(page.items[0].id);
+  let settle!: (value: unknown) => void;
+  invoke.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+  await click("projectMemory.history.older");
+  await act(async () => {
+    if (loss === "registration") registerLiveAgent({ ...owner });
+    else if (loss === "clear") clearLiveAgentRegistry();
+    else {
+      focused = false;
+      for (const listener of [...listeners]) listener();
+    }
+  });
+  expect(container.textContent).not.toContain("projectMemory.history.team");
+  await act(async () => settle(team));
+  expect(container.querySelector("details code")).toBeNull();
+  expect(container.textContent).toContain("projectMemory.history.title");
+});
+
 it("keeps the last valid history page when a continuation repeats or changes scope", async () => {
   await click("common.browse");
   const first = historyPage(3);
@@ -208,6 +274,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  clearLiveAgentRegistry();
   container.remove();
   vi.unstubAllGlobals();
 });
