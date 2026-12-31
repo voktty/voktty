@@ -108,7 +108,7 @@ export async function registerLiveAgentWithControl(
       ...(!session.isRemote && !session.remoteConnectionId &&
         (!session.host || session.host === "local") &&
         !session.projectPath.startsWith("remote://")
-        ? { project: session.projectPath }
+        ? { project: session.projectPath, agentName: session.agentName }
         : {}),
     });
     if (sessionsById.get(session.sessionId) !== session) return false;

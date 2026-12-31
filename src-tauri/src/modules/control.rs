@@ -591,14 +591,16 @@ pub fn control_register_agent_token(
     session_id: String,
     token: String,
     project: Option<String>,
+    agent_name: Option<String>,
 ) -> bool {
-    if project.is_none() {
+    if project.is_none() && agent_name.is_none() {
         return state.register_agent_token(session_id, token);
     }
-    state.0
+    state
+        .0
         .agent_tokens
         .lock()
-        .is_ok_and(|mut registry| registry.register(session_id, token, project))
+        .is_ok_and(|mut registry| registry.register_agent(session_id, token, project, agent_name))
 }
 
 #[tauri::command]

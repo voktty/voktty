@@ -532,6 +532,8 @@ The control plane connects orchestrator agents and the bundled CLI (`voktty agen
 
 #### Security architecture and invariants
 
+Local team registration passes the effective roster name, including any copy suffix, to Desktop alongside the project and session. The optional IPC field `agentName` requires a project and 1 to 128 ASCII letters, digits, underscores or hyphens. A live scoped token cannot change or drop its bound name. Legacy unnamed registrations carry no agent identity. The name grants no write permission.
+
 Local team handoff acknowledgements use the separate `memory.handoff` control method. Desktop checks the live session ID and its agent token under the registration lock. One outgoing offer per session binds both registrations to the same exact local project, handoff digest and observed Git HEAD for ten minutes. Only the named successor can accept. Registration replacement, revocation or Desktop exit retires the receipt. The CLI checks ancestry before each explicit action. Desktop records agreement on the supplied evidence and grants no filesystem authority, reservation transfer or wake permission. Unscoped and remote registrations are ineligible.
 
 Passive project memory polling keeps consumer-specific delivery and acknowledgement state separate from a shared private history of observed revisions. The history stores up to 4,096 distinct IDs, kinds, observation times and sequence numbers per worktree and plan scope. It contains no filenames, text or credentials. Reading history does not acknowledge events or request a turn.

@@ -12,6 +12,7 @@ const LIFETIME: Duration = Duration::from_secs(600);
 struct Registration {
     token: String,
     project: Option<String>,
+    agent_name: Option<String>,
 }
 
 struct Offer {
@@ -40,8 +41,26 @@ impl Registry {
         token: String,
         project: Option<String>,
     ) -> bool {
+        self.register_agent(session, token, project, None)
+    }
+
+    pub(super) fn register_agent(
+        &mut self,
+        session: String,
+        token: String,
+        project: Option<String>,
+        agent_name: Option<String>,
+    ) -> bool {
         if !valid_session_id(&session)
             || !valid_agent_token(&token)
+            || agent_name.as_ref().is_some_and(|name| {
+                project.is_none()
+                    || name.is_empty()
+                    || name.len() > 128
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
             || (self.sessions.len() >= MAX_AGENT_TOKENS && !self.sessions.contains_key(&session))
             || project.as_ref().is_some_and(|path| {
                 path.len() > 32768
@@ -51,14 +70,22 @@ impl Registry {
             || self.sessions.iter().any(|(id, entry)| {
                 (project.is_some() || entry.project.is_some())
                     && entry.token == token
-                    && (id != &session || entry.project != project)
+                    && (id != &session
+                        || entry.project != project
+                        || entry.agent_name != agent_name)
             })
         {
             return false;
         }
         self.revoke(&session);
-        self.sessions
-            .insert(session, Registration { token, project });
+        self.sessions.insert(
+            session,
+            Registration {
+                token,
+                project,
+                agent_name,
+            },
+        );
         true
     }
 
@@ -178,6 +205,31 @@ mod tests {
             head: "e".repeat(40),
             action,
         }
+    }
+
+    #[test]
+    fn scoped_tokens_cannot_change_or_drop_the_registered_agent() {
+        let mut registry = Registry::default();
+        let project = Some(request(HandoffAction::Offer("next".into())).project);
+        let mut register = |project, name: Option<&str>| {
+            registry.register_agent(
+                "next".into(),
+                "b".repeat(32),
+                project,
+                name.map(str::to_owned),
+            )
+        };
+        assert!(!register(None, Some("dev-2")));
+        for invalid in ["", "../dev", "dev\n", &"x".repeat(129)] {
+            assert!(!register(project.clone(), Some(invalid)));
+        }
+        assert!(register(project.clone(), Some("dev_1-2")));
+        assert!(!register(project.clone(), Some("dev_1")));
+        assert!(!register(project, None));
+        assert_eq!(
+            registry.sessions["next"].agent_name.as_deref(),
+            Some("dev_1-2")
+        );
     }
 
     #[test]

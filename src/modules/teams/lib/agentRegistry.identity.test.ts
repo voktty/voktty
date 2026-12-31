@@ -41,7 +41,7 @@ it("retires the old token on replacement and checks the caller session", async (
 it("cannot rebind an active token to another session, project or privilege", () => {
   registerLiveAgent(worker);
   for (const change of [{ sessionId: "other" }, { projectPath: "/other" },
-    { isOrchestrator: true }, { remoteConnectionId: "other" }]) {
+    { agentName: "dev-2" }, { isOrchestrator: true }, { remoteConnectionId: "other" }]) {
     expect(() => registerLiveAgent({ ...worker, ...change })).toThrow();
     expect(getLiveAgentByToken(worker.agentToken)).toBe(worker);
   }
@@ -54,6 +54,7 @@ it.each([false, true])("ignores a late native registration result (%s)", async (
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
   expect(invoke).toHaveBeenCalledWith("control_register_agent_token", {
     sessionId: worker.sessionId, token: worker.agentToken, project: worker.projectPath,
+    agentName: worker.agentName,
   });
   const replacement = { ...worker, agentToken: "b".repeat(32) };
   registerLiveAgent(replacement);
