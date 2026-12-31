@@ -1,4 +1,5 @@
 import { t } from "@/modules/i18n";
+import { beginTeamCompaction, trackTeamWaits } from "@/modules/teams/lib/runtimeObservation";
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -1087,6 +1088,7 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
         };
 
         const pendingEditedEvents: HarnessEvent[] = [];
+        const trackWait = trackTeamWaits(sessionId, () => isCurrentTurn(sessionId, gen, turnOwner));
         const routeTurnEvent = (event: HarnessEvent) => {
           if (!isCurrentTurn(sessionId, gen, turnOwner)) return;
           if (editedResend && !editedResend.isAccepted()) {
@@ -1100,6 +1102,7 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
           ) {
             revealHandoff(wrap.text);
           }
+          trackWait?.(event);
           nudgeOpenEditors(event, workCwd);
           trackSessionEdits(sessionId, workCwd, event);
           const routed = routePlanEvent(event);
@@ -1599,6 +1602,7 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
       syncDockBadge(sessionsRef.current);
 
       void (async () => {
+        const finishObservation = beginTeamCompaction(sessionId, () => isCurrentTurn(sessionId, gen, turnOwner));
         try {
           await compactHarnessContext({
             harness: current.harness,
@@ -1631,6 +1635,7 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
                 : `${current.harness} could not compact this context`,
           });
         } finally {
+          finishObservation?.();
           // Guarded with a condition rather than an early return: a `return`
           // here would discard whatever the try or catch was propagating.
           if (isCurrentTurn(sessionId, gen, turnOwner)) {

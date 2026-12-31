@@ -200,6 +200,13 @@ up to 64 recent queued messages per sender across recipients. Older
 messages remain in the bus. Restarting Desktop clears live evidence,
 while previously observed event IDs remain available through `--history`.
 
+Use `--resolved-of developer` to see when a pending approval or question
+has been resolved in the current turn. A denial counts as a resolution.
+Cancellation and silence do not. Use `--compaction-of developer` to
+observe manual context compaction while it is running. Polling can miss
+short operations. History only includes observed revisions. An expired
+revision cannot be acknowledged.
+
 ### Close an Agent Session
 ```bash
 voktty agent close developer

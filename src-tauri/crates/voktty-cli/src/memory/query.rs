@@ -65,6 +65,8 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             | "--approval-of"
             | "--verdict-of"
             | "--messages-from"
+            | "--resolved-of"
+            | "--compaction-of"
             | "--state-dir"
             | "--batch"
             | "--accept-review"
@@ -104,17 +106,20 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         return Err(usage_error("--agent requires brief or delta"));
     }
     let state = values.remove("--state-dir").map(PathBuf::from);
-    let team_event = match (
-        values.remove("--approval-of"),
-        values.remove("--verdict-of"),
-        values.remove("--messages-from"),
-    ) {
-        (Some(name), None, None) => Some((events::Signal::Approval, name)),
-        (None, Some(name), None) => Some((events::Signal::Verdict, name)),
-        (None, None, Some(name)) => Some((events::Signal::Messages, name)),
-        (None, None, None) => None,
-        _ => return Err(usage_error("select only one team event stream")),
-    };
+    let mut team_event = None;
+    for (flag, signal) in [
+        ("--approval-of", events::Signal::Approval),
+        ("--verdict-of", events::Signal::Verdict),
+        ("--messages-from", events::Signal::Messages),
+        ("--resolved-of", events::Signal::Resolved),
+        ("--compaction-of", events::Signal::Compaction),
+    ] {
+        if let Some(name) = values.remove(flag) {
+            if team_event.replace((signal, name)).is_some() {
+                return Err(usage_error("select only one team event stream"));
+            }
+        }
+    }
     if team_event
         .as_ref()
         .is_some_and(|(_, name)| !matches!(mode, "events" | "ack") || !events::agent_name(name))

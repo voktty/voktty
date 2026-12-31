@@ -19,6 +19,12 @@ fn pending_messages_require_the_same_reader_and_live_revision() {
     check_stream("messages", "pending_message", "messageRevision");
 }
 
+#[test]
+fn runtime_receipts_require_the_same_reader_and_live_revision() {
+    check_stream("resolved", "wait_resolved", "runtimeRevision");
+    check_stream("compaction", "compacting", "runtimeRevision");
+}
+
 fn check_stream(kind: &str, condition: &str, field: &str) {
     let flag = if kind == "messages" {
         "--messages-from".to_string()

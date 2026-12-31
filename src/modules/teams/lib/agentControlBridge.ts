@@ -1,5 +1,6 @@
 import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
 import { currentVerdict } from "@/modules/teams/lib/currentVerdict";
+import { observeRuntime } from "@/modules/teams/lib/runtimeObservation";
 import { observeVerdict, recordVerdict } from "@/modules/teams/lib/verdictObservation";
 import {
   getHarnessSessionSnapshot,
@@ -554,6 +555,17 @@ export async function dispatchAgentMethod(
       if (observe && (!caller.session_id || !requestedProject || callerAgent.remoteConnectionId ||
           callerAgent.isRemote || projectPath.startsWith("remote://"))) {
         throw new AgentControlError("forbidden", "Expected a local team observation");
+      }
+      if (observe && (until === "wait_resolved" || until === "compacting")) {
+        checkReader();
+        const revision = observeRuntime(callerAgent, agentName, until);
+        return {
+          ok: true,
+          agent: agentName,
+          reader: callerAgent.agentName,
+          matched: Boolean(revision),
+          ...(revision ? { condition: until, runtimeRevision: revision } : {}),
+        };
       }
       if (observe && (until === "verdict" || until === "pending_message")) {
         return runProjectExclusive(projectPath, async () => {

@@ -7,6 +7,8 @@ import type { Session } from "@/modules/harness/lib/session";
 import type { HarnessEvent } from "@/modules/harness/lib/harness";
 import { createHarnessProjectReservations } from "@/modules/harness/lib/harnessProjectReservations";
 import { createPersistenceAdmission } from "@/modules/harness/lib/persistenceAdmission";
+import { clearLiveAgentRegistry, registerLiveAgent } from "@/modules/teams/lib/agentRegistry";
+import { observeRuntime } from "@/modules/teams/lib/runtimeObservation";
 
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
@@ -134,6 +136,7 @@ beforeEach(() => {
   mocks.canCompact.mockReset().mockReturnValue(false);
 });
 afterEach(() => {
+  clearLiveAgentRegistry();
   act(() => {
     for (const root of roots) root.unmount();
   });
@@ -146,6 +149,49 @@ afterEach(() => {
 });
 
 describe("instance-local Harness session execution", () => {
+  function register(id: string) {
+    const agent = {
+      sessionId: id, agentName: id, projectPath: "/repo", role: "dev",
+      isOrchestrator: false, permissions: { canManageAgents: false },
+      launchedAt: new Date().toISOString(), agentToken: crypto.randomUUID(),
+    };
+    registerLiveAgent(agent);
+    return agent;
+  }
+
+  it("reports paired live resolutions and retires them on stop", async () => {
+    let sink!: (event: HarnessEvent) => void;
+    let finish!: () => void;
+    mocks.send.mockImplementation((input) => {
+      sink = input.onEvent;
+      return new Promise<void>((done) => { finish = done; });
+    });
+    const engine = mount([chat("worker")]);
+    register("worker");
+    const reader = register("reader");
+    const revision = () => observeRuntime(reader, "worker", "wait_resolved");
+    await act(async () => { engine().onSubmit("worker", "first"); });
+    act(() => sink({ type: "approval.resolved", requestId: 7, decision: "allow" }));
+    expect(revision()).toBeUndefined();
+    act(() => sink({ type: "approval.requested", requestId: 7, title: "check" }));
+    act(() => sink({ type: "question.resolved", requestId: 7, decision: "answered" }));
+    expect(revision()).toBeUndefined();
+    act(() => sink({ type: "approval.resolved", requestId: 7, decision: "deny" }));
+    const first = revision();
+    expect(first).toEqual(expect.any(String));
+    expect(revision()).toBe(first);
+    act(() => sink({ type: "question.asked", requestId: 8, questions: [] }));
+    act(() => sink({ type: "question.resolved", requestId: 8, decision: "cancelled" }));
+    expect(revision()).toBeUndefined();
+    act(() => sink({ type: "question.asked", requestId: 9, questions: [] }));
+    act(() => sink({ type: "question.resolved", requestId: 9, decision: "answered" }));
+    expect(revision()).toEqual(expect.any(String));
+    expect(revision()).not.toBe(first);
+    act(() => engine().onStop("worker"));
+    expect(revision()).toBeUndefined();
+    await act(async () => { finish(); });
+  });
+
   function projectFixture() {
     const projects = createHarnessProjectReservations();
     const owner = createPersistenceAdmission().createOwner();
@@ -574,9 +620,13 @@ describe("instance-local Harness session execution", () => {
       });
     });
     const engine = mount([chat("compact")]);
+    register("compact");
+    const reader = register("reader");
     act(() => expect(engine().onCompactContext("compact")).toBe(true));
+    expect(observeRuntime(reader, "compact", "compacting")).toEqual(expect.any(String));
     expect(engine().sessions[0].busy).toBe(true);
     act(() => engine().onStop("compact"));
+    expect(observeRuntime(reader, "compact", "compacting")).toBeUndefined();
     act(() =>
       engine().updateSession("compact", (session) => ({
         ...session,

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dispatchAgentMethod } from "@/modules/teams/lib/agentControlBridge";
 import { openAgent } from "@/modules/teams/lib/agentLauncher";
 import { deliverPendingMessages } from "@/modules/teams/lib/teamBus";
+import { beginTeamCompaction, trackTeamWaits } from "@/modules/teams/lib/runtimeObservation";
 import {
   clearLiveAgentRegistry,
   registerLiveAgent,
@@ -114,7 +115,7 @@ afterEach(() => {
 
 const cli = process.env.VOKTTY_TEST_CLI;
 
-it.skipIf(!cli).each(["approval", "verdict", "messages"])("rechecks CLI %s batches across team registration changes", async (kind) => {
+it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction"])("rechecks CLI %s batches across team registration changes", async (kind) => {
   if (!cli) throw new Error("Missing test CLI");
   const bridge = await vi.importActual<typeof import("@/modules/harness/lib/harnessControlBridge")>(
     "@/modules/harness/lib/harnessControlBridge",
@@ -189,6 +190,32 @@ it.skipIf(!cli).each(["approval", "verdict", "messages"])("rechecks CLI %s batch
       });
       return JSON.parse(stdout).result;
     };
+    if (kind === "resolved" || kind === "compaction") {
+      expect((await poll()).items).toEqual([]);
+      const publish = () => {
+        if (kind === "compaction") return beginTeamCompaction(session.id, () => true);
+        const track = trackTeamWaits(session.id, () => true);
+        track?.({ type: "approval.requested", requestId: 7, title: "private" });
+        track?.({ type: "approval.resolved", requestId: 7, decision: "deny" });
+      };
+      const finish = publish();
+      const first = await poll();
+      expect(first.items).toMatchObject([{ kind, source: "worker" }]);
+      expect(await poll()).toEqual(first);
+      publish();
+      finish?.();
+      await expect(poll(first.batch)).rejects.toThrow();
+      const current = await poll();
+      expect(current.items).not.toEqual(first.items);
+      expect((await poll(current.batch)).acknowledged).toBe(true);
+      expect((await poll()).items).toEqual([]);
+      register(session.id, "worker", project);
+      expect((await poll()).items).toEqual([]);
+      expect((await poll(undefined, true)).retained).toBe(2);
+      expect(writeTextFile).not.toHaveBeenCalled();
+      expect(submit).not.toHaveBeenCalled();
+      return;
+    }
     if (kind === "verdict" || kind === "messages") {
       const timestamp = "2024-01-01T00:00:00Z";
       snapshot(timestamp, timestamp);

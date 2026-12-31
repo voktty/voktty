@@ -27,7 +27,15 @@ fn valid(id: &str, kind: &str) -> bool {
     digest(id)
         && matches!(
             kind,
-            "handoff" | "tracking" | "log" | "branch" | "approval" | "verdict" | "messages"
+            "handoff"
+                | "tracking"
+                | "log"
+                | "branch"
+                | "approval"
+                | "verdict"
+                | "messages"
+                | "resolved"
+                | "compaction"
         )
 }
 

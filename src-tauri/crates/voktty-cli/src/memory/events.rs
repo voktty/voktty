@@ -18,6 +18,8 @@ pub(super) enum Signal {
     Approval,
     Verdict,
     Messages,
+    Resolved,
+    Compaction,
 }
 
 fn team_page(
@@ -32,6 +34,8 @@ fn team_page(
         Signal::Approval => ("approval", "waiting_approval", "approvalRevision"),
         Signal::Verdict => ("verdict", "verdict", "verdictRevision"),
         Signal::Messages => ("messages", "pending_message", "messageRevision"),
+        Signal::Resolved => ("resolved", "wait_resolved", "runtimeRevision"),
+        Signal::Compaction => ("compaction", "compacting", "runtimeRevision"),
     };
     let reply = team_request(
         voktty_control_protocol::METHOD_AGENT_WAIT,
