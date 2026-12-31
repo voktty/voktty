@@ -23,9 +23,15 @@ fn pending_messages_require_the_same_reader_and_live_revision() {
 fn runtime_receipts_require_the_same_reader_and_live_revision() {
     check_stream("resolved", "wait_resolved", "runtimeRevision");
     check_stream("compaction", "compacting", "runtimeRevision");
+    check_stream("test", "test_finished", "runtimeRevision");
 }
 
 fn check_stream(kind: &str, condition: &str, field: &str) {
+    let target = if kind == "test" {
+        "cargo:test"
+    } else {
+        "worker"
+    };
     let flag = if kind == "messages" {
         "--messages-from".to_string()
     } else {
@@ -47,7 +53,7 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
             if batch.is_some() { "ack" } else { "events" },
             "one",
             &flag,
-            "worker",
+            target,
             "--json",
             "--state-dir",
         ])
@@ -86,7 +92,7 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
         assert_eq!(request["params"]["until"], condition);
         assert_eq!(request["caller"]["session_id"], "session");
         let mut result =
-            json!({"ok":true,"reader":reader,"agent":"worker","matched":revision.is_some()});
+            json!({"ok":true,"reader":reader,"agent":target,"matched":revision.is_some()});
         if let Some(value) = revision {
             result[field] = json!(value);
             if kind == "approval" {

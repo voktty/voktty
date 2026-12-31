@@ -217,6 +217,8 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("Assign: voktty memory assignment (--preview | --accept-review <digest>) < assignment.json");
             println!("Watch: voktty memory ack <consumer> --state-dir <private-directory> --batch <id>");
             println!("Watch: voktty memory events <consumer> --state-dir <private-directory> [--limit N]");
+            println!("Reservation age alert: add --resource-ttl-seconds <positive seconds> to events, history and ack. Never releases slots.");
+            println!("Workbench: add --test-of <task-id> to events, history and ack");
             println!("Team streams: add one of --approval-of, --verdict-of, --messages-from, --resolved-of or --compaction-of followed by an agent name to events, history and ack");
             println!("History: add --history [--cursor <cursor>] to events to read observed revisions without acknowledging them");
             println!("Inspect: voktty memory review --preview [--limit N]");

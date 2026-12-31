@@ -1,5 +1,6 @@
 import { native } from "@/modules/ai/lib/native";
 import { playVokttySound } from "@/modules/sound";
+import { currentWorkspaceScopeKey } from "@/modules/workspace/env";
 import { create } from "zustand";
 import { discoverProjectTasks, type ProjectTask } from "./lib/taskDiscovery";
 import { parseTestResults, type TestResult } from "./lib/testResults";
@@ -7,6 +8,7 @@ import { parseTestResults, type TestResult } from "./lib/testResults";
 const MAX_OUTPUT = 1024 * 1024;
 let pollPending = false;
 let loadGeneration = 0;
+let workspaceGeneration = 0;
 
 function joinPath(root: string, relative: string): string {
   const separator = root.includes("\\") && !root.includes("/") ? "\\" : "/";
@@ -23,6 +25,7 @@ async function readText(path: string): Promise<string | null> {
 }
 
 export type TaskRun = {
+  testGeneration?: number;
   taskId: string;
   handle: number;
   startedAt: number;
@@ -61,6 +64,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     const generation = ++loadGeneration;
     const previous = get();
     const workspaceChanged = previous.root !== root || previous.scopeKey !== scopeKey;
+    if (workspaceChanged) workspaceGeneration++;
     if (workspaceChanged && previous.run && !previous.run.exited) {
       await native.shellBgKill(previous.run.handle).catch(() => {});
     }
@@ -106,12 +110,20 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   start: async (task) => {
     const root = get().root;
     if (!root || get().run && !get().run?.exited) return;
+    const generation = workspaceGeneration;
+    const localTest = task.kind === "test" && get().scopeKey === "local" &&
+      currentWorkspaceScopeKey() === "local";
     set({ error: null, testResults: [] });
     try {
       const handle = await native.shellBgSpawn(task.command, root);
+      if (generation !== workspaceGeneration || get().root !== root) {
+        await native.shellBgKill(handle).catch(() => {});
+        return;
+      }
       set({
         run: {
           taskId: task.id,
+          ...(localTest ? { testGeneration: generation } : {}),
           handle,
           startedAt: Date.now(),
           output: "",
@@ -134,7 +146,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     pollPending = true;
     try {
       const response = await native.shellBgLogs(current.handle, current.offset);
-      if (get().run?.handle !== current.handle) return;
+      if (get().run !== current) return;
       const output = `${current.output}${response.bytes}`.slice(-MAX_OUTPUT);
       set({
         run: {
@@ -165,9 +177,28 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     if (!current) return;
     const wasRunning = !current.exited;
     await native.shellBgKill(current.handle).catch(() => {});
+    if (get().run?.handle !== current.handle) return;
     set({ run: { ...current, exited: true, exitCode: null } });
     if (wasRunning) playVokttySound("cancel", { retrigger: "restart" });
   },
 
   clearOutput: () => set({ run: null, testResults: [], error: null }),
 }));
+
+const testRevisions = new WeakMap<TaskRun, WeakMap<object, string>>();
+
+export function observeCompletedTest(root: string, taskId: string, reader: object) {
+  const state = useTaskStore.getState();
+  const run = state.run;
+  if (state.scopeKey !== "local" || state.root !== root || !run?.exited ||
+      run.taskId !== taskId || run.testGeneration !== workspaceGeneration ||
+      !Number.isInteger(run.exitCode)) return;
+  let readers = testRevisions.get(run);
+  if (!readers) {
+    readers = new WeakMap();
+    testRevisions.set(run, readers);
+  }
+  const revision = readers.get(reader) ?? crypto.randomUUID();
+  readers.set(reader, revision);
+  return revision;
+}

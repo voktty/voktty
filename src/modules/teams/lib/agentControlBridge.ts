@@ -556,6 +556,18 @@ export async function dispatchAgentMethod(
           callerAgent.isRemote || projectPath.startsWith("remote://"))) {
         throw new AgentControlError("forbidden", "Expected a local team observation");
       }
+      if (observe && until === "test_finished") {
+        const { observeCompletedTest } = await import("@/modules/workbench/taskStore");
+        checkReader();
+        const revision = observeCompletedTest(projectPath, agentName, callerAgent);
+        return {
+          ok: true,
+          agent: agentName,
+          reader: callerAgent.agentName,
+          matched: Boolean(revision),
+          ...(revision ? { condition: until, runtimeRevision: revision } : {}),
+        };
+      }
       if (observe && (until === "wait_resolved" || until === "compacting")) {
         checkReader();
         const revision = observeRuntime(callerAgent, agentName, until);

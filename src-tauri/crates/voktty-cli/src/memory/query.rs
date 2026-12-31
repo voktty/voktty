@@ -18,6 +18,7 @@ pub(crate) struct Options {
     file: Option<String>,
     agent: Option<String>,
     team_event: Option<(events::Signal, String)>,
+    resource_ttl: Option<u32>,
     state: Option<PathBuf>,
     batch: Option<String>,
     review: Option<String>,
@@ -67,6 +68,8 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             | "--messages-from"
             | "--resolved-of"
             | "--compaction-of"
+            | "--test-of"
+            | "--resource-ttl-seconds"
             | "--state-dir"
             | "--batch"
             | "--accept-review"
@@ -113,6 +116,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         ("--messages-from", events::Signal::Messages),
         ("--resolved-of", events::Signal::Resolved),
         ("--compaction-of", events::Signal::Compaction),
+        ("--test-of", events::Signal::Test),
     ] {
         if let Some(name) = values.remove(flag) {
             if team_event.replace((signal, name)).is_some() {
@@ -120,15 +124,27 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             }
         }
     }
-    if team_event
-        .as_ref()
-        .is_some_and(|(_, name)| !matches!(mode, "events" | "ack") || !events::agent_name(name))
-    {
+    if team_event.as_ref().is_some_and(|(signal, name)| {
+        !matches!(mode, "events" | "ack") || !signal.valid_target(name)
+    }) {
         return Err(usage_error(
-            "team streams require events or ack and an agent name",
+            "team streams require events or ack and a valid target",
         ));
     }
     let batch = values.remove("--batch");
+    let resource_ttl = values
+        .remove("--resource-ttl-seconds")
+        .map(|raw| {
+            raw.parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0 && team_event.is_none() && matches!(mode, "events" | "ack"))
+                .ok_or_else(|| {
+                    usage_error(
+                        "resource TTL requires a separate event stream and positive seconds",
+                    )
+                })
+        })
+        .transpose()?;
     let history = values.remove("--history").is_some();
     if history && mode != "events" {
         return Err(usage_error("--history requires events"));
@@ -252,6 +268,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         file,
         agent,
         team_event,
+        resource_ttl,
         state,
         batch,
         review,
@@ -352,7 +369,7 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         return Err(map_error(ReadError::Unavailable));
     }
     let root = resolved_root(&scope).ok_or_else(|| map_error(ReadError::Unavailable))?;
-    if o.history || o.team_event.is_some() {
+    if o.history || o.team_event.is_some() || o.resource_ttl.is_some() {
         let result = events::page(root, &std::collections::BTreeMap::new(), &o, &control)?;
         if as_json {
             println!("{}", json!({"ok":true,"result":result}));

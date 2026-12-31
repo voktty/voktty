@@ -156,6 +156,26 @@ leave the existing file untouched. A new timestamp changes the verdict ID.
 
 ## Passive events and retention
 
+Select one optional stream per invocation. Repeat its flag on history and
+acknowledgement requests. The team streams require a registered local reader.
+
+| Flag | Observation |
+| --- | --- |
+| `--approval-of developer` | Pending Harness permission requests |
+| `--verdict-of developer` | Current verdict published to this agent |
+| `--messages-from developer` | Pending messages addressed to this agent |
+| `--resolved-of developer` | A paired approval or question resolution in the current turn |
+| `--compaction-of developer` | Manual context compaction in progress |
+| `--test-of cargo:test` | Workbench has observed a local test process exit, successful or failed |
+| `--resource-ttl-seconds 3600` | Standalone age alert for resource reservations updated at least an hour ago |
+
+Workbench uses task IDs such as `package:test`, `cargo:test` and `custom:unit`.
+The current run remains observable until replaced or cleared. Use Workbench
+to inspect the outcome. The memory stream omits output and command arguments.
+The resource threshold is a caller-selected reminder based on `updatedAt`.
+Check the owner before acting. The alert never frees a slot. The task
+reference is a digest, and the history is separate for each threshold.
+
 ```sh
 voktty memory events reviewer --state-dir <private-directory> --limit 8 --json
 voktty memory events reviewer --state-dir <private-directory> --history --limit 8 --json

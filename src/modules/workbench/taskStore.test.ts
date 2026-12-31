@@ -9,7 +9,7 @@ const nativeMock = vi.hoisted(() => ({
 
 vi.mock("@/modules/ai/lib/native", () => ({ native: nativeMock }));
 
-import { useTaskStore } from "./taskStore";
+import { observeCompletedTest, useTaskStore } from "./taskStore";
 
 describe("useTaskStore", () => {
   beforeEach(() => {
@@ -54,6 +54,46 @@ describe("useTaskStore", () => {
 
     await useTaskStore.getState().stop();
     expect(nativeMock.shellBgKill).toHaveBeenCalledWith(42);
+  });
+
+  it("observes only completed local test processes under their original reader and root", async () => {
+    const task = { id: "cargo:test", kind: "test", label: "Test", command: "cargo test", source: "cargo" } as const;
+    const reader = {};
+    const read = () => observeCompletedTest("/repo", task.id, reader);
+    nativeMock.readFile.mockRejectedValue(new Error("missing"));
+    nativeMock.shellBgSpawn.mockResolvedValue(91);
+    nativeMock.shellBgLogs.mockResolvedValue({
+      bytes: "secret log", next_offset: 10, dropped: 0, exited: true, exit_code: 1,
+    });
+    const store = useTaskStore.getState();
+    await store.load("/repo", "local");
+    await store.start(task);
+    expect(read()).toBeUndefined();
+    await store.poll();
+    const first = read();
+    expect(first).toEqual(expect.any(String));
+    expect(read()).toBe(first);
+    expect(observeCompletedTest("/repo", task.id, {})).not.toBe(first);
+    expect(observeCompletedTest("/other", task.id, reader)).toBeUndefined();
+    await store.start({ ...task, kind: "build" });
+    await store.poll();
+    expect(read()).toBeUndefined();
+    await store.load("/repo", "ssh:fixture");
+    await store.start(task);
+    await store.poll();
+    expect(read()).toBeUndefined();
+    await store.load("/repo", "local");
+    let resolve!: (value: number) => void;
+    nativeMock.shellBgSpawn.mockReturnValueOnce(new Promise<number>((done) => { resolve = done; }));
+    nativeMock.shellBgKill.mockResolvedValue(undefined);
+    const opening = store.start(task);
+    await store.load("/other", "local");
+    await store.load("/repo", "local");
+    resolve(92);
+    await opening;
+    expect(nativeMock.shellBgKill).toHaveBeenCalledWith(92);
+    expect(useTaskStore.getState().run).toBeNull();
+    expect(read()).toBeUndefined();
   });
 
   it("cancels and clears a run when the workspace changes", async () => {

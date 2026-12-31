@@ -20,6 +20,23 @@ pub(super) enum Signal {
     Messages,
     Resolved,
     Compaction,
+    Test,
+}
+
+impl Signal {
+    pub(super) fn valid_target(self, value: &str) -> bool {
+        if self != Self::Test {
+            return agent_name(value);
+        }
+        value.len() <= 256
+            && value.split_once(':').is_some_and(|(source, id)| {
+                matches!(source, "package" | "cargo" | "custom")
+                    && !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+            })
+    }
 }
 
 fn team_page(
@@ -36,6 +53,7 @@ fn team_page(
         Signal::Messages => ("messages", "pending_message", "messageRevision"),
         Signal::Resolved => ("resolved", "wait_resolved", "runtimeRevision"),
         Signal::Compaction => ("compaction", "compacting", "runtimeRevision"),
+        Signal::Test => ("test", "test_finished", "runtimeRevision"),
     };
     let reply = team_request(
         voktty_control_protocol::METHOD_AGENT_WAIT,
@@ -131,6 +149,17 @@ pub(super) fn page(
     }
     let phase = control.read_control().map_err(map_error)?;
     if options.history {
+        if let Some(ttl) = options.resource_ttl {
+            let scope = hash(json!(["resource-v1", root, options.plans, ttl]));
+            return LocalMemoryStore::read_scoped_history(
+                &parent,
+                &scope,
+                options.cursor.as_deref(),
+                options.limit,
+                &phase,
+            )
+            .map_err(map_error);
+        }
         return LocalMemoryStore::read_project_history(
             &parent,
             root,
@@ -141,10 +170,17 @@ pub(super) fn page(
         )
         .map_err(map_error);
     }
-    let scope = LocalMemoryStore::event_scope(root, options.plans.as_deref())
-        .map_err(|e| map_error(ReadError::Store(e)))?;
+    let scope = match options.resource_ttl {
+        Some(ttl) => hash(json!(["resource-v1", root, options.plans, ttl])),
+        None => LocalMemoryStore::event_scope(root, options.plans.as_deref())
+            .map_err(|e| map_error(ReadError::Store(e)))?,
+    };
     let store = LocalMemoryStore::create_private(&parent, &phase).map_err(map_error)?;
-    let key = hash(json!([root, options.terms, options.plans]));
+    let key = if options.resource_ttl.is_some() {
+        hash(json!([scope, options.terms]))
+    } else {
+        hash(json!([root, options.terms, options.plans]))
+    };
     let mut ids = BTreeMap::new();
     let mut events = BTreeMap::new();
     let mut history = BTreeMap::new();
@@ -170,7 +206,24 @@ pub(super) fn page(
         };
         add(kind, path, text);
     }
-    if let Some(branch) = check::git_text(root, &["symbolic-ref", "--short", "HEAD"]) {
+    if let Some(ttl) = options.resource_ttl {
+        let now = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now());
+        let mut tasks = std::collections::BTreeSet::new();
+        for record in assignment::observe(root, control).map_err(map_error)? {
+            let res = &record.reservation;
+            if res.resources.is_empty() {
+                continue;
+            }
+            if !tasks.insert(res.task.clone()) {
+                return Err(usage_error("ambiguous resource reservation"));
+            }
+            let updated = chrono::DateTime::parse_from_rfc3339(&res.updated_at)
+                .map_err(|_| usage_error("invalid reservation timestamp"))?;
+            if now.signed_duration_since(updated).num_seconds() >= i64::from(ttl) {
+                add("resource", &hash(json!(res.task)), &hash(json!(record)));
+            }
+        }
+    } else if let Some(branch) = check::git_text(root, &["symbolic-ref", "--short", "HEAD"]) {
         add("branch", "HEAD", &branch);
     }
     if options.batch.is_none() {

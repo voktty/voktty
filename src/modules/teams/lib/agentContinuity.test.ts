@@ -115,7 +115,7 @@ afterEach(() => {
 
 const cli = process.env.VOKTTY_TEST_CLI;
 
-it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction"])("rechecks CLI %s batches across team registration changes", async (kind) => {
+it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction", "test"])("rechecks CLI %s batches across team registration changes", async (kind) => {
   if (!cli) throw new Error("Missing test CLI");
   const bridge = await vi.importActual<typeof import("@/modules/harness/lib/harnessControlBridge")>(
     "@/modules/harness/lib/harnessControlBridge",
@@ -174,7 +174,7 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
     const poll = async (batch?: string, history = false) => {
       const { stdout } = await execute(resolve(cli), [
         "memory", batch ? "ack" : "events", "reviewer",
-        kind === "messages" ? "--messages-from" : `--${kind}-of`, "worker",
+        kind === "messages" ? "--messages-from" : `--${kind}-of`, kind === "test" ? "cargo:test" : "worker",
         "--state-dir", state, "--json", ...(batch ? ["--batch", batch] : []),
         ...(history ? ["--history"] : []),
       ], {
@@ -190,6 +190,33 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
       });
       return JSON.parse(stdout).result;
     };
+    if (kind === "test") {
+      const { native } = await import("@/modules/ai/lib/native");
+      const { useTaskStore } = await import("@/modules/workbench/taskStore");
+      const store = useTaskStore.getState();
+      const spawn = vi.spyOn(native, "shellBgSpawn").mockResolvedValue(81);
+      const logs = vi.spyOn(native, "shellBgLogs").mockResolvedValue({
+        bytes: "private output", next_offset: 14, dropped: 0, exited: true, exit_code: 1,
+      });
+      try {
+        await store.load(project, "local");
+        await store.start({ id: "cargo:test", source: "cargo", label: "test", kind: "test", command: "cargo test" });
+        expect((await poll()).items).toEqual([]);
+        await store.poll();
+        const completed = await poll();
+        expect(completed.items).toMatchObject([{ kind, source: "cargo:test" }]);
+        expect(JSON.stringify(completed)).not.toContain("private output");
+        expect((await poll(completed.batch)).acknowledged).toBe(true);
+        expect((await poll()).items).toEqual([]);
+        expect(spawn).toHaveBeenCalledTimes(1);
+        expect(logs).toHaveBeenCalledTimes(1);
+      } finally {
+        store.clearOutput();
+        spawn.mockRestore();
+        logs.mockRestore();
+      }
+      return;
+    }
     if (kind === "resolved" || kind === "compaction") {
       expect((await poll()).items).toEqual([]);
       const publish = () => {

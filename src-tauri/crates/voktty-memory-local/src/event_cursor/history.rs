@@ -36,6 +36,8 @@ fn valid(id: &str, kind: &str) -> bool {
                 | "messages"
                 | "resolved"
                 | "compaction"
+                | "test"
+                | "resource"
         )
 }
 

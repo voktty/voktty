@@ -558,6 +558,10 @@ The local `--messages-from <agent>` stream reports one revision for the observed
 
 Local runtime streams require a unique live registration for the named agent. `--resolved-of` exposes the latest paired, non-cancelled approval or question resolution in the current Harness turn. It tracks up to 256 outstanding requests by kind and ID. A new request retires the previous observation. `--compaction-of` observes a running manual Harness compaction until settlement or retirement of its turn. Both use reader-specific revisions and omit decisions, answers and prompts. Polling neither resolves a request nor starts compaction.
 
+The local `--test-of <task-id>` stream reads the current Workbench test run after a native process exit with a numeric code. Its receipt is bound to the task, reader registration, project and local workspace generation. Failed tests count as completions. A stop with no exit code does not. Polling cannot launch a command or return logs.
+
+Standalone resource age alerts require an explicit `--resource-ttl-seconds` threshold. The CLI compares the declared reservation update time with the local clock and reports a digest for each overdue resource claim. Thresholds have separate histories and delivery scopes. These observations confer no authority to release, transfer or reuse the resource.
+
 - **Ephemeral token authentication**: Every launched agent receives a cryptographically generated `VOKTTY_AGENT_TOKEN`. The token is held in-memory and validated natively by the control bridge. Tokens are strictly ephemeral: never saved to disk, team state, log streams, process arguments, or SSH transports.
 - **Supervisor mode enforcement**: Agents designated as `supervised` in the roster cannot be relaxed to `automatic` by subordinate calls or orchestrators; callers can only enforce stricter supervision.
 - **Rate limiting and recursion mitigation**: Inter-agent message exchanges are capped at 30 messages per minute. Each message decrements a hop counter (default 8) to prevent autonomous ping-pong loops.
