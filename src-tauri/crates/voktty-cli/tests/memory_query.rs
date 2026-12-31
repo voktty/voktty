@@ -274,6 +274,14 @@ fn review_preserves_duplicates() {
     std::fs::copy(root.join(".voktty/plans/task.md"), &duplicate).unwrap();
     let report = cli(root, &["review", "--preview"]);
     assert!(report.to_string().contains("duplicateOf"));
+    let digest = report["result"]["digest"].as_str().unwrap();
+    let verify = ["review", "--preview", "--since", digest];
+    assert_eq!(cli(root, &verify), report);
+    let other = fixture();
+    fs::copy(&duplicate, other.path().join(".voktty/plans/other.md")).unwrap();
+    assert_eq!(cli(other.path(), &verify)["ok"], false);
+    fs::write(&duplicate, "changed").unwrap();
+    assert_eq!(cli(root, &verify)["ok"], false);
     assert!(duplicate.exists());
 }
 

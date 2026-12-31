@@ -161,13 +161,13 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         && terms.trim().is_empty())
         || terms.len() > 256
         || terms.chars().any(char::is_control)
-        || (mode == "delta") != since.is_some()
+        || (mode != "review" && (mode == "delta") != since.is_some())
         || since
             .as_ref()
             .is_some_and(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
     {
         return Err(usage_error(
-            "expected search terms and --since <digest> only for delta",
+            "expected search terms, --since <digest> requires delta or review",
         ));
     }
     let number = |key: &str, default: usize| {
@@ -312,7 +312,10 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         docs.retain(|p, _| p == path);
     }
     if o.mode == "review" {
-        let result = review::report(&docs, &config, o.limit);
+        let result = review::report(&docs, &config, o.limit, root);
+        if o.since.is_some_and(|expected| result["digest"] != expected) {
+            return Err(usage_error("memory review changed, request a new preview"));
+        }
         println!(
             "{}",
             if as_json {

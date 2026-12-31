@@ -129,9 +129,14 @@ voktty memory events reviewer --state-dir <private-directory> --limit 8 --json
 voktty memory events reviewer --state-dir <private-directory> --history --limit 8 --json
 voktty memory ack reviewer --state-dir <private-directory> --batch <id> --json
 voktty memory review --preview --json
+voktty memory review --preview --since <digest> --json
 voktty memory measure --json
 voktty memory check --before HEAD --json
 ```
+
+Repeat a review with its digest to reject changes to the checkout location, observed
+documents, configuration or full findings, including age-based changes beyond the
+display limit. A matching preview neither moves files nor validates unobserved links.
 
 Choose an existing application-owned local directory outside Git. Only digests and delivery
 metadata are retained under its private project-memory directory. The first call observes

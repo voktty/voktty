@@ -1,12 +1,18 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) fn report(docs: &BTreeMap<String, String>, config: &Value, limit: usize) -> Value {
+pub(super) fn report(
+    docs: &BTreeMap<String, String>,
+    config: &Value,
+    limit: usize,
+    root: &std::path::Path,
+) -> Value {
     let mut fingerprints = BTreeMap::new();
     let mut latest = BTreeMap::new();
     let mut findings = Vec::new();
     let mut digest = Sha256::new();
-    digest.update(config.to_string());
+    digest.update(Sha256::digest(root.as_os_str().as_encoded_bytes()));
+    digest.update(Sha256::digest(config.to_string()));
     let days = config["archive"]["afterDays"].as_u64().unwrap_or(30);
     let cutoff = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -82,6 +88,8 @@ pub(super) fn report(docs: &BTreeMap<String, String>, config: &Value, limit: usi
             findings.push(json!({"path":path,"action":"review archive","destination":format!(".voktty/archive/{}/{name}",&name[..7])}));
         }
     }
+    // Crossing the age threshold can change a proposal without a file edit.
+    digest.update(json!([incomplete, &findings]).to_string());
     let count = findings.len();
     findings.truncate(limit);
     json!({"preview":true,"incomplete":incomplete,"digest":hex::encode(digest.finalize()),"findings":findings,"total":count,"omitted":count.saturating_sub(limit),"files":docs.len()})
@@ -101,7 +109,7 @@ mod tests {
             );
         }
         docs.insert("plans/TRACKING.md".into(), note.into());
-        report(&docs, &json!({}), 10)["findings"]
+        report(&docs, &json!({}), 10, std::path::Path::new("fixture"))["findings"]
             .as_array()
             .unwrap()
             .iter()
