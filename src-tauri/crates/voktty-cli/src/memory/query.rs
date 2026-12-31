@@ -167,25 +167,68 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     let docs =
         read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
     let identity = hex::encode(Sha256::digest(root.as_os_str().as_encoded_bytes()));
+    let mut context = Value::Null;
+    let mut selection_scope = identity.clone();
+    if o.mode != "query" {
+        let changes = check::git_text(
+            root,
+            &[
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=normal",
+            ],
+        );
+        context = json!({
+            "head":check::git_text(root,&["rev-parse","--verify","HEAD"]).map(|s|s.trim().to_owned()),
+            "branch":check::git_text(root,&["symbolic-ref","--short","HEAD"]).map(|s|s.trim().to_owned()),
+            "dirty":changes.as_ref().map(|s|!s.is_empty()),
+            "authority":"evidence only"
+        });
+        selection_scope = hex::encode(Sha256::digest(
+            json!([identity, context, changes]).to_string(),
+        ));
+    }
     let mut result = select_memory(
         &docs,
-        &identity,
+        &selection_scope,
         &o.terms,
         o.section.as_deref(),
         o.cursor.as_deref(),
-        o.budget,
+        if context.is_null() {
+            o.budget
+        } else {
+            o.budget.saturating_sub(256).max(1024)
+        },
         o.limit,
     )
     .map_err(usage_error)?;
     result["scope"] = json!(identity);
     result["readBytes"] = json!(docs.values().map(String::len).sum::<usize>());
+    if !context.is_null() {
+        result["worktree"] = context;
+        if o.section.is_some() && o.cursor.is_none() {
+            let evidence = select_memory(&docs, &identity, &o.terms, None, None, 2048, 5)
+                .map_err(usage_error)?;
+            result["related"] = evidence["items"].clone();
+            if result.to_string().len() + 24 > o.budget {
+                result["related"] = Value::Null;
+            }
+        }
+    }
     if let Some(since) = o.since {
         let changed = result["digest"] != since;
         result["changed"] = json!(changed);
         if !changed {
             result["items"] = json!([]);
             result["cursor"] = Value::Null;
+            result["related"] = Value::Null;
         }
+    }
+    if result.to_string().len() + 24 > o.budget {
+        return Err(usage_error("increase output budget"));
     }
     if as_json {
         println!("{}", json!({"ok":true,"result":result}));
@@ -202,7 +245,15 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         if result["ambiguous"] == true {
             println!("Multiple sections match. Select a source before acting.");
         }
-        for item in result["items"].as_array().into_iter().flatten() {
+        if !result["worktree"].is_null() {
+            println!("Worktree {}", result["worktree"]);
+        }
+        for item in result["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(result["related"].as_array().into_iter().flatten())
+        {
             println!(
                 "{}:{}-{}\n{}",
                 terminal_text(item["path"].as_str().unwrap_or_default()),
