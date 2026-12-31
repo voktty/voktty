@@ -102,6 +102,12 @@ No daemon, mailbox access, model calls or background sends are installed.
 disabled without a trusted adapter that atomically enforces the grant. The test adapter is
 simulated. The CLI has no live wake adapter.
 
+`wake_simulator.py` exercises admission with synthetic session observations and a temporary
+SQLite database. Each accepted event reserves its full simulated turn cap and one turn
+in the same transaction. Reopening requires explicit authorization and retains prior
+charges and event IDs. Idle observations are local to each simulator instance. The tests
+do not establish live session ownership, provider billing or delivery.
+
 Review reports identical files and conservative archive suggestions. It never moves files.
 Check references, open tasks, waits and project-specific language manually. An incomplete
 report means the bounded reference scan stopped early. Check preservation after manual moves.
