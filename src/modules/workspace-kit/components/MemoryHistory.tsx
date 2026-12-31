@@ -1,7 +1,10 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/modules/i18n";
-import type { HistoryPage } from "@/modules/workspace-kit/lib/memoryHistory";
+import {
+  checkOlderPage,
+  type HistoryPage,
+} from "@/modules/workspace-kit/lib/memoryHistory";
 
 type Reader = (cursor: string | null) => Promise<HistoryPage>;
 
@@ -22,6 +25,7 @@ export function MemoryHistory({ read }: { read: Reader }) {
     setResult({ owner: read, status: "loading", page: page ?? null });
     try {
       const next = await read(cursor);
+      if (cursor && page) checkOlderPage(page, next);
       if (pending.current === read)
         setResult({ owner: read, status: "ready", page: next });
     } catch {

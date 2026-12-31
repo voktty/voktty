@@ -16,6 +16,21 @@ function invalid(): never {
   throw new Error("Invalid memory history page");
 }
 
+export function checkOlderPage(current: HistoryPage, next: HistoryPage) {
+  const last = current.items[current.items.length - 1];
+  if (
+    !last ||
+    !current.cursor ||
+    (next.cursor && next.cursor.slice(0, 64) !== current.cursor.slice(0, 64)) ||
+    next.items.some(
+      (item) =>
+        item.sequence >= last.sequence ||
+        current.items.some((previous) => previous.id === item.id),
+    )
+  )
+    invalid();
+}
+
 function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }

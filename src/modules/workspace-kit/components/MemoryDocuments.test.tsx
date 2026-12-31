@@ -46,7 +46,7 @@ function button(label: string) {
   return found;
 }
 function historyPage(sequence: number) {
-  const id = "b".repeat(64);
+  const id = sequence.toString(16).padStart(64, "0");
   return {
     schema: 1,
     history: true,
@@ -112,6 +112,31 @@ it("reads local history explicitly and pages with the original selection", async
   expect(container.textContent).toContain("projectMemory.history.log");
   expect(container.textContent).not.toContain("projectMemory.history.older");
   expect(invoke).toHaveBeenCalledTimes(6);
+});
+
+it("keeps the last valid history page when a continuation repeats or changes scope", async () => {
+  await click("common.browse");
+  const first = historyPage(3);
+  invoke.mockResolvedValueOnce(first);
+  await click("projectMemory.history.title");
+  const older = historyPage(2);
+  for (const invalid of [
+    first,
+    { ...older, cursor: older.cursor?.replace(/^a/, "c") },
+    { ...historyPage(1), items: [{ ...historyPage(1).items[0], id: first.items[0].id }] },
+  ]) {
+    invoke.mockResolvedValueOnce(invalid);
+    await click("projectMemory.history.older");
+    expect(container.textContent).toContain("projectMemory.error");
+    expect(container.textContent).toContain("projectMemory.history.branch");
+  }
+  invoke.mockResolvedValueOnce(historyPage(1));
+  await click("projectMemory.history.older");
+  expect(container.textContent).not.toContain("projectMemory.error");
+  expect(container.textContent).toContain("projectMemory.history.log");
+  expect(invoke.mock.calls.slice(5).every(([command, args]) =>
+    command === "project_memory_history" && args.cursor === first.cursor,
+  )).toBe(true);
 });
 
 it("rejects malformed history without replacing documents and drops late pages", async () => {
