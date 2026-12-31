@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { useTranslation } from "@/modules/i18n";
+import { handoffSummary, latestHandoffs } from "@/modules/workspace-kit/lib/handoffSummary";
 import type { MemoryDocumentsState } from "@/modules/workspace-kit/lib/memoryPanel";
 
 export function MemoryDocuments({
@@ -24,17 +25,14 @@ export function MemoryDocuments({
       path.toLowerCase().includes(needle) ||
       (fact.kind === "file" && fact.text.toLowerCase().includes(needle)),
   );
-  const latest = files
-    .filter(
-      ({ path, fact }) =>
-        fact.kind === "file" &&
-        /^\.voktty\/continuity\/handoffs\/\d{4}-\d\d-\d\d-\d{4}-.+\.md$/.test(path),
-    )
-    .sort((a, b) => b.path.localeCompare(a.path))[0];
+  const latest = latestHandoffs(files);
   const file =
     files.find((item) => item.path === selected) ??
-    latest ??
-    files.find((item) => item.fact.kind === "file");
+    (latest.length
+      ? latest.length === 1 ? latest[0] : undefined
+      : files.find((item) => item.fact.kind === "file"));
+  const summary = file && snapshot ? handoffSummary(file, snapshot.files) : null;
+  const reference = summary?.reference;
   const content = file?.fact.kind === "file" ? file.fact.text : "";
   const bytes = new TextEncoder().encode(content).length;
   const size = new Intl.NumberFormat(undefined, {
@@ -78,15 +76,16 @@ export function MemoryDocuments({
               />
               <output>{files.length}/{snapshot.files.length} · {size.format(bytes)} / {size.format(24 * 1024)}</output>
             </div>
-            {latest ? (
+            {latest.map((handoff) => (
               <button
+                key={handoff.path}
                 type="button"
                 className="break-all text-left font-mono text-xs underline"
-                onClick={() => setSelected(latest.path)}
+                onClick={() => setSelected(handoff.path)}
               >
-                {latest.path.split("/").pop()}
+                {handoff.path.split("/").pop()}
               </button>
-            ) : null}
+            ))}
             {!snapshot.complete ? (
               <p role="alert">
                 {t("projectMemory.incomplete")} ({snapshot.blockedCount})
@@ -116,6 +115,24 @@ export function MemoryDocuments({
                     <p className="mb-3 break-all font-mono text-xs" dir="auto">
                       {file.path}
                     </p>
+                    {summary ? (
+                      <details open className="mb-3 break-words text-xs" key={file.path}>
+                        <summary>{summary.title}</summary>
+                        <p className="whitespace-pre-wrap">{summary.fields.join("\n")}</p>
+                        {reference ? (
+                          <button
+                            type="button"
+                            className="break-all font-mono underline"
+                            onClick={() => {
+                              setQuery("");
+                              setSelected(reference.path);
+                            }}
+                          >
+                            {reference.path}
+                          </button>
+                        ) : null}
+                      </details>
+                    ) : null}
                     {matches.length ? (
                       <details open className="mb-2 text-xs">
                         <summary>{t("common.search")} ({matches.length})</summary>
@@ -143,6 +160,8 @@ export function MemoryDocuments({
                       </p>
                     )}
                   </>
+                ) : latest.length > 1 ? (
+                  <p role="status">{t("common.browse")} ({latest.length})</p>
                 ) : (
                   <p role="status">{t("common.noResults")}</p>
                 )}

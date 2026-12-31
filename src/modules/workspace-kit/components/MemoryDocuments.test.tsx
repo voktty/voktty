@@ -165,6 +165,43 @@ it("offers no browser for incomplete observations or unsupported environments", 
   ).toBe(false);
 });
 
+it("summarizes a handoff and opens only a reference in the same snapshot", async () => {
+  const snapshot = reply();
+  snapshot.files.push({
+    path: ".voktty/continuity/handoffs/2026-10-12-1230-dev.md",
+    fact: {
+      kind: "file",
+      text: "# Handoff v1 · T-42 · H3\r\n- state: blocked\r\n- next: <script>\r\n- references: .voktty/PROJECT.md",
+    },
+  });
+  invoke.mockResolvedValueOnce(snapshot);
+  await click("common.browse");
+  const summary = container.querySelector("details");
+  expect(summary?.textContent).toContain("state: blocked");
+  expect(summary?.textContent).toContain("next: <script>");
+  expect(container.querySelector("script")).toBeNull();
+  await act(async () => summary?.querySelector("button")?.click());
+  expect(container.querySelector("pre")?.textContent).toBe(text);
+  expect(invoke).toHaveBeenCalledTimes(4);
+});
+
+it("requires a choice for tied handoffs and leaves unobserved links inert", async () => {
+  const snapshot = reply();
+  for (const name of ["2026-10-12-1230-a", "2026-10-12-1230-b", "2026-13-40-9999-c"]) {
+    snapshot.files.push({
+      path: `.voktty/continuity/handoffs/${name}.md`,
+      fact: { kind: "file", text: "# Handoff v1 · T-42\n- references: ../private.md" },
+    });
+  }
+  invoke.mockResolvedValueOnce(snapshot);
+  await click("common.browse");
+  expect(container.querySelector("pre")).toBeNull();
+  await click("2026-10-12-1230-b.md");
+  expect(container.querySelector("details")?.textContent).toContain("../private.md");
+  expect(container.querySelector("details button, details a")).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(4);
+});
+
 it("shows the latest handoff and filters evidence without another native request", async () => {
   const snapshot = reply();
   snapshot.files.push({
