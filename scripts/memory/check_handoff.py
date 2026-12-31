@@ -1,0 +1,74 @@
+"""Verify branch evidence, outstanding work and integration in a disposable repository."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+def verify(cli, root):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    def run(command, data=None):
+        return subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=30,
+                              input=data, check=True).stdout.decode("utf-8").strip()
+
+    def git(*args):
+        return run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                    *args])
+
+    def memory(*args, verdict=None):
+        data = json.dumps(verdict).encode() if verdict else None
+        return json.loads(run([cli, "memory", *args, "--json"], data))["result"]
+
+    git("init", "-q", "-b", "main")
+    memory("init")
+    config = root / ".voktty/kit.json"
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    settings["values"]["primary_branch"] = "main"
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    git("add", "-f", ".voktty")
+    git("commit", "-qm", "Install fixture")
+    base = git("rev-parse", "HEAD")
+    git("checkout", "-qb", "delivery")
+    (root / "change.txt").write_text("fixture", encoding="utf-8")
+    git("add", "change.txt")
+    git("commit", "-qm", "Deliver change")
+    verdict = dict(agent="dev", task="T-42", milestone="H3", base=base,
+                   revision=git("rev-parse", "HEAD"), deliveredAt="2026-01-01-1200",
+                   state="blocked", tested="unit", skipped="integration", risks="lock held",
+                   next="release lock and verify", references="change.txt")
+
+    def publish(expected):
+        preview = memory("finish", "--preview", verdict=verdict)
+        result = memory("finish", "--accept-review", preview["review"], verdict=verdict)
+        brief = memory("brief", "T-42")
+        latest = brief["latestHandoff"]
+        if not result["published"] or latest["path"] != result["path"]:
+            raise RuntimeError("Missing handoff source")
+        for key in ("state", "tested", "skipped", "risks", "next", "revision"):
+            if latest[key] != verdict[key]:
+                raise RuntimeError(f"Incorrect handoff field: {key}")
+        if latest["integration"] != expected:
+            raise RuntimeError("Incorrect ancestry evidence")
+        return brief["digest"]
+
+    digest = publish("unverified")
+    git("checkout", "-q", "main")
+    git("merge", "--ff-only", "delivery")
+    delta = memory("delta", "T-42", "--since", digest)
+    if not delta["changed"] or delta["latestHandoff"]["state"] != "blocked":
+        raise RuntimeError("Merge must preserve the outstanding verification")
+    verdict.update(deliveredAt="2026-01-01-1210", state="delivered", tested="unit and integration",
+                   skipped="none", risks="none", next="review")
+    publish("verified locally")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, required=True)
+    with TemporaryDirectory() as folder:
+        verify(parser.parse_args().cli.resolve(strict=True), Path(folder))
+    print("Branch delivery, blocked verification and integrated handoff passed")

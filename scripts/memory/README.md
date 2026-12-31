@@ -117,6 +117,7 @@ report means the bounded reference scan stopped early. Check preservation after 
 
 ```sh
 python3 -B -m unittest discover -s scripts/memory
+python3 -B scripts/memory/check_handoff.py --cli src-tauri/target/debug/voktty-cli
 python3 -B scripts/memory/simular_vigia.py --cli src-tauri/target/debug/voktty-cli
 python3 -B scripts/memory/compare_memory.py --cli src-tauri/target/debug/voktty-cli
 ```
