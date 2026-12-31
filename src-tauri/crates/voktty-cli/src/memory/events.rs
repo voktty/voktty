@@ -17,6 +17,7 @@ pub(super) fn agent_name(name: &str) -> bool {
 pub(super) enum Signal {
     Approval,
     Verdict,
+    Messages,
 }
 
 fn team_page(
@@ -30,6 +31,7 @@ fn team_page(
     let (kind, condition, field) = match signal {
         Signal::Approval => ("approval", "waiting_approval", "approvalRevision"),
         Signal::Verdict => ("verdict", "verdict", "verdictRevision"),
+        Signal::Messages => ("messages", "pending_message", "messageRevision"),
     };
     let reply = team_request(
         voktty_control_protocol::METHOD_AGENT_WAIT,

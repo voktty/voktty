@@ -18,7 +18,8 @@ import {
   revokeLiveAgent,
 } from "@/modules/teams/lib/agentRegistry";
 import { isModelForbidden } from "./rosterValidation";
-import { deliverPendingMessages, sendMessage } from "./teamBus";
+import { deliverPendingMessages, readBus, sendMessage } from "./teamBus";
+import { observePending, reconcilePending, recordPending } from "@/modules/teams/lib/pendingObservation";
 import {
   readRoster,
   readTeamState,
@@ -426,6 +427,12 @@ export async function dispatchAgentMethod(
           kind: kind as TeamMessageKind,
           text,
           replyTo,
+          onQueued: (message) => {
+            if (caller.session_id && !projectPath.startsWith("remote://") &&
+                getLiveAgentByToken(token) === callerAgent) {
+              recordPending(callerAgent, message);
+            }
+          },
           ...(kind === "verdict" && caller.session_id && !projectPath.startsWith("remote://")
             ? {
                 onVerdictPublished: (state: TeamAgentState) => {
@@ -548,17 +555,29 @@ export async function dispatchAgentMethod(
           callerAgent.isRemote || projectPath.startsWith("remote://"))) {
         throw new AgentControlError("forbidden", "Expected a local team observation");
       }
-      if (observe && until === "verdict") {
+      if (observe && (until === "verdict" || until === "pending_message")) {
         return runProjectExclusive(projectPath, async () => {
           const state = await readTeamState(projectPath);
           checkReader();
-          const revision = observeVerdict(callerAgent, agentName, state.agents[agentName]);
+          const agent = state.agents[agentName];
+          const messages = until === "pending_message";
+          if (messages && observePending(callerAgent, agentName, agent?.sessionId)) {
+            const bus = await readBus(projectPath, true);
+            checkReader();
+            reconcilePending(projectPath, bus.messages);
+          }
+          const revision = messages
+            ? observePending(callerAgent, agentName, agent?.sessionId)
+            : observeVerdict(callerAgent, agentName, agent);
           return {
             ok: true,
             agent: agentName,
             reader: callerAgent.agentName,
             matched: Boolean(revision),
-            ...(revision ? { condition: until, verdictRevision: revision } : {}),
+            ...(revision ? {
+              condition: until,
+              [messages ? "messageRevision" : "verdictRevision"]: revision,
+            } : {}),
           };
         });
       }

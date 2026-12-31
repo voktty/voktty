@@ -14,7 +14,17 @@ fn verdict_receipts_require_the_same_reader_and_live_revision() {
     check_stream("verdict", "verdict", "verdictRevision");
 }
 
+#[test]
+fn pending_messages_require_the_same_reader_and_live_revision() {
+    check_stream("messages", "pending_message", "messageRevision");
+}
+
 fn check_stream(kind: &str, condition: &str, field: &str) {
+    let flag = if kind == "messages" {
+        "--messages-from".to_string()
+    } else {
+        format!("--{kind}-of")
+    };
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     let cli = || {
@@ -30,7 +40,7 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
         cmd.args([
             if batch.is_some() { "ack" } else { "events" },
             "one",
-            &format!("--{kind}-of"),
+            &flag,
             "worker",
             "--json",
             "--state-dir",

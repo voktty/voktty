@@ -554,6 +554,8 @@ The separate `--verdict-of <agent>` stream uses the same polling and acknowledge
 
 A successful local team state write retires superseded verdicts even between polls. Failed writes leave the previous publication intact. External changes restored before any observation are indistinguishable from unchanged files.
 
+The local `--messages-from <agent>` stream reports one revision for the observed set of pending messages addressed to the registered reader. Desktop tracks up to 64 recent queued publications per live sender in memory. It checks their identity and content against the team bus under the project lock. Delivered, removed, duplicated or changed entries lose their evidence. Bus and mailbox files cannot create publication evidence. Polling and acknowledgement never submit messages or mark them delivered. The private history stores opaque IDs and metadata only.
+
 - **Ephemeral token authentication**: Every launched agent receives a cryptographically generated `VOKTTY_AGENT_TOKEN`. The token is held in-memory and validated natively by the control bridge. Tokens are strictly ephemeral: never saved to disk, team state, log streams, process arguments, or SSH transports.
 - **Supervisor mode enforcement**: Agents designated as `supervised` in the roster cannot be relaxed to `automatic` by subordinate calls or orchestrators; callers can only enforce stricter supervision.
 - **Rate limiting and recursion mitigation**: Inter-agent message exchanges are capped at 30 messages per minute. Each message decrements a hop counter (default 8) to prevent autonomous ping-pong loops.

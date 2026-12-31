@@ -64,6 +64,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             | "--agent"
             | "--approval-of"
             | "--verdict-of"
+            | "--messages-from"
             | "--state-dir"
             | "--batch"
             | "--accept-review"
@@ -106,10 +107,12 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     let team_event = match (
         values.remove("--approval-of"),
         values.remove("--verdict-of"),
+        values.remove("--messages-from"),
     ) {
-        (Some(name), None) => Some((events::Signal::Approval, name)),
-        (None, Some(name)) => Some((events::Signal::Verdict, name)),
-        (None, None) => None,
+        (Some(name), None, None) => Some((events::Signal::Approval, name)),
+        (None, Some(name), None) => Some((events::Signal::Verdict, name)),
+        (None, None, Some(name)) => Some((events::Signal::Messages, name)),
+        (None, None, None) => None,
         _ => return Err(usage_error("select only one team event stream")),
     };
     if team_event

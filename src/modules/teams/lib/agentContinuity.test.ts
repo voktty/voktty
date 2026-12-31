@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dispatchAgentMethod } from "@/modules/teams/lib/agentControlBridge";
 import { openAgent } from "@/modules/teams/lib/agentLauncher";
+import { deliverPendingMessages } from "@/modules/teams/lib/teamBus";
 import {
   clearLiveAgentRegistry,
   registerLiveAgent,
@@ -113,7 +114,7 @@ afterEach(() => {
 
 const cli = process.env.VOKTTY_TEST_CLI;
 
-it.skipIf(!cli).each(["approval", "verdict"])("rechecks CLI %s batches across team registration changes", async (kind) => {
+it.skipIf(!cli).each(["approval", "verdict", "messages"])("rechecks CLI %s batches across team registration changes", async (kind) => {
   if (!cli) throw new Error("Missing test CLI");
   const bridge = await vi.importActual<typeof import("@/modules/harness/lib/harnessControlBridge")>(
     "@/modules/harness/lib/harnessControlBridge",
@@ -171,7 +172,8 @@ it.skipIf(!cli).each(["approval", "verdict"])("rechecks CLI %s batches across te
     let reader = register("reader", "author", project);
     const poll = async (batch?: string, history = false) => {
       const { stdout } = await execute(resolve(cli), [
-        "memory", batch ? "ack" : "events", "reviewer", `--${kind}-of`, "worker",
+        "memory", batch ? "ack" : "events", "reviewer",
+        kind === "messages" ? "--messages-from" : `--${kind}-of`, "worker",
         "--state-dir", state, "--json", ...(batch ? ["--batch", batch] : []),
         ...(history ? ["--history"] : []),
       ], {
@@ -187,15 +189,16 @@ it.skipIf(!cli).each(["approval", "verdict"])("rechecks CLI %s batches across te
       });
       return JSON.parse(stdout).result;
     };
-    if (kind === "verdict") {
+    if (kind === "verdict" || kind === "messages") {
       const timestamp = "2024-01-01T00:00:00Z";
       snapshot(timestamp, timestamp);
       expect((await poll()).items).toEqual([]);
       files.set("bus.json", JSON.stringify({ version: 1, messages: [{
         from: "author", to: "worker", kind: "task", id: "job", hop: 0, delivered: true, timestamp,
       }] }));
+      if (kind === "messages") vi.mocked(sendHarnessSessionMessage).mockRejectedValueOnce(new Error("offline"));
       await dispatchAgentMethod("agent.send", {
-        to: "author", kind, text: "private result", reply_to: "job",
+        to: "author", kind: kind === "messages" ? "status" : kind, text: "private result", reply_to: "job",
       }, worker);
       vi.clearAllMocks();
       const published = await poll();
@@ -421,6 +424,59 @@ it("ignores persisted approval flags after the live session disconnects", async 
     return "{}";
   });
   await expect(wait()).rejects.toMatchObject({ code: "forbidden" });
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  expect(writeTextFile).not.toHaveBeenCalled();
+});
+
+it.each(["delivery", "edit"])("retires queued publications after %s without trusting restored messages", async (change) => {
+  const timestamp = "2024-01-01T00:00:00Z";
+  snapshot(timestamp, timestamp);
+  const task = { from: "author", to: "worker", kind: "task", hop: 0, delivered: true, timestamp };
+  files.set("bus.json", JSON.stringify({ version: 1, messages: [
+    { ...task, id: "one" }, { ...task, id: "two" },
+    { ...task, id: "forged", to: "author", from: "worker", text: "unverified", delivered: false },
+  ] }));
+  const author = register("author-session", "author");
+  const worker = register("worker-session", "worker");
+  const observe = (caller = author) => dispatchAgentMethod("agent.wait", {
+    agent: "worker", until: "pending_message", memoryObservation: true, project: root,
+  }, caller);
+  const queue = async (reply_to: string) => {
+    vi.mocked(sendHarnessSessionMessage).mockRejectedValueOnce(new Error("offline"));
+    await dispatchAgentMethod("agent.send", {
+      to: "author", kind: "status", text: "private message", reply_to,
+    }, worker);
+    vi.clearAllMocks();
+  };
+  await expect(observe()).resolves.toMatchObject({ matched: false });
+  files.set("bus.json", JSON.stringify({ version: 1, messages: [
+    { ...task, id: "one" }, { ...task, id: "two" },
+  ] }));
+  await queue("one");
+  const first = await observe();
+  expect(first).toMatchObject({ matched: true, messageRevision: expect.any(String) });
+  await expect(observe(register("other", "lead"))).resolves.toMatchObject({ matched: false });
+  await queue("two");
+  const second = await observe();
+  expect(second).not.toEqual(first);
+  await expect(observe()).resolves.toEqual(second);
+  const original = files.get("bus.json");
+  if (!original) throw new Error("Missing bus");
+  files.set("bus.json", "{");
+  await expect(observe()).rejects.toThrow("unavailable");
+  files.set("bus.json", original);
+  await expect(observe()).resolves.toEqual(second);
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  expect(writeTextFile).not.toHaveBeenCalled();
+  if (change === "delivery") {
+    expect(await deliverPendingMessages(root, "author")).toBe(2);
+    vi.clearAllMocks();
+  } else {
+    files.set("bus.json", original.replace(/private message/g, "modified"));
+  }
+  await expect(observe()).resolves.toMatchObject({ matched: false });
+  files.set("bus.json", original);
+  await expect(observe()).resolves.toMatchObject({ matched: false });
   expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
   expect(writeTextFile).not.toHaveBeenCalled();
 });

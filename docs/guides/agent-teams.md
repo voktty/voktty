@@ -192,6 +192,14 @@ The stream reports an opaque event ID. Read the actual report separately
 with `voktty agent result developer`. The history retains previously
 observed IDs after the sender leaves.
 
+Use `--messages-from developer` to check for queued messages from that
+registered local sender. Each event represents the pending set addressed
+to your agent name. A changed set requires a fresh batch. Acknowledging
+the event leaves the messages queued for normal delivery. Desktop tracks
+up to 64 recent queued messages per sender across recipients. Older
+messages remain in the bus. Restarting Desktop clears live evidence,
+while previously observed event IDs remain available through `--history`.
+
 ### Close an Agent Session
 ```bash
 voktty agent close developer

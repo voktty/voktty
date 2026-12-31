@@ -16,6 +16,7 @@ import {
   writeTeamState,
 } from "./teamFs";
 import { resolveHostForAgent } from "./teamHosts";
+import { reconcilePending } from "@/modules/teams/lib/pendingObservation";
 
 const MAX_RATE_PER_MINUTE = 30;
 const MAX_MESSAGE_BYTES = 16 * 1024; // 16 KiB
@@ -161,7 +162,7 @@ function checkPairRateLimit(projectPath: string, from: string, to: string): void
   pairRateLimitMap.set(key, timestamps);
 }
 
-export async function readBus(projectPath: string): Promise<TeamBusState> {
+export async function readBus(projectPath: string, strict = false): Promise<TeamBusState> {
   const filePath = teamPath(projectPath, ".voktty", "state", "bus.json");
   try {
     const raw = await readTextFile(filePath);
@@ -172,6 +173,7 @@ export async function readBus(projectPath: string): Promise<TeamBusState> {
   } catch {
     // Return empty starter
   }
+  if (strict) throw new Error("Team message queue unavailable");
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
@@ -192,9 +194,11 @@ export async function writeBus(
   const filePath = teamPath(stateDir, "bus.json");
   busState.updatedAt = new Date().toISOString();
   await writeTextFile(filePath, JSON.stringify(busState, null, 2));
+  if (!projectPath.startsWith("remote://")) reconcilePending(projectPath, busState.messages);
 }
 
 export type SendMessageOptions = {
+  onQueued?: (message: TeamBusMessage) => void;
   onVerdictPublished?: (state: TeamAgentState) => void;
   projectPath: string;
   from: string;
@@ -406,6 +410,7 @@ export async function sendMessage(
       await writeTeamState(projectPath, teamState);
     }
 
+    if (!delivered) options.onQueued?.(message);
     return message;
   });
 }
