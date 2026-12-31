@@ -136,9 +136,14 @@ voktty agent start developer --copy 2 --task "Write integration tests"
 # Send a task
 voktty agent send developer --kind task --text "Fix linting errors in auth.ts"
 
-# Send a completion verdict
-voktty agent send orchestrator --kind verdict --text "Auth endpoints implemented and verified"
+# From the developer session, replace TASK_ID with the incoming Message-ID
+voktty agent send orchestrator --kind verdict --reply-to TASK_ID --text "Auth endpoints implemented and verified"
+
+# From the orchestrator session, acknowledge the incoming verdict
+voktty agent send developer --reply-to VERDICT_ID --text "Received"
 ```
+
+Only an orchestrator can initiate a task without a parent message. Other messages require an unused parent addressed to the sender by the intended recipient. A reply without an explicit kind is a status update. It does not assign work or record a verdict.
 
 ### Wait for Results
 ```bash
@@ -162,7 +167,7 @@ Run these commands from a local project with an initialized Voktty kit. They wor
 |---|---|---|
 | Read a task | `voktty memory brief T-42 --coordination` | Open Memory and choose Browse to inspect shared documents. Private reservations stay outside the document list. |
 | Review and publish | `voktty memory finish --preview --json < verdict.json`, then repeat with `--accept-review <digest>` in place of `--preview` | Refresh Browse to see the published handoff. Reading it grants no permission to transfer reservations. |
-| Resume | `voktty memory delta T-42 --since <digest>` using the previous brief's digest | Open the handoff summary and follow references within the displayed snapshot. |
+| Resume | `voktty memory delta T-42 --coordination --since <digest>` using the previous brief's digest | Open the handoff summary and follow references within the displayed snapshot. |
 
 Use the preview's `result.review` for publication. Keep the input unchanged for retries. Each field is a nonempty single line. The agent name may contain up to 128 ASCII letters, digits, hyphens or underscores, including the copy suffix. A revision of `unknown` leaves integration unverified.
 

@@ -345,7 +345,8 @@ export async function dispatchAgentMethod(
 
     case "agent.send": {
       const to = params.to;
-      const kind = params.kind;
+      // The CLI's default "message" is an informational reply on the team bus.
+      const kind = params.kind === "message" ? "status" : params.kind;
       const text = params.text;
       if (!to || typeof to !== "string") {
         throw new AgentControlError("invalid_params", "'to' recipient is required");

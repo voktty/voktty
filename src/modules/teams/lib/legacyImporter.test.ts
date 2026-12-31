@@ -758,6 +758,21 @@ describe("legacyImporter", () => {
       expect(waitNodo2Res.matched).toBe(true);
       expect(waitNodo2Res.verdict).toBe("Worktree isolation confirmed.");
 
+      const acknowledge = (replyId?: string) =>
+        dispatchAgentMethod(
+          "agent.send",
+          { to: "nodo-2", kind: "message", text: "Received", reply_to: replyId },
+          { agent_token: orchLive.agentToken },
+        );
+      await expect(acknowledge()).rejects.toMatchObject({ code: "invalid_params" });
+      await expect(acknowledge(nodoVerdictRes.messageId)).rejects.toMatchObject({
+        code: "invalid_params",
+      });
+      await expect(acknowledge(nodo2VerdictRes.messageId)).resolves.toMatchObject({ ok: true });
+      await expect(acknowledge(nodo2VerdictRes.messageId)).rejects.toMatchObject({
+        code: "invalid_params",
+      });
+
       // Clean up test temp dir
       fs.rmSync(testProjectDir, { recursive: true, force: true });
     });
