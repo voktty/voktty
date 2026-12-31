@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 use serde_json::json;
 use std::{
     fs,
@@ -22,7 +22,7 @@ impl MemoryReadAccess for Access {
 }
 impl MemoryWriteAccess for Access {
     fn allows_create(&self, p: &Path) -> bool {
-        p.starts_with(self.0.join(".voktty/locks"))
+        p.starts_with(self.0.join(".voktty").join("locks"))
     }
     fn allows_remove_staging(&self, p: &Path) -> bool {
         self.allows_create(p)
@@ -40,7 +40,10 @@ fn workspace() -> (tempfile::TempDir, Access) {
     )
     .unwrap()
     {
-        let path = root.join(file.path);
+        let path = file
+            .path
+            .split('/')
+            .fold(root.clone(), |p, name| p.join(name));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, file.text).unwrap();
     }
@@ -68,15 +71,29 @@ fn competing_confirmations_publish_once_and_preserve_foreign_claims() {
     };
     let (digest, preview) = prepare(None).unwrap();
     preview().unwrap();
-    let locks = root.join(".voktty/locks");
+    let locks = root.join(".voktty").join("locks");
     let claim = locks.join("claims.lock");
     assert!(!claim.exists());
     assert!(prepare(Some("stale")).is_err());
     let (_, publish) = prepare(Some(&digest)).unwrap();
     assert!(control.read_reservations(&root, &access).is_err());
-    fs::remove_file(&claim).unwrap();
-    fs::write(&claim, "foreign").unwrap();
-    assert!(publish().is_err());
+    #[cfg(unix)]
+    {
+        fs::remove_file(&claim).unwrap();
+        fs::write(&claim, "foreign").unwrap();
+        assert!(publish().is_err());
+    }
+    #[cfg(windows)]
+    {
+        let original = fs::read(&claim).unwrap();
+        assert!(fs::remove_file(&claim).is_err());
+        assert!(fs::write(&claim, "foreign").is_err());
+        assert_eq!(fs::read(&claim).unwrap(), original);
+        drop(publish);
+        assert!(!claim.exists());
+        fs::write(&claim, "foreign").unwrap();
+        assert!(prepare(Some(&digest)).is_err());
+    }
     assert_eq!(fs::read_to_string(&claim).unwrap(), "foreign");
     fs::remove_file(&claim).unwrap();
     let barrier = Barrier::new(2);
@@ -101,7 +118,7 @@ fn parallel_workers_keep_the_winning_claim_on_conflict_or_cancelled_retry() {
     for (second_path, slots) in [("src/api", 2), ("web", 1), ("web", 2)] {
         let (_dir, access) = workspace();
         let root = &access.0;
-        let kit = root.join(".voktty/kit.json");
+        let kit = root.join(".voktty").join("kit.json");
         let mut config: serde_json::Value =
             serde_json::from_slice(&fs::read(&kit).unwrap()).unwrap();
         config["policies"]["resources"] = json!([{"name":"build","slots":slots}]);
@@ -146,7 +163,7 @@ fn parallel_workers_keep_the_winning_claim_on_conflict_or_cancelled_retry() {
             usize::from(results[1])
         });
         let loser = 1 - winner;
-        let locks = root.join(".voktty/locks");
+        let locks = root.join(".voktty").join("locks");
         let saved = control.read_reservations(root, &access).unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].reservation.owner, workers[winner].1);

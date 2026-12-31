@@ -28,6 +28,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 #[path = "publication_windows.rs"]
 mod publication;
+pub(crate) use publication::Guard;
 
 #[path = "project_record_windows.rs"]
 mod project_record;
@@ -158,6 +159,7 @@ enum OpenKind {
     CreateDirectory,
     CreatePrivateDirectory,
     CreateFile,
+    CreateClaim,
     MigrationFile,
     CreateMigrationFile,
 }
@@ -180,6 +182,7 @@ impl OpenKind {
             Self::CreateDirectory
                 | Self::CreatePrivateDirectory
                 | Self::CreateFile
+                | Self::CreateClaim
                 | Self::CreateMigrationFile
         )
     }
@@ -236,7 +239,9 @@ fn open_kind(parent: Option<&File>, name: &OsStr, kind: OpenKind) -> io::Result<
             OpenKind::Enumerate => FILE_TRAVERSE | FILE_LIST_DIRECTORY,
             OpenKind::File => FILE_READ_DATA,
             OpenKind::Metadata => 0,
-            OpenKind::CreateFile => FILE_READ_DATA | FILE_WRITE_DATA | DELETE,
+            OpenKind::CreateFile | OpenKind::CreateClaim => {
+                FILE_READ_DATA | FILE_WRITE_DATA | DELETE
+            }
             OpenKind::MigrationFile => {
                 FILE_READ_DATA
                     | DELETE
@@ -262,6 +267,7 @@ fn open_kind(parent: Option<&File>, name: &OsStr, kind: OpenKind) -> io::Result<
             | OpenKind::CreateDirectory => FILE_DIRECTORY_FILE,
             OpenKind::File
             | OpenKind::CreateFile
+            | OpenKind::CreateClaim
             | OpenKind::MigrationFile
             | OpenKind::CreateMigrationFile => FILE_NON_DIRECTORY_FILE,
             OpenKind::Metadata => 0,
@@ -278,13 +284,13 @@ fn open_kind(parent: Option<&File>, name: &OsStr, kind: OpenKind) -> io::Result<
             0,
             // Rename opens the destination directory for FILE_ADD_FILE. Keep
             // directory writes compatible while still refusing directory deletion.
-            FILE_SHARE_READ
-                | FILE_SHARE_WRITE
-                | if kind.directory() {
-                    0
-                } else {
-                    FILE_SHARE_DELETE
-                },
+            if kind == OpenKind::CreateClaim {
+                FILE_SHARE_READ
+            } else if kind.directory() {
+                FILE_SHARE_READ | FILE_SHARE_WRITE
+            } else {
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+            },
             if kind.create() {
                 FILE_CREATE
             } else {

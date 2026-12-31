@@ -1,7 +1,7 @@
 use super::measurement::PinnedDirectory;
 use super::*;
 use crate::discovery::EntryKind;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[path = "assignment.rs"]
 mod assignment;
 use voktty_workspace_kit::{MAX_PRESERVATION_BYTES, MAX_PRESERVATION_FILES};

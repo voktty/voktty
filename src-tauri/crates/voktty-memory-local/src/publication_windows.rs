@@ -9,6 +9,10 @@ use windows_sys::Wdk::Storage::FileSystem::{
 #[path = "migration_windows.rs"]
 mod migration;
 
+#[path = "assignment_guard_windows.rs"]
+mod assignment_guard;
+pub(crate) use assignment_guard::Guard;
+
 fn nt_result(status: i32) -> io::Result<()> {
     if status == 0 {
         Ok(())

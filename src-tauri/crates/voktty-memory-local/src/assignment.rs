@@ -1,5 +1,9 @@
 use super::*;
-use crate::{reader_unix::assignment_guard::Guard, MemoryWriteAccess};
+#[cfg(unix)]
+use crate::reader_unix::assignment_guard::Guard;
+#[cfg(windows)]
+use crate::reader_windows::Guard;
+use crate::MemoryWriteAccess;
 use sha2::{Digest, Sha256};
 use voktty_workspace_kit::{
     assignment::{Assignment, AssignmentIdentity},
@@ -46,7 +50,12 @@ impl crate::DiscoveryControl {
             root.to_owned(),
             platform::Directory::open_root(root, &phase)?,
         )?;
+        #[cfg(unix)]
         project.directory.qualify_project_filesystem(&phase)?;
+        #[cfg(windows)]
+        if project.directory.canonical_root(root)? != root {
+            return Err(ReadError::StaleRoot);
+        }
         let kit = project
             .child(".voktty", access, &phase)?
             .ok_or(ReadError::Unavailable)?;
@@ -150,6 +159,7 @@ impl crate::DiscoveryControl {
         }))
     }
 
+    #[cfg(unix)]
     pub fn prepare_reservation_transfer<'a>(
         &self,
         root: &'a Path,
