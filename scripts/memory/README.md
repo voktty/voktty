@@ -105,7 +105,8 @@ simulated. The CLI has no live wake adapter.
 `wake_simulator.py` exercises admission with synthetic session observations and a temporary
 SQLite database. Each accepted event reserves its full simulated turn cap and one turn
 in the same transaction. Reopening requires explicit authorization and retains prior
-charges and event IDs. Idle observations are local to each simulator instance. The tests
+charges and event IDs. A turn or disconnect invalidates outstanding idle observations
+for that session across simulator instances sharing the database. The tests
 do not establish live session ownership, provider billing or delivery.
 
 Review reports identical files and conservative archive suggestions. It never moves files.

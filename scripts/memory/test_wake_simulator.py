@@ -56,7 +56,22 @@ class AdmissionTests(unittest.TestCase):
         self.assertTrue(worker.submit_once(self.grant, "a" * 64))
 
     def test_last_turn_is_exclusive(self):
-        grant = replace(self.grant, turns=1)
+        self.race(replace(self.grant, turns=1))
+
+    def test_one_idle_observation_cannot_start_two_turns(self):
+        self.race(self.grant)
+
+    def test_disconnect_retires_other_senders(self):
+        owner, sender = self.runtime(), self.runtime()
+        self.assertTrue(sender.authorize(self.grant, 10))
+        owner.observe(None)
+        owner.observe(self.target)
+        self.assertIsNone(sender.idle_target())
+        self.assertFalse(sender.submit_once(self.grant, "a" * 64))
+        sender.observe(self.target)
+        self.assertFalse(sender.submit_once(self.grant, "a" * 64))
+
+    def race(self, grant):
         workers = [self.runtime(), self.runtime()]
         for worker in workers:
             self.assertTrue(worker.authorize(grant, 10))
@@ -67,7 +82,13 @@ class AdmissionTests(unittest.TestCase):
             return workers[index].submit_once(grant, str(index) * 64)
 
         with ThreadPoolExecutor(2) as pool:
-            self.assertEqual(sum(pool.map(submit, range(2))), 1)
+            results = list(pool.map(submit, range(2)))
+            self.assertEqual(sum(results), 1)
+        for worker in workers:
+            self.assertIsNone(worker.idle_target())
+        winner = workers[results.index(True)]
+        winner.observe(self.target)
+        self.assertEqual(winner.submit_once(grant, "f" * 64), grant.turns > 1)
 
     def test_delivery_rechecks_identity_clock_and_stop(self):
         worker = self.runtime()

@@ -18,10 +18,14 @@ class SimulatedRuntime:
         self._lock = Lock()
         self._clock = clock
         self._target = None
+        self._session_target = None
         self._grant = None
         self._period = None
         self._db = sqlite3.connect(database, timeout=1, check_same_thread=False)
         self._db.executescript("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id BLOB PRIMARY KEY, generation INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS periods (
                 id BLOB PRIMARY KEY, policy BLOB, turns INTEGER, cost INTEGER,
                 observed INTEGER, stopped INTEGER DEFAULT 0
@@ -36,14 +40,34 @@ class SimulatedRuntime:
             self._db.close()
 
     def observe(self, target: Target | None):
-        with self._lock:
+        """Capture a fresh runtime observation, retiring old session snapshots."""
+        with self._lock, self._db as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self._session_target and self._session_target != target:
+                db.execute("UPDATE sessions SET generation = generation + 1 WHERE id = ?",
+                           (self._session,))
+            if target:
+                session = digest((target.project, target.transport, target.session))
+                db.execute("INSERT OR IGNORE INTO sessions(id) VALUES (?)", (session,))
+                generation, = db.execute("SELECT generation FROM sessions WHERE id = ?",
+                                         (session,)).fetchone()
+                if self._grant and generation != self._generation:
+                    self._grant = None
+                self._session, self._generation = session, generation
+            db.commit()
+            self._session_target = target
             self._target = target
             if self._grant and self._grant.target != target:
                 self._grant = None
 
+    def _current(self):
+        return self._target is not None and self._db.execute(
+            "SELECT 1 FROM sessions WHERE id = ? AND generation = ?",
+            (self._session, self._generation)).fetchone() is not None
+
     def idle_target(self):
         with self._lock:
-            return self._target
+            return self._target if self._current() else None
 
     def authorize(self, grant: Grant, turn_cap: int):
         """Explicitly bind one period and a maximum charge per simulated turn."""
@@ -61,6 +85,8 @@ class SimulatedRuntime:
             if self._target != grant.target or self._grant is not None:
                 return False
             db.execute("BEGIN IMMEDIATE")
+            if not self._current():
+                return False
             now = self._clock()
             if now >= grant.expires:
                 db.execute("UPDATE periods SET stopped = 1 WHERE id = ? AND policy = ?",
@@ -94,6 +120,8 @@ class SimulatedRuntime:
             if not self._grant or self._grant != grant or self._target != grant.target:
                 return False
             db.execute("BEGIN IMMEDIATE")
+            if not self._current():
+                return False
             now = self._clock()
             if not grant.starts <= now < grant.expires:
                 self._grant = None
@@ -109,5 +137,9 @@ class SimulatedRuntime:
                 return False
             db.execute("UPDATE periods SET turns = turns - 1, cost = cost - ? WHERE id = ?",
                        (self._cap, self._period))
+            db.execute("UPDATE sessions SET generation = generation + 1 WHERE id = ?",
+                       (self._session,))
+            db.commit()
+            self._generation += 1
             self._target = None
             return True
