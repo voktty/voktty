@@ -171,12 +171,13 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
     snapshot("2026-11-01T10:01:00Z");
     const worker = register(session.id, "worker", project);
     let reader = register("reader", "author", project);
-    const poll = async (batch?: string, history = false) => {
+    const poll = async (batch?: string, history = false, cursor?: string) => {
       const { stdout } = await execute(resolve(cli), [
         "memory", batch ? "ack" : "events", "reviewer",
         kind === "messages" ? "--messages-from" : `--${kind}-of`, kind === "test" ? "cargo:test" : "worker",
         "--state-dir", state, "--json", ...(batch ? ["--batch", batch] : []),
-        ...(history ? ["--history"] : []),
+        ...(history ? ["--history", "--limit", "1"] : []),
+        ...(cursor ? ["--cursor", cursor] : []),
       ], {
         cwd: project,
         timeout: 10000,
@@ -265,11 +266,19 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
       expect(renewed.items).not.toEqual(published.items);
       expect((await poll(renewed.batch)).acknowledged).toBe(true);
       expect((await poll()).items).toEqual([]);
-      register(session.id, "worker", project);
-      reader = register("reader", "author", project);
-      expect((await poll()).items).toEqual([]);
       const history = await poll(undefined, true);
       expect(history.retained).toBe(2);
+      expect(history.items.map(({ id }: { id: string }) => id)).toEqual([renewed.items[0].id]);
+      expect(history.cursor).toBeTruthy();
+      clearLiveAgentRegistry();
+      await expect(poll(undefined, true, history.cursor)).rejects.toThrow();
+      register(session.id, "worker", project);
+      reader = register("reader", "author", project);
+      const older = await poll(undefined, true, history.cursor);
+      expect(older.items).toMatchObject([{ id: published.items[0].id }]);
+      expect(older.cursor).toBeNull();
+      expect((await poll()).items).toEqual([]);
+      expect(JSON.stringify(older)).not.toContain("private result");
       expect(JSON.stringify(history)).not.toContain("private result");
       expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
       expect(writeTextFile).not.toHaveBeenCalled();
