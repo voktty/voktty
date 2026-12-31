@@ -359,6 +359,27 @@ mod tests {
         let replaced = offer();
         register();
         assert!(!accept(replaced).ok);
+        let pending_offer = offer();
+        let guard = AutoClaimsGuard::acquire(Path::new(project), "other", None).unwrap();
+        let successor = state.0.agent_tokens.lock().unwrap().sessions["next"].clone();
+        let baseline = Arc::strong_count(&successor);
+        std::thread::scope(|scope| {
+            let pending = scope.spawn(|| accept(pending_offer.clone()));
+            let start = Instant::now();
+            // Only the accepting thread can capture this registration while claims are locked.
+            while Arc::strong_count(&successor) == baseline {
+                assert!(!pending.is_finished() && start.elapsed() < Duration::from_secs(2));
+                std::thread::yield_now();
+            }
+            register();
+            guard.release().unwrap();
+            assert!(!pending.join().unwrap().ok);
+        });
+        assert!(!accept(pending_offer).ok);
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert!(!Path::new(project)
+            .join(".voktty/locks/claims.lock")
+            .exists());
         let stale = offer();
         fs::write(path, format!("{original}\n")).unwrap();
         assert!(!accept(stale).ok);
