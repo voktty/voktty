@@ -36,6 +36,13 @@ returned cursor to request the next page explicitly. Start with a new brief afte
 or provider changes. A single line such as `Active plan: .voktty/plans/task.md` in CONTEXT.md
 adds a project packet pointer. It does not authorize file access.
 
+For a successor working in the same checkout, save `latestHandoff.digest` from the
+reviewed brief. Run `voktty memory brief T-42 --handoff <digest> --json` to check the
+exact document against the observed HEAD. A newer or changed handoff, a tie at the
+latest UTC minute, an unknown revision or incompatible ancestry rejects the check.
+Success reports `revisionInHead` for the observed commit. This read-only check grants
+no ownership, authenticates no sender and leaves all reservations in place.
+
 ## Reviewing writes
 
 Both commands consume UTF-8 JSON on stdin. Review the output and repeat with identical input

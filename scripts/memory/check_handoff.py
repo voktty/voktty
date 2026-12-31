@@ -53,10 +53,23 @@ def verify(cli, root):
                 raise RuntimeError(f"Incorrect handoff field: {key}")
         if latest["integration"] != expected:
             raise RuntimeError("Incorrect ancestry evidence")
-        return brief["digest"]
+        verified = memory("brief", "T-42", "--handoff", latest["digest"])
+        if not verified["latestHandoff"]["revisionInHead"]:
+            raise RuntimeError("Missing successor check")
+        return brief["digest"], latest["digest"]
 
-    digest = publish("unverified")
+    def reject(expected, reason):
+        try:
+            memory("brief", "T-42", "--handoff", expected)
+        except subprocess.CalledProcessError as error:
+            if reason in error.stderr:
+                return
+            raise
+        raise RuntimeError("Unexpected handoff acceptance")
+
+    digest, first = publish("unverified")
     git("checkout", "-q", "main")
+    reject(first, b"incompatible")
     git("merge", "--ff-only", "delivery")
     delta = memory("delta", "T-42", "--since", digest)
     if not delta["changed"] or delta["latestHandoff"]["state"] != "blocked":
@@ -64,6 +77,7 @@ def verify(cli, root):
     verdict.update(deliveredAt="2026-01-01-1210", state="delivered", tested="unit and integration",
                    skipped="none", risks="none", next="review")
     publish("verified locally")
+    reject(first, b"stale")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ pub(crate) struct Options {
     archive: bool,
     cursor: Option<String>,
     since: Option<String>,
+    handoff: Option<String>,
     limit: usize,
     budget: usize,
 }
@@ -49,7 +50,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             "--archive" | "--preview" => String::new(),
             "--file" | "--project" | "--plans-dir" | "--section" | "--budget" | "--limit"
             | "--cursor" | "--agent" | "--state-dir" | "--batch" | "--accept-review"
-            | "--since" => args
+            | "--since" | "--handoff" => args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
@@ -91,6 +92,15 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         return Err(usage_error("unexpected event options"));
     }
     let terms = terms.join(" ");
+    let handoff = values.remove("--handoff");
+    if handoff.as_ref().is_some_and(|id| {
+        mode != "brief"
+            || terms.is_empty()
+            || id.len() != 64
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+    }) {
+        return Err(usage_error("--handoff requires brief, a task and a digest"));
+    }
     let since = values.remove("--since");
     let review = values.remove("--accept-review");
     let preview = values.remove("--preview").is_some();
@@ -161,6 +171,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         section: values.remove("--section"),
         cursor: values.remove("--cursor"),
         since,
+        handoff,
         budget,
         limit,
     })))
@@ -372,13 +383,22 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
     }
     if o.mode != "query" {
-        if let Some((path, body)) = docs.iter().rev().find(|(path, body)| {
-            path.starts_with(".voktty/continuity/handoffs/")
+        let minute = |p: &str| {
+            p.strip_prefix(".voktty/continuity/handoffs/")
+                .and_then(voktty_workspace_kit::handoff_created_at_ms)
+        };
+        let mut handoffs = docs.iter().rev().filter(|(path, body)| {
+            minute(path).is_some()
                 && body
                     .lines()
                     .any(|line| line.strip_prefix("- task: ") == Some(o.terms.as_str()))
-        }) {
-            let mut last = json!({"path":path});
+        });
+        if let Some((path, body)) = handoffs.next() {
+            let ambiguous = handoffs
+                .next()
+                .is_some_and(|(other, _)| minute(path) == minute(other));
+            let digest = hex::encode(Sha256::digest(json!([identity, path, body]).to_string()));
+            let mut last = json!({"path":path,"digest":digest,"ambiguous":ambiguous});
             for key in [
                 "state",
                 "tested",
@@ -393,9 +413,41 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
                     last[key] = json!(value.chars().take(160).collect::<String>());
                 }
             }
-            if result.to_string().len() + last.to_string().len() + 70 <= o.budget {
+            if let Some(expected) = &o.handoff {
+                if ambiguous
+                    || expected != &digest
+                    || !body.starts_with("# Handoff v1 ")
+                    || body
+                        .lines()
+                        .filter(|line| line.starts_with("- task: "))
+                        .count()
+                        != 1
+                {
+                    return Err(usage_error("stale or ambiguous handoff"));
+                }
+                let mut revisions = body
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("- revision: "));
+                let revision = revisions.next().unwrap_or_default();
+                let head = result["worktree"]["head"].as_str().unwrap_or_default();
+                if revisions.next().is_some()
+                    || !matches!(revision.len(), 40 | 64)
+                    || head.len() != revision.len()
+                    || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+                    || check::git_text(root, &["merge-base", "--is-ancestor", revision, head])
+                        .is_none()
+                {
+                    return Err(usage_error(
+                        "handoff revision unavailable or incompatible with HEAD",
+                    ));
+                }
+                last["revisionInHead"] = json!(true);
+                result["latestHandoff"] = last;
+            } else if result.to_string().len() + last.to_string().len() + 70 <= o.budget {
                 result["latestHandoff"] = last;
             }
+        } else if o.handoff.is_some() {
+            return Err(usage_error("handoff unavailable"));
         }
     }
     if let Some(since) = o.since {

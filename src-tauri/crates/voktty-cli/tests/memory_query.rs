@@ -124,7 +124,16 @@ fn publishes_once_after_review() {
         );
         assert!(path.exists());
     }
+    let brief = cli(dir.path(), &["brief", "T-42"]);
+    let digest = brief["result"]["latestHandoff"]["digest"].as_str().unwrap();
+    let verify = || cli(dir.path(), &["brief", "T-42", "--handoff", digest]);
+    assert_eq!(verify()["ok"], false);
     let original = fs::read_to_string(&path).unwrap();
+    let tied = path.with_file_name("2026-11-01-1320-another.md");
+    fs::write(&tied, &original).unwrap();
+    let ambiguous = cli(dir.path(), &["brief", "T-42"]);
+    assert_eq!(ambiguous["result"]["latestHandoff"]["ambiguous"], true);
+    assert_eq!(verify()["ok"], false);
     let truncated = original.split("- branch: ").next().unwrap();
     for damaged in [
         truncated.to_owned(),
