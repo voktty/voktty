@@ -1,6 +1,7 @@
 use super::*;
 use std::io::Read;
 use voktty_memory_local::coordination::*;
+use voktty_workspace_kit::assignment::{Assignment, AssignmentIdentity, PreparedAssignment};
 
 fn unavailable() -> CliError {
     usage_error("local reservations unavailable or conflicting")
@@ -48,29 +49,12 @@ pub(super) fn assignment(
         .take(16385)
         .read_to_end(&mut bytes)
         .map_err(|_| usage_error("cannot read assignment"))?;
-    let request: Value =
-        serde_json::from_slice(&bytes).map_err(|_| usage_error("expected JSON assignment"))?;
-    let fields = ["role", "limits", "deliverables", "verification", "budget"];
-    if bytes.len() > 16384
-        || request.as_object().map(|m| m.len()) != Some(fields.len() + 1)
-        || fields
-            .iter()
-            .any(|key| !request[key].as_str().is_some_and(|s| !s.trim().is_empty()))
-    {
-        return Err(usage_error("invalid assignment fields"));
-    }
-    let reservation = parse_work_reservation(&request["reservation"].to_string())
-        .map_err(|_| usage_error("invalid reservation"))?;
-    if request["reservation"] != serde_json::to_value(&reservation).map_err(|_| unavailable())? {
-        return Err(usage_error("unexpected reservation fields"));
-    }
-    let policies: Vec<ResourcePolicy> =
-        serde_json::from_value(config["policies"]["resources"].clone())
-            .map_err(|_| unavailable())?;
+    let assignment =
+        Assignment::parse(&bytes, config, AssignmentIdentity::Declared).map_err(usage_error)?;
     validate_locks(root)?;
     let name = format!(
         "task-{}.lock",
-        hex::encode(Sha256::digest(&reservation.task))
+        hex::encode(Sha256::digest(assignment.task()))
     );
     let target = root.join(".voktty/locks").join(&name);
     if !target.to_str().is_some_and(path_policy::writable) {
@@ -86,27 +70,11 @@ pub(super) fn assignment(
     };
     validate_locks(root)?;
     let mut existing = list_slotted_reservations(root).map_err(|_| unavailable())?;
-    existing.sort_by_key(|r| r.reservation.task.clone());
-    if existing
-        .iter()
-        .any(|r| r.reservation.task == reservation.task || r.reservation.owner == reservation.owner)
-    {
-        return Err(unavailable());
-    }
-    let mut candidate = SlottedWorkReservation::from(reservation);
-    acquire_resource_slots(&existing, &mut candidate, &policies, None)
-        .map_err(|_| unavailable())?;
-    if policies.iter().any(|policy| {
-        policy.min_free_mem_gb.is_some()
-            && candidate
-                .resource_slots
-                .keys()
-                .any(|name| name.eq_ignore_ascii_case(&policy.name))
-    }) {
-        return Err(usage_error(
-            "resource requires a free memory observation unavailable to this command",
-        ));
-    }
+    let PreparedAssignment {
+        request,
+        candidate,
+        policies,
+    } = assignment.prepare(&mut existing).map_err(usage_error)?;
     let branch = check::git_text(root, &["symbolic-ref", "--short", "HEAD"]);
     let digest = hex::encode(Sha256::digest(
         json!([root, request, existing, candidate, policies, branch]).to_string(),

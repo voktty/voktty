@@ -1,3 +1,4 @@
+pub mod assignment;
 mod context;
 mod coordination;
 mod deployment;
