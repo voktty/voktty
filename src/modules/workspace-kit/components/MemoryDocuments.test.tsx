@@ -164,3 +164,22 @@ it("offers no browser for incomplete observations or unsupported environments", 
     ),
   ).toBe(false);
 });
+
+it("shows the latest handoff and filters evidence without another native request", async () => {
+  const snapshot = reply();
+  snapshot.files.push({
+    path: ".voktty/continuity/handoffs/2026-10-12-1230-dev.md",
+    fact: { kind: "file", text: "# T-42" },
+  });
+  invoke.mockResolvedValueOnce(snapshot);
+  await click("common.browse");
+  expect(container.querySelector("pre")?.textContent).toBe("# T-42");
+  const input = container.querySelector<HTMLInputElement>("input[type=search]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "CAFÉ");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(container.querySelector("pre")?.textContent).toBe(text);
+  expect(container.querySelector("details")?.textContent).toContain("1 · café");
+  expect(invoke).toHaveBeenCalledTimes(4);
+});

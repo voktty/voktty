@@ -16,9 +16,33 @@ export function MemoryDocuments({
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string | null>(null);
   const snapshot = state.status === "documentsReady" ? state.snapshot : null;
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const files = (snapshot?.files ?? []).filter(
+    ({ path, fact }) =>
+      !needle ||
+      path.toLowerCase().includes(needle) ||
+      (fact.kind === "file" && fact.text.toLowerCase().includes(needle)),
+  );
+  const latest = files
+    .filter(
+      ({ path, fact }) =>
+        fact.kind === "file" &&
+        /^\.voktty\/continuity\/handoffs\/\d{4}-\d\d-\d\d-\d{4}-.+\.md$/.test(path),
+    )
+    .sort((a, b) => b.path.localeCompare(a.path))[0];
   const file =
-    snapshot?.files.find((item) => item.path === selected) ??
-    snapshot?.files.find((item) => item.fact.kind === "file");
+    files.find((item) => item.path === selected) ??
+    latest ??
+    files.find((item) => item.fact.kind === "file");
+  const content = file?.fact.kind === "file" ? file.fact.text : "";
+  const bytes = new TextEncoder().encode(content).length;
+  const lines = content.split("\n");
+  const matches = needle
+    ? lines.flatMap((line, index) =>
+        line.toLowerCase().includes(needle) ? [index] : [],
+      )
+    : [];
   const loading = state.status === "documentsLoading";
   return (
     <>
@@ -34,6 +58,30 @@ export function MemoryDocuments({
             <p className="break-all font-mono text-xs" dir="auto">
               {snapshot.root}
             </p>
+            <div className="flex items-center gap-2 text-xs">
+              <input
+                type="search"
+                className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1"
+                aria-label={t("common.search")}
+                placeholder={t("common.search")}
+                maxLength={256}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSelected(null);
+                }}
+              />
+              <output>{files.length}/{snapshot.files.length} · {bytes} B / 24 KiB</output>
+            </div>
+            {latest ? (
+              <button
+                type="button"
+                className="break-all text-left font-mono text-xs underline"
+                onClick={() => setSelected(latest.path)}
+              >
+                {latest.path.split("/").pop()}
+              </button>
+            ) : null}
             {!snapshot.complete ? (
               <p role="alert">
                 {t("projectMemory.incomplete")} ({snapshot.blockedCount})
@@ -44,7 +92,7 @@ export function MemoryDocuments({
                 className="max-h-72 space-y-1 overflow-auto"
                 aria-label={t("common.browse")}
               >
-                {snapshot.files.map((item) => (
+                {files.map((item) => (
                   <Button
                     key={item.path}
                     variant={file === item ? "secondary" : "ghost"}
@@ -63,6 +111,16 @@ export function MemoryDocuments({
                     <p className="mb-3 break-all font-mono text-xs" dir="auto">
                       {file.path}
                     </p>
+                    {matches.length ? (
+                      <details open className="mb-2 text-xs">
+                        <summary>{t("common.search")} ({matches.length})</summary>
+                        {matches.slice(0, 8).map((index) => (
+                          <p key={index} className="break-all font-mono">
+                            {index + 1} · {lines[index].slice(0, 180)}
+                          </p>
+                        ))}
+                      </details>
+                    ) : null}
                     {file.fact.kind === "file" ? (
                       <pre
                         className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs"

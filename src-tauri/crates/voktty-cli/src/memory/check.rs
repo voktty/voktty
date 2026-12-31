@@ -790,6 +790,11 @@ pub(super) fn run(options: CheckOptions, as_json: bool) -> Result<ExitCode, CliE
     })
 }
 
+pub(super) fn git_text(root: &Path, args: &[&str]) -> Option<String> {
+    let output = run_git_bounded(root, args, 65536).ok()?;
+    output.success.then(|| String::from_utf8(output.stdout).ok()).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -874,10 +879,4 @@ mod tests {
             })
         );
     }
-}
-
-
-pub(super) fn git_text(root: &Path, args: &[&str]) -> Option<String> {
-    let output = run_git_bounded(root, args, 65536).ok()?;
-    output.success.then(|| String::from_utf8(output.stdout).ok()).flatten()
 }
