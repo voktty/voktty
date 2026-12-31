@@ -52,6 +52,9 @@ it.each([false, true])("ignores a late native registration result (%s)", async (
   invoke.mockReturnValueOnce(new Promise<boolean>((resolve) => { settle = resolve; }));
   const pending = registerLiveAgentWithControl(worker);
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+  expect(invoke).toHaveBeenCalledWith("control_register_agent_token", {
+    sessionId: worker.sessionId, token: worker.agentToken, project: worker.projectPath,
+  });
   const replacement = { ...worker, agentToken: "b".repeat(32) };
   registerLiveAgent(replacement);
   settle(ok);

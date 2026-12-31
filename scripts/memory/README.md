@@ -43,6 +43,30 @@ latest UTC minute, an unknown revision or incompatible ancestry rejects the chec
 Success reports `revisionInHead` for the observed commit. This read-only check grants
 no ownership, authenticates no sender and leaves all reservations in place.
 
+### Confirming a handoff between local team sessions
+
+Both agents must be registered with the same running Desktop instance and the same
+absolute local project path. Each command checks the latest handoff and revision
+again. Use the reviewed digest from that project. Replace the sample session names
+with the actual Harness session IDs.
+
+```sh
+# Sender
+voktty memory brief T-42 --handoff <digest> --offer-to next-session --json
+# Successor
+voktty memory brief T-42 --handoff <digest> --offer-from original-session --json
+voktty memory brief T-42 --handoff <digest> --accept-offer <offer-id> --json
+# Sender
+voktty memory brief T-42 --handoff <digest> --inspect-offer <offer-id> --json
+```
+
+The successor reviews the source before accepting the ID in `handoffReceipt.offer`.
+Looking up the offer leaves it pending. Desktop verifies the two session registrations,
+project, digest and observed HEAD. Each sender has one offer, valid for ten minutes.
+A new offer supersedes it. Replacing either session or restarting Desktop retires it.
+The receipt records agreement only. It cannot change a lock, start a turn or authorize
+a write. Remote sessions and standalone shells cannot participate.
+
 ## Reviewing writes
 
 Both commands consume UTF-8 JSON on stdin. Review the output and repeat with identical input

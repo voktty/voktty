@@ -27,6 +27,7 @@ pub const METHOD_AGENT_WAIT: &str = "agent.wait";
 pub const METHOD_AGENT_RESULT: &str = "agent.result";
 pub const METHOD_AGENT_STOP: &str = "agent.stop";
 pub const METHOD_AGENT_CLOSE: &str = "agent.close";
+pub const METHOD_MEMORY_HANDOFF: &str = "memory.handoff";
 pub const SERVER_RESPONSE_ID: &str = "server";
 pub const METHODS: &[&str] = &[
     METHOD_PING,
@@ -53,7 +54,33 @@ pub const METHODS: &[&str] = &[
     METHOD_AGENT_RESULT,
     METHOD_AGENT_STOP,
     METHOD_AGENT_CLOSE,
+    METHOD_MEMORY_HANDOFF,
 ];
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffRequest {
+    pub project: String,
+    pub digest: String,
+    pub head: String,
+    pub action: HandoffAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HandoffAction {
+    Offer(String),
+    From(String),
+    Accept(String),
+    Inspect(String),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffReceipt {
+    pub offer: String,
+    pub accepted: bool,
+}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct CallerContext {
@@ -394,6 +421,19 @@ mod tests {
         .expect("deserialize click params");
         assert_eq!(params.element_ref, Some(3));
         assert_eq!(params.selector.as_deref(), Some("#pay"));
+    }
+
+    #[test]
+    fn handoff_actions_are_explicit_and_bounded_to_known_fields() {
+        assert!(METHODS.contains(&METHOD_MEMORY_HANDOFF));
+        let mut params = json!({
+            "project": "/fixture", "digest": "a".repeat(64), "head": "b".repeat(40),
+            "action": {"from": "session"}
+        });
+        let parsed: HandoffRequest = serde_json::from_value(params.clone()).unwrap();
+        assert_eq!(parsed.action, HandoffAction::From("session".into()));
+        params["accepted"] = json!(true);
+        assert!(serde_json::from_value::<HandoffRequest>(params).is_err());
     }
 
     #[test]

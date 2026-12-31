@@ -21,6 +21,8 @@ use voktty_control_protocol::{
 
 use crate::modules::{fs, workspace};
 
+mod handoff;
+
 const CONTROL_EVENT: &str = "voktty:control-request";
 const FRONTEND_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_TIMEOUT: Duration = Duration::from_secs(7);
@@ -45,7 +47,7 @@ struct ControlCore {
     shutting_down: AtomicBool,
     active_connections: AtomicUsize,
     pending: Mutex<HashMap<String, SyncSender<FrontendResponse>>>,
-    agent_tokens: Mutex<HashMap<String, String>>,
+    agent_tokens: Mutex<handoff::Registry>,
 }
 
 #[derive(Clone)]
@@ -59,7 +61,7 @@ impl Default for ControlState {
             shutting_down: AtomicBool::new(false),
             active_connections: AtomicUsize::new(0),
             pending: Mutex::new(HashMap::new()),
-            agent_tokens: Mutex::new(HashMap::new()),
+            agent_tokens: Mutex::new(handoff::Registry::default()),
         }))
     }
 }
@@ -104,23 +106,15 @@ impl ControlState {
     }
 
     pub fn register_agent_token(&self, session_id: String, token: String) -> bool {
-        if !valid_session_id(&session_id) || !valid_agent_token(&token) {
-            return false;
-        }
-        if let Ok(mut map) = self.0.agent_tokens.lock() {
-            if map.len() >= MAX_AGENT_TOKENS && !map.contains_key(&session_id) {
-                return false;
-            }
-            map.insert(session_id, token);
-            true
-        } else {
-            false
-        }
+        self.0
+            .agent_tokens
+            .lock()
+            .is_ok_and(|mut registry| registry.register(session_id, token, None))
     }
 
     pub fn revoke_agent_token(&self, session_id: &str) {
         if let Ok(mut map) = self.0.agent_tokens.lock() {
-            map.remove(session_id);
+            map.revoke(session_id);
         }
     }
 
@@ -137,7 +131,7 @@ impl ControlState {
             .agent_tokens
             .lock()
             .ok()
-            .and_then(|map| map.get(session_id).cloned());
+            .and_then(|map| map.token(session_id));
         Some(HarnessControlEnv {
             address: runtime.address.clone(),
             token: runtime.token.clone(),
@@ -384,6 +378,7 @@ fn route_request(
     }
 
     match request.method.as_str() {
+        voktty_control_protocol::METHOD_MEMORY_HANDOFF => handoff::route(request, state),
         METHOD_PING => ControlResponse::success(
             request.id,
             json!({
@@ -595,8 +590,15 @@ pub fn control_register_agent_token(
     state: tauri::State<'_, ControlState>,
     session_id: String,
     token: String,
+    project: Option<String>,
 ) -> bool {
-    state.register_agent_token(session_id, token)
+    if project.is_none() {
+        return state.register_agent_token(session_id, token);
+    }
+    state.0
+        .agent_tokens
+        .lock()
+        .is_ok_and(|mut registry| registry.register(session_id, token, project))
 }
 
 #[tauri::command]

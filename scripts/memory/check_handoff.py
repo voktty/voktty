@@ -3,13 +3,14 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
 
 def verify(cli, root):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "VOKTTY_"))}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
     def run(command, data=None):
@@ -76,6 +77,47 @@ def verify(cli, root):
         raise RuntimeError("Unexpected handoff acceptance")
 
     digest, first = publish("unverified")
+    try:
+        memory("brief", "T-42", "--handoff", first, "--offer-to", "next")
+    except subprocess.CalledProcessError as error:
+        if b"local team session" not in error.stderr:
+            raise
+    else:
+        raise RuntimeError("Unauthenticated handoff accepted")
+
+    def exchange(flag, value, action, accepted):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(10)
+            session = "next" if action in ("accept", "from") else "owner"
+            synthetic = dict(env, VOKTTY_CONTROL_ADDR=f"127.0.0.1:{listener.getsockname()[1]}",
+                             VOKTTY_CONTROL_TOKEN="a" * 64, VOKTTY_AGENT_TOKEN="b" * 32,
+                             VOKTTY_SESSION_ID=session)
+            command = [cli, "memory", "brief", "T-42", "--handoff", first, flag, value, "--json"]
+            with ThreadPoolExecutor(1) as pool:
+                pending = pool.submit(subprocess.run, command, cwd=root, env=synthetic,
+                                      capture_output=True, timeout=20, check=True)
+                channel, _ = listener.accept()
+                with channel, channel.makefile("rb") as stream:
+                    channel.settimeout(5)
+                    request = json.loads(stream.readline(65537))
+                    if (request["method"] != "memory.handoff" or
+                            request["caller"]["session_id"] != session or
+                            request["params"]["head"] != verdict["revision"] or
+                            request["params"]["digest"] != first or
+                            request["params"]["action"] != {action: value}):
+                        raise RuntimeError("Incorrect handoff request")
+                    receipt = dict(offer="c" * 64, accepted=accepted)
+                    reply = dict(protocol=1, id=request["id"], ok=True, result=receipt)
+                    channel.sendall(json.dumps(reply).encode() + b"\n")
+                if json.loads(pending.result().stdout)["result"]["handoffReceipt"] != receipt:
+                    raise RuntimeError("Incorrect handoff receipt")
+
+    exchange("--offer-to", "next", "offer", False)
+    exchange("--offer-from", "owner", "from", False)
+    exchange("--accept-offer", "c" * 64, "accept", True)
+    exchange("--inspect-offer", "c" * 64, "inspect", True)
     git("checkout", "-q", "main")
     reject(first, b"incompatible")
     git("merge", "--ff-only", "delivery")

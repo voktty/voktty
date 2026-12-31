@@ -105,6 +105,11 @@ export async function registerLiveAgentWithControl(
     const ok = await invoke<boolean>("control_register_agent_token", {
       sessionId: session.sessionId,
       token: session.agentToken,
+      ...(!session.isRemote && !session.remoteConnectionId &&
+        (!session.host || session.host === "local") &&
+        !session.projectPath.startsWith("remote://")
+        ? { project: session.projectPath }
+        : {}),
     });
     if (sessionsById.get(session.sessionId) !== session) return false;
     if (ok === false) {

@@ -8,6 +8,7 @@ mod finish;
 mod review;
 use super::*;
 use sha2::{Digest, Sha256};
+use voktty_control_protocol::HandoffAction;
 use voktty_memory_local::read_query_documents;
 use voktty_workspace_kit::query::select_memory;
 
@@ -27,6 +28,7 @@ pub(crate) struct Options {
     cursor: Option<String>,
     since: Option<String>,
     handoff: Option<String>,
+    exchange: Option<HandoffAction>,
     limit: usize,
     budget: usize,
 }
@@ -50,7 +52,8 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             "--archive" | "--preview" => String::new(),
             "--file" | "--project" | "--plans-dir" | "--section" | "--budget" | "--limit"
             | "--cursor" | "--agent" | "--state-dir" | "--batch" | "--accept-review"
-            | "--since" | "--handoff" => args
+            | "--since" | "--handoff" | "--offer-to" | "--offer-from" | "--accept-offer"
+            | "--inspect-offer" => args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
@@ -93,6 +96,22 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }
     let terms = terms.join(" ");
     let handoff = values.remove("--handoff");
+    let exchange = match (
+        values.remove("--offer-to"),
+        values.remove("--accept-offer"),
+        values.remove("--inspect-offer"),
+        values.remove("--offer-from"),
+    ) {
+        (None, None, None, None) => None,
+        (Some(id), None, None, None) => Some(HandoffAction::Offer(id)),
+        (None, Some(id), None, None) => Some(HandoffAction::Accept(id)),
+        (None, None, Some(id), None) => Some(HandoffAction::Inspect(id)),
+        (None, None, None, Some(id)) => Some(HandoffAction::From(id)),
+        _ => return Err(usage_error("choose one handoff action")),
+    };
+    if exchange.is_some() && handoff.is_none() {
+        return Err(usage_error("handoff actions require --handoff"));
+    }
     if handoff.as_ref().is_some_and(|id| {
         mode != "brief"
             || terms.is_empty()
@@ -172,6 +191,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         cursor: values.remove("--cursor"),
         since,
         handoff,
+        exchange,
         budget,
         limit,
     })))
@@ -459,6 +479,24 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             result["related"] = Value::Null;
         }
     }
+    if let Some(action) = o.exchange {
+        if result.to_string().len() + 180 > o.budget {
+            return Err(usage_error("increase output budget"));
+        }
+        let params = voktty_control_protocol::HandoffRequest {
+            project: root
+                .to_str()
+                .ok_or_else(|| usage_error("invalid project"))?
+                .into(),
+            digest: o.handoff.ok_or_else(|| usage_error("missing digest"))?,
+            head: result["worktree"]["head"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            action,
+        };
+        result["handoffReceipt"] = exchange_handoff(params)?;
+    }
     if result.to_string().len() + 24 > o.budget {
         return Err(usage_error("increase output budget"));
     }
@@ -486,6 +524,9 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
                 terminal_text(&result["latestHandoff"].to_string())
             );
         }
+        if !result["handoffReceipt"].is_null() {
+            println!("Handoff receipt {}", result["handoffReceipt"]);
+        }
         for item in result["items"]
             .as_array()
             .into_iter()
@@ -508,4 +549,48 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn exchange_handoff(params: voktty_control_protocol::HandoffRequest) -> Result<Value, CliError> {
+    use voktty_control_protocol::{
+        ControlRequest, HandoffReceipt, METHOD_MEMORY_HANDOFF, PROTOCOL_VERSION,
+    };
+    let caller = crate::current_caller_context();
+    if caller.session_id.is_none()
+        || caller.agent_token.is_none()
+        || std::env::var_os("VOKTTY_CONTROL_ADDR").is_none()
+        || std::env::var_os("VOKTTY_CONTROL_TOKEN").is_none()
+    {
+        return Err(usage_error("handoff action requires a local team session"));
+    }
+    let endpoint = crate::load_endpoint()?;
+    let request = ControlRequest {
+        protocol: PROTOCOL_VERSION,
+        id: crate::request_id(),
+        token: endpoint.token,
+        method: METHOD_MEMORY_HANDOFF.into(),
+        params: json!(params),
+        caller,
+    };
+    let response = crate::send_request(&endpoint.address, &request)?;
+    if !response.ok {
+        return Err(usage_error(
+            "handoff unavailable or session no longer eligible",
+        ));
+    }
+    let receipt: HandoffReceipt = serde_json::from_value(response.result.unwrap_or_default())
+        .map_err(|_| usage_error("invalid handoff response"))?;
+    let matches_action = match &params.action {
+        HandoffAction::Offer(_) => !receipt.accepted,
+        HandoffAction::From(_) => true,
+        HandoffAction::Accept(id) => receipt.accepted && id == &receipt.offer,
+        HandoffAction::Inspect(id) => id == &receipt.offer,
+    };
+    if !matches_action
+        || receipt.offer.len() != 64
+        || !receipt.offer.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(usage_error("invalid handoff identifier"));
+    }
+    Ok(json!(receipt))
 }
