@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const koBase = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "로컬 이벤트 기록",
+      branch: "브랜치",
+      tracking: "추적",
+      log: "변경 기록",
+      handoff: "인계",
+      retained: "보관됨",
+      discarded: "삭제됨",
+      older: "이전 이벤트",
+    },
     title: "프로젝트 메모리", description: ".voktty/의 공유 컨텍스트와 프로젝트 루트를 확인합니다.",
     directory: "작업 디렉터리", environment: "환경", local: "이 컴퓨터", remote: "원격",
     root: "메모리 루트", noTarget: "메모리를 확인할 터미널이나 프로젝트를 선택하세요.",

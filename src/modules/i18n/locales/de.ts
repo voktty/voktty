@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const deBase = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "Lokaler Ereignisverlauf",
+      branch: "Branch",
+      tracking: "Nachverfolgung",
+      log: "Änderungsprotokoll",
+      handoff: "Übergabe",
+      retained: "Gespeichert",
+      discarded: "Verworfen",
+      older: "Ältere Ereignisse",
+    },
     title: "Projektgedächtnis", description: "Prüfen Sie den gemeinsamen Kontext in .voktty/ und den Projektstamm.",
     directory: "Arbeitsverzeichnis", environment: "Umgebung", local: "Dieser Computer", remote: "Remote",
     root: "Stamm des Projektgedächtnisses", noTarget: "Wählen Sie ein Terminal oder Projekt, um dessen Gedächtnis zu prüfen.",

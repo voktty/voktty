@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const ptBase = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "Histórico de eventos locais",
+      branch: "Ramo",
+      tracking: "Acompanhamento",
+      log: "Registro de alterações",
+      handoff: "Transferência",
+      retained: "Mantidos",
+      discarded: "Descartados",
+      older: "Eventos anteriores",
+    },
     title: "Memória do projeto", description: "Consulte o contexto compartilhado em .voktty/ e a raiz do projeto.",
     directory: "Diretório de trabalho", environment: "Ambiente", local: "Este computador", remote: "Remoto",
     root: "Raiz da memória", noTarget: "Selecione um terminal ou projeto para consultar sua memória.",

@@ -3,6 +3,7 @@ import type { KitLock } from "@/modules/workspace-kit/lib/configTypes";
 import type { KitDeploymentEntry } from "@/modules/workspace-kit/lib/deployment";
 import type { MemoryTransport } from "@/modules/workspace-kit/lib/memoryTransport";
 import { loadMemoryDocuments } from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
+import { parseHistoryPage } from "@/modules/workspace-kit/lib/memoryHistory";
 import {
   memoryRecoveryReview,
   memoryRestorationReport,
@@ -336,6 +337,17 @@ export function createNativeMemoryPresentation(transport?: MemoryTransport) {
         }
         throw error;
       }
+    },
+    async history(receipt: NativeMemorySelection, root: string, cursor: string | null) {
+      if (transport || !capture(receipt).local) cancelled();
+      const page = await reviewRequest(
+        receipt,
+        "project_memory_history",
+        { root, cursor },
+        () => capture(receipt),
+      );
+      capture(receipt);
+      return parseHistoryPage(page);
     },
     async documents(receipt: NativeMemorySelection, root: string) {
       capture(receipt);

@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const hiLocaleBase: TranslationSchema = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "स्थानीय घटनाओं का इतिहास",
+      branch: "शाखा",
+      tracking: "ट्रैकिंग",
+      log: "बदलावों का रिकॉर्ड",
+      handoff: "हस्तांतरण",
+      retained: "सहेजी गईं",
+      discarded: "हटाई गईं",
+      older: "पुरानी घटनाएँ",
+    },
     title: "प्रोजेक्ट मेमोरी", description: ".voktty/ में साझा संदर्भ और प्रोजेक्ट की मूल डायरेक्टरी देखें।",
     directory: "कार्य डायरेक्टरी", environment: "परिवेश", local: "यह कंप्यूटर", remote: "रिमोट",
     root: "मेमोरी की मूल डायरेक्टरी", noTarget: "मेमोरी देखने के लिए टर्मिनल या प्रोजेक्ट चुनें।",

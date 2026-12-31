@@ -11,6 +11,7 @@ import type {
 } from "@/modules/workspace-kit/lib/nativeMemory";
 import { authorizeNativeMemoryDirectory } from "@/modules/workspace-kit/lib/nativeMemoryAuthorization";
 import type { MemoryDocuments } from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
+import type { HistoryPage } from "@/modules/workspace-kit/lib/memoryHistory";
 import type { NativeMemoryRecoveryReview } from "@/modules/workspace-kit/lib/nativeMemoryRecovery";
 export type MemoryPanelTarget = Readonly<{
   path: string;
@@ -58,7 +59,11 @@ export type MemoryRecoveryState =
   | { status: "recoveryError"; error: NativeMemoryDeploymentError };
 export type MemoryDocumentsState =
   | { status: "documentsLoading" }
-  | { status: "documentsReady"; snapshot: MemoryDocuments }
+  | {
+      status: "documentsReady";
+      snapshot: MemoryDocuments;
+      history?: (cursor: string | null) => Promise<HistoryPage>;
+    }
   | { status: "documentsError"; code: string };
 type Client = Pick<
   ReturnType<typeof createNativeMemoryPresentation>,
@@ -76,7 +81,7 @@ type Client = Pick<
   | "cancelRecovery"
   | "isRecoveryReviewCurrent"
 > &
-  Partial<Pick<ReturnType<typeof createNativeMemoryPresentation>, "detectInputs">>;
+  Partial<Pick<ReturnType<typeof createNativeMemoryPresentation>, "detectInputs" | "history">>;
 type Entry = {
   client: Client;
   retired: boolean;
@@ -394,8 +399,26 @@ export function createMemoryPanelController(
         notify({ status: "documentsLoading" });
         if (!current()) return;
         const snapshot = await entry.client.documents(receipt, root);
-        if (current() && observation?.root === root)
+        if (!current() || observation?.root !== root) return;
+        const history = entry.client.history;
+        if (!history || captured.environment.kind !== "local" || captured.path.startsWith("remote://")) {
           notify({ status: "documentsReady", snapshot });
+          return;
+        }
+        const check = () => {
+          if (!current() || state.status !== "documentsReady" || state.snapshot !== snapshot)
+            throw new Error("Memory view retired");
+        };
+        notify({
+          status: "documentsReady",
+          snapshot,
+          history: async (cursor) => {
+            check();
+            const page = await history(receipt, root, cursor);
+            check();
+            return page;
+          },
+        });
       }, "documents");
     },
     backDocuments() {

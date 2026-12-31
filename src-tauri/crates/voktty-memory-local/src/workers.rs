@@ -146,23 +146,74 @@ fn resolve_ready_memory(
     control: &DiscoveryControl,
 ) -> Result<Option<(PathBuf, String)>, ReadError> {
     let observed = origin.observe_scope(DiscoveryPurpose::Discover, control)?;
+    Ok(ready_root(observed))
+}
+
+fn ready_root(observed: NativeScopeObservation) -> Option<(PathBuf, String)> {
     if observed.scope.state != "ready"
         || !observed.scope.ancestry_complete
         || !observed.blocked_paths.is_empty()
     {
-        return Ok(None);
+        return None;
     }
-    let Some(key) = observed.scope.root_key else {
-        return Ok(None);
-    };
-    Ok(observed
+    let key = observed.scope.root_key?;
+    observed
         .directories
         .into_iter()
         .find(|directory| directory.directory_key == key && directory.state == "valid")
-        .map(|directory| (directory.path, key)))
+        .map(|directory| (directory.path, key))
 }
 
 impl MemoryWorkers {
+    /// The private parent comes exclusively from the native application resolver.
+    pub fn project_history(
+        &self,
+        requested: PathBuf,
+        expected_root: String,
+        parent: PathBuf,
+        cursor: Option<String>,
+        access: Arc<dyn MemoryReadAccess>,
+        control: DiscoveryControl,
+    ) -> Result<MemoryJob<serde_json::Value>, MemoryWorkError> {
+        validate_path(&requested)?;
+        validate_path(&parent)?;
+        validate_path(Path::new(&expected_root))?;
+        if cursor.as_ref().is_some_and(|value| value.len() > 150) {
+            return Err(ReadError::Limit.into());
+        }
+        self.spawn(Control::Scope(control.clone()), move || {
+            let resolve = || {
+                let observed =
+                    crate::inspect_local_memory_scope(&requested, access.as_ref(), &control)?;
+                let (root, _) = ready_root(observed).ok_or(ReadError::Unavailable)?;
+                if !access.allows_workspace_root(&root) || parent.starts_with(&root) {
+                    return Err(ReadError::Denied);
+                }
+                if voktty_paths::canonical_display_path(&root)
+                    != voktty_paths::canonical_display_path(Path::new(&expected_root))
+                {
+                    return Err(ReadError::StaleRoot);
+                }
+                Ok(root)
+            };
+            let root = resolve()?;
+            let phase = control.read_control()?;
+            LocalMemoryStore::check_application_parent(&parent, &phase)?;
+            let page = LocalMemoryStore::read_project_history(
+                &parent,
+                &root,
+                None,
+                cursor.as_deref(),
+                8,
+                &phase,
+            )?;
+            if resolve()? != root {
+                return Err(ReadError::StaleRoot);
+            }
+            Ok(page)
+        })
+    }
+
     pub fn documents(
         &self,
         requested: PathBuf,

@@ -67,6 +67,31 @@ impl Drop for NativeMemoryWindow {
 }
 
 impl NativeMemoryApplication {
+    pub(super) fn project_history(
+        &self,
+        window: &NativeMemoryWindow,
+        presentation: &NativeMemoryPresentationReceipt,
+        selected: &NativeMemorySelectionReceipt,
+        root: String,
+        parent: PathBuf,
+        cursor: Option<String>,
+    ) -> Result<NativeMemoryRead<serde_json::Value>, MemoryWorkError> {
+        self.with_owners(window, |owners, receipt| {
+            let source = owners.selection(receipt, presentation)?.current(selected)?;
+            Ok(NativeMemoryRead {
+                job: MemoryWorkers::default().project_history(
+                    source.requested.clone(),
+                    root,
+                    parent,
+                    cursor,
+                    source.access.clone(),
+                    DiscoveryControl::new(std::time::Duration::from_secs(5)),
+                )?,
+                access: source.access.clone(),
+            })
+        })
+    }
+
     pub fn documents(
         &self,
         window: &NativeMemoryWindow,

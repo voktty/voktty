@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const zhBase = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "本地事件历史",
+      branch: "分支",
+      tracking: "跟踪",
+      log: "更新日志",
+      handoff: "交接",
+      retained: "已保留",
+      discarded: "已丢弃",
+      older: "更早的事件",
+    },
     title: "项目记忆", description: "查看 .voktty/ 中的共享上下文及其项目根目录。",
     directory: "工作目录", environment: "环境", local: "本机", remote: "远程",
     root: "记忆根目录", noTarget: "选择终端或项目以查看其记忆。",

@@ -3,6 +3,57 @@ use crate::modules::project_memory::tests::{populate, project, runtime};
 use std::fs;
 
 #[test]
+fn history_uses_the_authorized_root_without_creating_state_or_acknowledging() {
+    let (state, app, resource) = super::super::tests::fixture();
+    let dir = project();
+    let registry = WorkspaceRegistry::default();
+    let root = registry.authorize(dir.path()).unwrap();
+    populate(&root);
+    let token = resource
+        .select_with_inspection(&app, &registry, root.clone(), &WorkspaceEnv::Local, 1, true)
+        .unwrap();
+    let query = |path: &std::path::Path, cursor| {
+        history(
+            &app,
+            &resource,
+            &token,
+            path.to_str().unwrap().into(),
+            state.path().into(),
+            cursor,
+        )
+    };
+    runtime().block_on(async {
+        assert_eq!(
+            query(&root.join("other"), None).await.unwrap_err().code,
+            "stale"
+        );
+        assert_eq!(query(&root, None).await.unwrap()["retained"], 0);
+        assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+        let store = LocalMemoryStore::create_private(state.path(), &Default::default()).unwrap();
+        let scope = LocalMemoryStore::event_scope(&root, None).unwrap();
+        let events = (1..=9)
+            .map(|i| (format!("{i:064x}"), "branch".into()))
+            .collect();
+        store.record_event_history(&scope, &events).unwrap();
+        let page = query(&root, None).await.unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 8);
+        assert_eq!(page, query(&root, None).await.unwrap());
+        let older = query(&root, Some(page["cursor"].as_str().unwrap().into()))
+            .await
+            .unwrap();
+        assert_eq!(older["items"][0]["sequence"], 1);
+        assert_eq!(
+            fs::read_dir(state.path().join("project-memory"))
+                .unwrap()
+                .count(),
+            2
+        );
+        resource.retire();
+        assert_eq!(query(&root, None).await.unwrap_err().code, "cancelled");
+    });
+}
+
+#[test]
 fn documents_display_shared_files_without_private_state_or_trust() {
     let (state, app, resource) = super::super::tests::fixture();
     let dir = project();

@@ -37,6 +37,59 @@ function button(label: string) {
   if (!found) throw new Error(`Missing button ${label}`);
   return found;
 }
+function historyPage(sequence: number) {
+  const id = "b".repeat(64);
+  return {
+    schema: 1,
+    history: true,
+    scope: "worktree",
+    retained: 9,
+    discarded: 2,
+    cursor: sequence > 1 ? `${"a".repeat(64)}:${sequence}:${id}` : null,
+    items: [{ id, sequence, observedAt: 123, kind: sequence > 1 ? "branch" : "log" }],
+  };
+}
+
+it("reads local history explicitly and pages with the original selection", async () => {
+  await click("common.browse");
+  expect(invoke).toHaveBeenCalledTimes(4);
+  const page = historyPage(2);
+  invoke.mockResolvedValueOnce(page);
+  await click("projectMemory.history.title");
+  const args = {
+    handle: { id: 1, token: "owner" },
+    selection: "selection",
+    root: "/canonical/project",
+    cursor: null,
+  };
+  expect(invoke).toHaveBeenLastCalledWith("project_memory_history", args);
+  expect(container.textContent).toContain("projectMemory.history.branch");
+  expect(container.textContent).toContain("projectMemory.history.discarded 2");
+  invoke.mockResolvedValueOnce(historyPage(1));
+  await click("projectMemory.history.older");
+  expect(invoke).toHaveBeenLastCalledWith("project_memory_history", {
+    ...args,
+    cursor: page.cursor,
+  });
+  expect(container.textContent).toContain("projectMemory.history.log");
+  expect(container.textContent).not.toContain("projectMemory.history.older");
+  expect(invoke).toHaveBeenCalledTimes(6);
+});
+
+it("rejects malformed history without replacing documents and drops late pages", async () => {
+  await click("common.browse");
+  invoke.mockResolvedValueOnce({ ...historyPage(2), cursor: "invalid" });
+  await click("projectMemory.history.title");
+  expect(container.textContent).toContain("projectMemory.error");
+  expect(container.querySelector("pre")?.textContent).toBe(text);
+  let resolve!: (value: ReturnType<typeof historyPage>) => void;
+  invoke.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  await click("projectMemory.history.title");
+  await click("common.back");
+  await click("common.browse");
+  await act(async () => resolve(historyPage(1)));
+  expect(container.textContent).not.toContain("projectMemory.history.log");
+});
 async function click(label: string) {
   await act(async () => button(label).click());
 }

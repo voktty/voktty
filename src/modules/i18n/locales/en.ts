@@ -1,5 +1,15 @@
 export const en = {
   projectMemory: {
+    history: {
+      title: "Local event history",
+      branch: "Branch",
+      tracking: "Tracking",
+      log: "Changelog",
+      handoff: "Handoff",
+      retained: "Retained",
+      discarded: "Discarded",
+      older: "Older events",
+    },
     recovery: {
       title: "Recover project memory",
       review: "Review interrupted initialization",

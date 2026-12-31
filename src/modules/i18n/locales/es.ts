@@ -2,6 +2,16 @@ import type { TranslationSchema } from "./en";
 
 export const es: TranslationSchema = {
   projectMemory: {
+    history: {
+      title: "Historial de eventos locales",
+      branch: "Rama",
+      tracking: "Seguimiento",
+      log: "Registro de cambios",
+      handoff: "Relevo",
+      retained: "Conservados",
+      discarded: "Descartados",
+      older: "Eventos anteriores",
+    },
     recovery: {
       title: "Recuperar memoria del proyecto",
       review: "Revisar inicialización interrumpida",

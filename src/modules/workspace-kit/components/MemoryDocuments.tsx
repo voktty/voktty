@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { useTranslation } from "@/modules/i18n";
+import { MemoryHistory } from "@/modules/workspace-kit/components/MemoryHistory";
 import { handoffSummary, latestHandoffs } from "@/modules/workspace-kit/lib/handoffSummary";
 import type { MemoryDocumentsState } from "@/modules/workspace-kit/lib/memoryPanel";
 
@@ -61,6 +62,9 @@ export function MemoryDocuments({
             <p className="break-all font-mono text-xs" dir="auto">
               {snapshot.root}
             </p>
+            {state.status === "documentsReady" && state.history ? (
+              <MemoryHistory read={state.history} />
+            ) : null}
             <div className="flex items-center gap-2 text-xs">
               <input
                 type="search"

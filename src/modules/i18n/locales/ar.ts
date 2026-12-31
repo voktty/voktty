@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const arLocaleBatch: TranslationSchema = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "سجل الأحداث المحلية",
+      branch: "الفرع",
+      tracking: "المتابعة",
+      log: "سجل التغييرات",
+      handoff: "التسليم",
+      retained: "المحفوظة",
+      discarded: "المستبعدة",
+      older: "أحداث أقدم",
+    },
     title: "ذاكرة المشروع", description: "اطّلع على السياق المشترك في .voktty/ والمجلد الجذر للمشروع.",
     directory: "مجلد العمل", environment: "البيئة", local: "هذا الكمبيوتر", remote: "بعيد",
     root: "جذر الذاكرة", noTarget: "اختر طرفية أو مشروعًا للاطلاع على ذاكرته.",

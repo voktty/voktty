@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const jaBase = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "ローカルイベント履歴",
+      branch: "ブランチ",
+      tracking: "追跡",
+      log: "変更履歴",
+      handoff: "引き継ぎ",
+      retained: "保持件数",
+      discarded: "破棄件数",
+      older: "以前のイベント",
+    },
     title: "プロジェクトメモリ", description: ".voktty/ の共有コンテキストとプロジェクトのルートを確認します。",
     directory: "作業ディレクトリ", environment: "環境", local: "このコンピューター", remote: "リモート",
     root: "メモリのルート", noTarget: "メモリを確認するターミナルまたはプロジェクトを選択してください。",

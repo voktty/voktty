@@ -46,3 +46,23 @@ Each file read checks its own identity and metadata through the existing reader.
 The result represents bounded observations, not an atomic filesystem snapshot.
 Selection replacement, close, window retirement and shutdown suppress delivery;
 they do not assert interruption of a pending operating-system call.
+
+## Local event history
+
+After Browse, Local event history explicitly requests `project_memory_history`.
+The command rechecks the local selection, authorized project root and complete
+scope around each read. The native application resolves its local data directory
+and checks its ownership. The webview supplies only the presentation handle,
+selection, expected root and optional cursor. Jobs share the four worker slots
+and a five-second deadline. Remote selections have no local history fallback.
+
+To populate this view, run `voktty memory events reviewer --state-dir <app-local-data> --json`
+in the project, using the existing Tauri application local data directory as
+the parent of `project-memory`. The panel reads the default plans scope.
+Other private directories and explicit CLI plans overrides have separate histories.
+An empty history means there are no recorded observations in this scope.
+
+Each schema-1 page shows up to eight observations, newest first, with retained
+and discarded totals. The cursor identifies the last observation on the page.
+Select Older events to replace the page or Local event history to start again.
+Reads neither poll sources nor acknowledge deliveries, create state or start an agent.

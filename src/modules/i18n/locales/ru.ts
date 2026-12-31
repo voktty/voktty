@@ -2,6 +2,16 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const ruBase = mergeLocale(en, {
   projectMemory: {
+    history: {
+      title: "История локальных событий",
+      branch: "Ветка",
+      tracking: "Отслеживание",
+      log: "Журнал изменений",
+      handoff: "Передача",
+      retained: "Сохранено",
+      discarded: "Отброшено",
+      older: "Более ранние события",
+    },
     title: "Память проекта", description: "Просмотрите общий контекст в .voktty/ и корневую папку проекта.",
     directory: "Рабочая папка", environment: "Среда", local: "Этот компьютер", remote: "Удалённая",
     root: "Корневая папка памяти", noTarget: "Выберите терминал или проект, чтобы просмотреть его память.",
