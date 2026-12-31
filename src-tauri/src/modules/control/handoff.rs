@@ -231,6 +231,73 @@ mod tests {
     }
 
     #[test]
+    fn replacing_either_registration_retires_confirmed_handoffs() {
+        use voktty_control_protocol::{METHOD_MEMORY_HANDOFF, PROTOCOL_VERSION};
+
+        for replaced in ["owner", "next"] {
+            let state = ControlState::default();
+            let offer = request(HandoffAction::Offer("next".into()));
+            let register = |name: &str, digit: &str| {
+                assert!(state.0.agent_tokens.lock().unwrap().register(
+                    name.into(),
+                    digit.repeat(32),
+                    Some(offer.project.clone()),
+                ));
+            };
+            let send = |caller, params| {
+                route(
+                    ControlRequest {
+                        protocol: PROTOCOL_VERSION,
+                        id: "test".into(),
+                        token: String::new(),
+                        method: METHOD_MEMORY_HANDOFF.into(),
+                        params,
+                        caller,
+                    },
+                    &state,
+                )
+            };
+            register("owner", "a");
+            register("next", "b");
+            let owner = caller("owner", "a");
+            let next = caller("next", "b");
+            let receipt: HandoffReceipt = serde_json::from_value(
+                send(owner.clone(), serde_json::json!(offer))
+                    .result
+                    .unwrap(),
+            )
+            .unwrap();
+            let accept = serde_json::json!(request(HandoffAction::Accept(receipt.offer.clone())));
+            let inspect = serde_json::json!(request(HandoffAction::Inspect(receipt.offer.clone())));
+            let lookup = serde_json::json!(request(HandoffAction::From("owner".into())));
+            for (who, params) in [(&next, &accept), (&owner, &inspect), (&next, &lookup)] {
+                let result = send(who.clone(), params.clone()).result.unwrap();
+                assert_eq!(result["accepted"], true);
+                assert_eq!(result["offer"], receipt.offer);
+            }
+
+            let mut transfer = inspect.clone();
+            transfer["action"] = serde_json::json!({"transfer": receipt.offer});
+            let denied = |who, params| {
+                let response = send(who, params);
+                assert!(!response.ok && response.result.is_none());
+                assert_eq!(response.error.unwrap().code, "forbidden");
+            };
+            denied(owner.clone(), transfer.clone());
+            let original = if replaced == "owner" { "a" } else { "b" };
+            for token in ["c", original] {
+                register(replaced, token);
+                let owner = caller("owner", if replaced == "owner" { token } else { "a" });
+                let next = caller("next", if replaced == "next" { token } else { "b" });
+                denied(owner.clone(), inspect.clone());
+                denied(owner, transfer.clone());
+                denied(next.clone(), lookup.clone());
+                denied(next, accept.clone());
+            }
+        }
+    }
+
+    #[test]
     fn replacement_and_revocation_retire_offers_even_when_a_session_id_returns() {
         let now = Instant::now();
         let mut registry = Registry::default();
