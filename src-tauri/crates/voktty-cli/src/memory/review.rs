@@ -1,9 +1,9 @@
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) fn report(docs: &BTreeMap<String, String>, config: &Value, limit: usize) -> Value {
     let mut fingerprints = BTreeMap::new();
-    let mut keep = BTreeSet::new();
+    let mut latest = BTreeMap::new();
     let mut findings = Vec::new();
     let mut digest = Sha256::new();
     digest.update(config.to_string());
@@ -37,13 +37,24 @@ pub(super) fn report(docs: &BTreeMap<String, String>, config: &Value, limit: usi
         let (Some(task), Some(agent)) = (field("task"), field("agent")) else {
             continue;
         };
-        if !text.starts_with("# Handoff v1 ")
-            || keep.insert((task, agent))
+        if !text.starts_with("# Handoff v1 ") || task.trim().is_empty() || agent.trim().is_empty() {
+            continue;
+        }
+        let complete = field("state") == Some("delivered")
+            && field("integration") == Some("verified locally")
+            && field("risks") == Some("none")
+            && field("skipped") == Some("none");
+        let (newest, closed) = *latest.entry((task, agent)).or_insert((date, complete));
+        let Some(id) = field("id") else {
+            continue;
+        };
+        if !complete
+            || !closed
+            || date >= newest
             || u128::from(date) >= cutoff
-            || field("state") != Some("delivered")
-            || field("integration") != Some("verified locally")
-            || field("risks") != Some("none")
-            || field("skipped") != Some("none")
+            || id.len() != 64
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || !name.ends_with(&format!("-{agent}-{id}.md"))
         {
             continue;
         }
@@ -52,13 +63,20 @@ pub(super) fn report(docs: &BTreeMap<String, String>, config: &Value, limit: usi
             continue;
         }
         scans += 1;
-        if !docs.values().any(|body| {
+        if !docs.iter().any(|(source, body)| {
             body.contains(name)
-                || body.lines().any(|line| {
-                    line.contains(task)
-                        && ["blocked", "waiting", "pending"]
-                            .iter()
-                            .any(|word| line.to_lowercase().contains(word))
+                || (source != path && body.contains(id))
+                || (body.contains(task) && {
+                    let lower = body.to_lowercase();
+                    let active = [
+                        "blocked",
+                        "waiting",
+                        "pending",
+                        "partial",
+                        "open",
+                        "in progress",
+                    ];
+                    active.iter().any(|word| lower.contains(word))
                 })
         }) {
             findings.push(json!({"path":path,"action":"review archive","destination":format!(".voktty/archive/{}/{name}",&name[..7])}));
@@ -67,4 +85,36 @@ pub(super) fn report(docs: &BTreeMap<String, String>, config: &Value, limit: usi
     let count = findings.len();
     findings.truncate(limit);
     json!({"preview":true,"incomplete":incomplete,"digest":hex::encode(digest.finalize()),"findings":findings,"total":count,"omitted":count.saturating_sub(limit),"files":docs.len()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(new_date: &str, state: &str, note: &str) -> bool {
+        let mut docs = BTreeMap::new();
+        for (date, digit, status) in [("2001-01-01", "a", "delivered"), (new_date, "b", state)] {
+            let id = digit.repeat(64);
+            docs.insert(
+                format!(".voktty/continuity/handoffs/{date}-1200-dev-{id}.md"),
+                format!("# Handoff v1 · T-1\n- task: T-1\n- agent: dev\n- id: {id}\n- state: {status}\n- integration: verified locally\n- skipped: none\n- risks: none\n"),
+            );
+        }
+        docs.insert("plans/TRACKING.md".into(), note.into());
+        report(&docs, &json!({}), 10)["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["action"] == "review archive")
+    }
+
+    #[test]
+    fn archive_requires_a_strictly_newer_closed_handoff_and_no_live_references() {
+        assert!(candidate("2001-01-02", "delivered", ""));
+        assert!(!candidate("2001-01-01", "delivered", ""));
+        assert!(!candidate("2001-01-02", "blocked", ""));
+        let waiting = "## T-1\nWaiting for review";
+        assert!(!candidate("2001-01-02", "delivered", waiting));
+        assert!(!candidate("2001-01-02", "delivered", &"a".repeat(64)));
+    }
 }
