@@ -385,6 +385,7 @@ pub fn run() {
             project_memory::commands::project_memory_discover,
             project_memory::commands::documents::project_memory_documents,
             project_memory::commands::documents::project_memory_history,
+            project_memory::commands::handoff::project_memory_handoff,
             project_memory::commands::deployment::project_memory_detect_inputs,
             project_memory::commands::deployment::project_memory_preview,
             project_memory::commands::deployment::project_memory_confirm_preview,

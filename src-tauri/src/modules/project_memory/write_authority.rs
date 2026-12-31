@@ -183,6 +183,21 @@ pub(super) struct NativeMemoryWriteAuthority {
 }
 
 impl NativeMemoryWriteAuthority {
+    pub(super) fn capture_handoff(
+        registry: &WorkspaceRegistry,
+        preview: &voktty_memory_local::HandoffReview,
+        source: Arc<Access>,
+        review: &Arc<AtomicBool>,
+    ) -> Result<Self, MemoryWorkError> {
+        Self::capture_scope(
+            registry,
+            WriteScope::build(preview.requirements())?,
+            source.clone(),
+            source,
+            review,
+        )
+    }
+
     pub(super) fn capture(
         registry: &WorkspaceRegistry,
         preview: &OwnedProjectInitializationPreview,

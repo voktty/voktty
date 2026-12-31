@@ -67,6 +67,18 @@ impl Drop for NativeMemoryWindow {
 }
 
 impl NativeMemoryApplication {
+    pub(super) fn handoff_source(
+        &self,
+        window: &NativeMemoryWindow,
+        presentation: &NativeMemoryPresentationReceipt,
+        selected: &NativeMemorySelectionReceipt,
+    ) -> Result<(PathBuf, Arc<Access>), MemoryWorkError> {
+        self.with_owners(window, |owners, receipt| {
+            let source = owners.selection(receipt, presentation)?.current(selected)?;
+            Ok((source.requested.clone(), source.access.clone()))
+        })
+    }
+
     pub(super) fn project_history(
         &self,
         window: &NativeMemoryWindow,

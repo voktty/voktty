@@ -66,3 +66,25 @@ Each schema-1 page shows up to eight observations, newest first, with retained
 and discarded totals. The cursor identifies the last observation on the page.
 Select Older events to replace the page or Local event history to start again.
 Reads neither poll sources nor acknowledge deliveries, create state or start an agent.
+
+## Local handoff publication
+
+`project_memory_handoff` is a separate explicit action. Preview accepts a UTF-8
+JSON verdict up to 16 KiB using the same fields and planner as `memory finish`.
+It checks the current authorized local selection, resolves the expected root,
+reads the active default plans scope and observes local Git. It returns the
+relative path, exact Markdown and a single-use receipt. Existing matching records
+return their original text with `published: true` and no receipt.
+
+Each selection retains one review for confirmation within two minutes of
+admission. A subsequent preview retires the previous receipt. Confirmation
+accepts only the receipt alongside the selection and expected root. Rust consumes
+it before scheduling work, captures native write authority for the reviewed
+target and staging files, and checks directory identity, configuration and Git
+evidence again. Creation never replaces another record. An expired or failed
+confirmation requires a fresh preview.
+
+Each phase shares the four-slot worker pool with a twelve-second cooperative
+deadline and two seconds per Git invocation. Closing a selection suppresses
+late delivery and cannot undo a completed write. No remote fallback, model
+call, live team verdict, reservation transfer or wake request is involved.

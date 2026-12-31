@@ -383,6 +383,10 @@ impl MemoryWorkers {
     }
 }
 
+#[path = "handoff_worker.rs"]
+mod handoff;
+pub use handoff::{HandoffRequest, HandoffResult, HandoffReview};
+
 #[path = "deployment_workers.rs"]
 mod deployment;
 pub use deployment::{MemoryDeploymentJob, MemoryDeploymentWorkError, MemoryPreviewRequest};

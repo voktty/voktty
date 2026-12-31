@@ -66,6 +66,7 @@ struct Selected {
     token: String,
     receipt: NativeMemorySelectionReceipt,
     reviews: deployment::CommandReviews,
+    handoff: Option<handoff::Review>,
 }
 
 #[derive(Default)]
@@ -167,6 +168,7 @@ impl PresentationResource {
             token: token.clone(),
             receipt,
             reviews: deployment::CommandReviews::default(),
+            handoff: None,
         });
         Ok(token)
     }
@@ -399,6 +401,9 @@ pub mod context;
 
 #[path = "commands_documents.rs"]
 pub mod documents;
+
+#[path = "commands_handoff.rs"]
+pub mod handoff;
 
 #[cfg(test)]
 #[path = "commands_tests.rs"]
