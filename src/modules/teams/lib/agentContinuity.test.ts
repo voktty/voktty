@@ -105,6 +105,54 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it("scopes approval revisions to both registrations and the live requests", async () => {
+  const bridge = await vi.importActual<typeof import("@/modules/harness/lib/harnessControlBridge")>(
+    "@/modules/harness/lib/harnessControlBridge",
+  );
+  const { newSession } = await import("@/modules/harness/lib/session");
+  const session = newSession("codex", root);
+  session.id = "worker-session";
+  const request = () => ({ id: "a1", role: "approval" as const, text: "private", approval: { requestId: 1 } });
+  session.blocks = [request()];
+  const submit = vi.fn();
+  const unregister = bridge.registerHarnessSessionHandle(session.id, {
+    getSession: () => session,
+    submit,
+  });
+  vi.mocked(getHarnessSessionSnapshot).mockImplementation(bridge.getHarnessSessionSnapshot);
+  try {
+    snapshot("2026-11-01T10:01:00Z");
+    register(session.id, "worker");
+    const reader = register("reader", "author");
+    const observe = async (caller = reader) => {
+      const result = await dispatchAgentMethod(
+        "agent.wait",
+        { agent: "worker", until: "waiting_approval" },
+        caller,
+      );
+      expect(JSON.stringify(result)).not.toContain("private");
+      return (result as { approvalRevision?: string }).approvalRevision;
+    };
+    const first = await observe();
+    expect(first).toMatch(/^[a-f0-9-]{36}$/);
+    expect(await observe()).toBe(first);
+    expect(bridge.getHarnessSessionSnapshot(session.id)).not.toHaveProperty("approvalRevision");
+    expect(await observe(register("other", "lead"))).not.toBe(first);
+    expect(await observe()).toBe(first);
+    session.blocks = [request()];
+    const second = await observe();
+    expect(second).not.toBe(first);
+    register(session.id, "worker");
+    expect(await observe()).not.toBe(second);
+    session.blocks = [];
+    expect(await observe()).toBeUndefined();
+    expect(submit).not.toHaveBeenCalled();
+    expect(writeTextFile).not.toHaveBeenCalled();
+  } finally {
+    unregister();
+  }
+});
+
 it("observes approval only for the registered worker without submitting a turn", async () => {
   snapshot("2026-11-01T10:01:00Z");
   const caller = register("reader", "author");

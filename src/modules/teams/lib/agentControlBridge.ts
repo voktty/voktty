@@ -72,6 +72,22 @@ export type AgentCaller = {
   session_id?: string;
 };
 
+const approvalScopes = new WeakMap<object, WeakMap<object, object>>();
+
+function approvalScope(reader: object, owner: object): object {
+  let owners = approvalScopes.get(reader);
+  if (!owners) {
+    owners = new WeakMap();
+    approvalScopes.set(reader, owners);
+  }
+  let scope = owners.get(owner);
+  if (!scope) {
+    scope = {};
+    owners.set(owner, scope);
+  }
+  return scope;
+}
+
 export async function dispatchAgentMethod(
   method: string,
   rawParams: unknown,
@@ -120,13 +136,18 @@ export async function dispatchAgentMethod(
     agentName: string,
     sessionId: string,
     checks?: Array<() => boolean>,
+    observeApproval = false,
   ) => {
     checkReader();
     const owner = getLiveAgentBySessionId(sessionId);
     if (owner?.projectPath !== projectPath || owner.agentName !== agentName) {
       return null;
     }
-    const snapshot = getHarnessSessionSnapshot(sessionId);
+    const snapshot = observeApproval
+      ? getHarnessSessionSnapshot(sessionId, approvalScope(callerAgent, owner))
+      : getHarnessSessionSnapshot(sessionId);
+    checkReader();
+    if (getLiveAgentBySessionId(sessionId) !== owner) return null;
     if (snapshot?.sessionId !== sessionId) return null;
     checks?.push(() => getLiveAgentBySessionId(sessionId) === owner);
     return snapshot;
@@ -518,12 +539,19 @@ export async function dispatchAgentMethod(
 
       let currentStatus: TeamAgentStatus = agentState?.status ?? "unopened";
       let pendingApproval = false;
+      let approvalRevision: string | undefined;
       if (agentState?.sessionId) {
-        const snap = liveSnapshot(agentName, agentState.sessionId);
+        const snap = liveSnapshot(
+          agentName,
+          agentState.sessionId,
+          undefined,
+          until === "waiting_approval",
+        );
         if (snap) {
           if (snap.pendingApproval) {
             currentStatus = "waiting_approval";
             pendingApproval = true;
+            approvalRevision = snap.approvalRevision;
           } else if (snap.state === "working") {
             currentStatus = "working";
           } else if (agentState?.status === "awaiting_owner") {
@@ -538,6 +566,7 @@ export async function dispatchAgentMethod(
         return {
           ok: true,
           matched: pendingApproval,
+          ...(approvalRevision ? { approvalRevision } : {}),
           agent: agentName,
           ...(pendingApproval ? { condition: until } : {}),
           status: currentStatus,

@@ -161,6 +161,13 @@ awaiting dispatch does not satisfy this condition. Other waits report
 `needs_input` when a live approval is pending. Polling leaves the request
 and queued messages untouched.
 
+On a match, `approvalRevision` identifies the observed set of pending requests
+for this reader and worker registration. Repeated polls of the same live
+requests return the same opaque value. Replacing either registration or
+reconstructing the requests can produce a new value. The field is absent
+on a miss and on older versions. It grants no permission and does not
+acknowledge a memory event.
+
 ### Close an Agent Session
 ```bash
 voktty agent close developer

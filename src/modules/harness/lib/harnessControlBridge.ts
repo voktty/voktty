@@ -16,6 +16,7 @@ export type HarnessSessionSnapshot = {
   toolsExecutedCount?: number;
   subagentsCount?: number;
   pendingApproval?: boolean;
+  approvalRevision?: string;
   turnCount?: number;
 };
 
@@ -84,11 +85,35 @@ export function listHarnessSessionSnapshots(): HarnessSessionSnapshot[] {
   return [...handles.values()].map((handle) => snapshotOf(handle.getSession()));
 }
 
+const observations = new WeakMap<object, { requests: object[]; revision: string }>();
+
 export function getHarnessSessionSnapshot(
   sessionId: string,
+  approvalScope?: object,
 ): HarnessSessionSnapshot | null {
   const handle = handles.get(sessionId);
-  return handle ? snapshotOf(handle.getSession()) : null;
+  if (!handle) return null;
+  const session = handle.getSession();
+  const snapshot = snapshotOf(session);
+  if (!approvalScope) return snapshot;
+  if (!snapshot.pendingApproval) {
+    observations.delete(approvalScope);
+    return snapshot;
+  }
+  const requests = session.blocks.flatMap(({ approval }) =>
+    approval && !approval.decided ? [approval] : [],
+  );
+  const previous = observations.get(approvalScope);
+  if (
+    previous?.requests.length === requests.length &&
+    requests.every((request, index) => previous.requests[index] === request)
+  ) {
+    snapshot.approvalRevision = previous.revision;
+  } else {
+    snapshot.approvalRevision = crypto.randomUUID();
+    observations.set(approvalScope, { requests, revision: snapshot.approvalRevision });
+  }
+  return snapshot;
 }
 
 export function lastAssistantText(session: Session): string | null {
