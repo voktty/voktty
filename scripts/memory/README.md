@@ -226,6 +226,30 @@ exclude a candidate. The check is conservative across lines within each document
 Check references, open tasks, waits and project-specific language manually. An incomplete
 report means the bounded reference scan stopped early. Check preservation after manual moves.
 
+### Checking archive preservation in a disposable checkout
+
+1. Initialize a temporary Git repository on the kit's primary branch. Run
+   `voktty memory init`, commit the kit and check `memory status` and
+   `memory measure --json`. Keep the test repository separate from live work.
+2. Publish four delivered handoffs for the same task and agent on separate
+   UTC days older than the archive threshold. Use the current commit for both
+   base and revision, with `none` for risks and skipped checks. Commit the
+   handoffs. With no active references, expect three archive suggestions.
+3. Save the preview digest. Mark the task as waiting in a plan. The old
+   digest must fail revalidation and the new preview must omit all three
+   suggestions. Restore the plan and verify the original digest returns.
+4. Move one candidate unchanged to the proposed destination. Run
+   `voktty memory check --before HEAD --json` after each step. The first
+   check should report missing move and size records. Add the records to
+   `archive/LOG.md` using the [log fixtures](../../templates/workspace-kit/conformance/archive-log.json).
+   The missing link should still block the check. Add a relative Markdown
+   link from `plans/TRACKING.md` and update its recorded byte count.
+   Expect `passed: true` and an empty `blockingIssues` array.
+5. Restore the exact file, log and tracking bytes from the disposable
+   baseline. Repeat the check and compare the preview digest. Reapply
+   `memory init` with a reviewed plan after adding a custom role and
+   project rules. Compare those files and the handoffs byte for byte.
+
 ## Handoff support by transport
 
 | Surface | Reading and publication | Identity and limits |
