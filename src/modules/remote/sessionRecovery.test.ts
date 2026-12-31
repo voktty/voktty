@@ -224,3 +224,17 @@ it("leaves other failures alone", async () => {
   expect(run).toHaveBeenCalledTimes(1);
   expect(mocks.open).not.toHaveBeenCalled();
 });
+
+
+it("preserves the original scope after a native loss precedes recovery", async () => {
+  mocks.open.mockResolvedValueOnce(info(120)).mockResolvedValueOnce(info(121));
+  await openHeldRemoteSession("workspace", "p1", connection, ".");
+  remoteSessions.channelLost(120);
+  await expect(recoverLostRemoteSession(120, "p1", connection, "/other")).rejects.toThrow();
+  const result = await recoverLostRemoteSession(120, "p1", connection, "/srv/app");
+  expect(result.session_id).toBe(121);
+  expect(mocks.open).toHaveBeenLastCalledWith(connection, ".");
+  remoteSessions.channelLost(120);
+  expect(remoteSessions.snapshot()[0].sessionId).toBe(121);
+  await closeRemoteSessionById("workspace", 120);
+});

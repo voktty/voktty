@@ -923,6 +923,10 @@ impl std::fmt::Display for RemoteCallError {
     }
 }
 
+fn published_channel_lost(id: u64, retired: bool) -> bool {
+    id != 0 && !retired
+}
+
 impl RemoteRouting {
     fn new(app: AppHandle, retired: Arc<AtomicBool>) -> Self {
         Self {
@@ -946,7 +950,11 @@ impl RemoteRouting {
 
     /// The helper's SSH channel ended: refuse new work, then fail what waits.
     fn mark_channel_lost(&self, message: &str) {
-        self.channel_lost.store(true, Ordering::Release);
+        let first = !self.channel_lost.swap(true, Ordering::AcqRel);
+        let id = self.session_id.load(Ordering::Acquire);
+        if first && published_channel_lost(id, self.retired.load(Ordering::Acquire)) {
+            let _ = self.app.emit("voktty:ssh-channel-lost", id);
+        }
         self.fail_all(message);
     }
 
@@ -1409,6 +1417,7 @@ impl RemoteState {
             return Err(CLEANUP_PENDING.to_string());
         }
         session.set_id(permit.owner.id);
+        session.routing.ensure_channel()?;
         info.session_id = permit.owner.id;
         *permit
             .owner
@@ -3712,6 +3721,13 @@ mod retirement_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_published_unretired_channels_report_loss() {
+        assert!(!published_channel_lost(0, false));
+        assert!(!published_channel_lost(7, true));
+        assert!(published_channel_lost(7, false));
+    }
+
     #[test]
     fn a_broken_helper_pipe_reports_a_lost_channel() {
         let broken = helper_write_error(std::io::Error::from(std::io::ErrorKind::BrokenPipe));

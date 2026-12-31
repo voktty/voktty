@@ -1,3 +1,4 @@
+import { hasLiveSession, isLiveSession } from "@/modules/remote/liveSession";
 import type { SshConnection, SshSurface } from "@/modules/ssh/types";
 import type { WorkspaceEnv } from "@/modules/workspace";
 import { remoteSessions } from "@/modules/remote/sessionManager";
@@ -32,7 +33,7 @@ export type ProfileLinks = {
 
 type HarnessEnvLike =
   | { kind: "local" }
-  | { kind: "ssh"; connection: { id: string } };
+  | { kind: "ssh"; connection: { id: string }; sessionId?: number };
 
 export function profileLinks(
   profileId: string,
@@ -47,11 +48,11 @@ export function profileLinks(
   return {
     workspace:
       state.workspaceEnv.kind === "ssh" &&
-      ours(state.workspaceEnv.connection.id),
+      ours(state.workspaceEnv.connection.id) && hasLiveSession(state.workspaceEnv, state.pool),
     harness:
-      state.harnessEnv.kind === "ssh" && ours(state.harnessEnv.connection.id),
+      state.harnessEnv.kind === "ssh" && ours(state.harnessEnv.connection.id) && hasLiveSession(state.harnessEnv, state.pool),
     pooledSessions: state.pool.filter(
-      (entry) => ours(entry.key.profileId) && entry.sessionId !== undefined,
+      (entry) => ours(entry.key.profileId) && isLiveSession(entry),
     ).length,
   };
 }

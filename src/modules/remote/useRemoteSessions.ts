@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { remoteSessions } from "./sessionManager";
+import { onRemoteSessionRecovered, remoteSessions } from "./sessionManager";
 import type { RemoteSessionSnapshot } from "./sessionPool";
 
 let current: RemoteSessionSnapshot[] = [];
@@ -26,7 +26,18 @@ function snapshot(): RemoteSessionSnapshot[] {
   return current;
 }
 
-const subscribe = (listener: () => void) => remoteSessions.subscribe(listener);
+function subscribe(listener: () => void) {
+  const unsubscribe = remoteSessions.subscribe(listener);
+  const stop = onRemoteSessionRecovered(() => {
+    // The replacement alias is recorded after the ready snapshot was published.
+    current = [];
+    listener();
+  });
+  return () => {
+    unsubscribe();
+    stop();
+  };
+}
 
 /** Stable external-store snapshots keep native pool reads outside React memoization. */
 export function useRemoteSessionSnapshots(): RemoteSessionSnapshot[] {

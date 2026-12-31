@@ -42,6 +42,21 @@ afterEach(async () => {
   expect(ownedPtyTargets.size()).toBe(0);
 });
 
+it("reconnects a plain shell beyond its initial root with a scoped helper", async () => {
+  const workspace = { ...target().workspace, root: "/root" };
+  invokeMock.mockImplementation(async (command: string) =>
+    command === "remote_open" ? { session_id: 31, workspace_root: "/mnt/project" } : 91,
+  );
+  const session = await openPty(
+    80, 24, { onData: vi.fn() }, "/mnt/project", false, undefined, 1, workspace, undefined, true,
+  );
+  expect(invokeMock).toHaveBeenCalledWith("remote_pty_open", expect.objectContaining({
+    sessionId: 31, cwd: "/mnt/project", tmuxSessionName: null,
+  }));
+  expect(workspace.sessionId).toBe(7);
+  await session.close();
+});
+
 it("duplicates a tmux pane outside its initial SSH root using a scoped helper", async () => {
   const workspace = { ...target().workspace, root: "/root" };
   const folder = "/mnt/data/my project";

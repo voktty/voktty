@@ -143,3 +143,22 @@ describe("workspace selector Harness reports", () => {
     );
   });
 });
+
+
+it("removes the green card and disconnect actions when the selected helper dies", async () => {
+  useWorkspaceEnvStore.setState({ env: ready("a", 9).env });
+  const session = {
+    key: { profileId: "a", root: "." }, sessionId: 9, leases: 1,
+    state: { phase: "ready" as const, attempt: 1, error: null },
+  };
+  mocks.pool = [session];
+  await render();
+  expect(container.textContent).toContain("harness.connections.disconnect");
+  for (const pool of [[{ ...session, closing: true }], [{ ...session, leases: 0 }], []]) {
+    mocks.pool = pool;
+    await render();
+    expect(container.querySelector("button")?.title).toBe("terminal.connection.disconnected");
+    expect(container.textContent).not.toContain("harness.connections.disconnect");
+    expect(container.querySelector('[aria-label="harness.connections.disconnect"]')).toBeNull();
+  }
+});

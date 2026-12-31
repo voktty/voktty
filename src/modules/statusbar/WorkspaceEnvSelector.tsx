@@ -1,3 +1,4 @@
+import { hasLiveSession } from "@/modules/remote/liveSession";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -125,10 +126,11 @@ export function WorkspaceEnvSelector({
   const sshConnections = useSshConnections();
   const projects = useHarnessProjectEnvStore((s) => s.projects);
   const pool = useRemoteSessionSnapshots();
+  const liveWorkspace = env.kind === "ssh" && hasLiveSession(env, pool);
   const harnessConnections = sshConnections.filter(
     (connection) =>
       harnessProfileStatus(connection, projects, pool).phase === "ready" &&
-      !(env.kind === "ssh" && env.connection.id === connection.id),
+      !(liveWorkspace && env.connection.id === connection.id),
   );
   const rdpConnections = useRdpConnections();
   const { pingMap, refreshPings } = useSshPing(sshConnections, dropdownOpen);
@@ -167,12 +169,18 @@ export function WorkspaceEnvSelector({
       attempt.state.phase === "failed" &&
       workspaceScopeKey(attempt.env) === workspaceScopeKey(env),
   );
-  const isConnecting = Boolean(connectingAttempt);
+  const offline = env.kind === "ssh" && !liveWorkspace;
+  const reopening = offline && pool.some((entry) =>
+    entry.key.profileId === env.connection.id && !entry.closing &&
+    (entry.state.phase === "connecting" || entry.state.phase === "reconnecting"),
+  );
+  const isConnecting = Boolean(connectingAttempt) || reopening;
   const connectingLabel = connectingAttempt
-    ? t("terminal.connection.connecting", {
+    ? t(connectingAttempt.state.phase === "reconnecting"
+        ? "terminal.connection.reconnecting" : "terminal.connection.connecting", {
         name: connectingAttempt.target,
       })
-    : null;
+    : reopening ? t("terminal.connection.reconnecting", { name: env.connection.name }) : null;
   const connectionError = failedAttempt
     ? {
         target: failedAttempt.target,
@@ -230,7 +238,9 @@ export function WorkspaceEnvSelector({
           ? (connectingLabel ?? undefined)
           : connectionError
             ? `${connectionError.target}: ${connectionError.message}`
-            : t("workspace.environment")
+            : offline
+              ? t("terminal.connection.disconnected", { name: env.connection.name })
+              : t("workspace.environment")
       }
     >
       {isConnecting ? (
@@ -253,7 +263,7 @@ export function WorkspaceEnvSelector({
       {!isConnecting && !connectionError && env.kind === "local" && (
         <span className="size-1.5 rounded-full bg-emerald-500/80 shadow-[0_0_6px_rgba(16,185,129,0.5)]" />
       )}
-      {!isConnecting && !connectionError && env.kind === "ssh" && (
+      {!isConnecting && !connectionError && liveWorkspace && (
         <span className="size-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.7)]" />
       )}
       {!isConnecting && !connectionError && env.kind === "docker" && (
@@ -272,7 +282,7 @@ export function WorkspaceEnvSelector({
         env={env}
         side="top"
         align="start"
-        open={dropdownOpen ? false : hoverOpen}
+        open={dropdownOpen || offline ? false : hoverOpen}
         onOpenChange={(isOpen) => {
           if (dropdownOpen || Date.now() < suppressHoverUntilRef.current) {
             setHoverOpen(false);
@@ -292,7 +302,7 @@ export function WorkspaceEnvSelector({
       >
         <div className="flex-1 overflow-y-auto overscroll-contain pr-1 space-y-1 text-xs [-ms-overflow-style:none] [scrollbar-width:thin]">
           {/* Active SSH Connection with 1-click Disconnect */}
-          {env.kind === "ssh" && (
+          {liveWorkspace && (
             <div className="flex items-center justify-between p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 mb-1.5">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="size-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
@@ -529,13 +539,7 @@ export function WorkspaceEnvSelector({
                         harness: harnessStatus.phase === "ready",
                       };
                       const surface = surfaceOf(conn);
-                      const isSshActive =
-                        links.harness ||
-                        (env.kind === "ssh" &&
-                          (env.connection.id === conn.id ||
-                            (env.connection.host === conn.host &&
-                              (env.connection.port ?? 22) ===
-                                (conn.port ?? 22))));
+                      const isSshActive = links.harness || links.workspace;
                       return (
                         <DropdownMenuItem
                           key={conn.id}

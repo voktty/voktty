@@ -21,6 +21,9 @@ vi.mock("@/modules/ai/lib/native", () => ({
 }));
 vi.mock("@/modules/i18n", () => ({ t: (key: string) => key }));
 vi.mock("@/modules/remote/sessionManager", () => ({
+  remoteSessions: { snapshot: () => [{
+    key: { profileId: "build" }, sessionId: 42, leases: 1, state: { phase: "ready" },
+  }] },
   openHeldRemoteSession: mocks.open,
   closeRemoteSessionById: mocks.close,
 }));
@@ -154,6 +157,11 @@ it.each([
     expect(mocks.close).not.toHaveBeenCalled();
   },
 );
+
+it("opens a fresh helper when the selected session was lost", async () => {
+  expect(await activate(ssh("/srv/app", 41), ssh("/srv/app"))).toMatchObject({ sessionId: 71 });
+  expect(mocks.open).toHaveBeenCalledOnce();
+});
 
 it("keeps an exact connected workspace reusable without opening another helper", async () => {
   const current = ssh("/srv/app", 42);

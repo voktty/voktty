@@ -93,8 +93,8 @@ describe("profile links and row actions", () => {
     {
       key: { profileId: "p1", root: "/a" },
       sessionId: 4,
-      leases: 0,
-      state: {},
+      leases: 1,
+      state: { phase: "ready" },
     },
     {
       key: { profileId: "p2", root: "/b" },
@@ -112,11 +112,11 @@ describe("profile links and row actions", () => {
     } as never;
     expect(
       profileLinks("p1", { workspaceEnv: sshEnv, harnessEnv: local, pool: [] }),
-    ).toEqual({ workspace: true, harness: false, pooledSessions: 0 });
+    ).toEqual({ workspace: false, harness: false, pooledSessions: 0 });
     expect(
       profileLinks("p1", {
         workspaceEnv: local,
-        harnessEnv: { kind: "ssh", connection: { id: "p1" } },
+        harnessEnv: { kind: "ssh", connection: { id: "p1" }, sessionId: 4 },
         pool,
       }),
     ).toEqual({ workspace: false, harness: true, pooledSessions: 1 });
@@ -257,7 +257,14 @@ describe("profiles that reach the same server", () => {
     expect(
       profileLinks(
         "ssh-1",
-        { workspaceEnv: local, harnessEnv: mocks.env, pool: [] },
+        {
+          workspaceEnv: local,
+          harnessEnv: { ...mocks.env, sessionId: 7 },
+          pool: [{
+            key: { profileId: "ssh-config-code1", root: "." },
+            sessionId: 7, leases: 1, state: { phase: "ready", attempt: 1, error: null },
+          }],
+        },
         related,
       ).harness,
     ).toBe(true);

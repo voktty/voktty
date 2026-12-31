@@ -1,3 +1,5 @@
+import { liveRemoteSessionId } from "@/modules/remote/sessionAliases";
+import { isLiveSession } from "@/modules/remote/liveSession";
 import type { HarnessProjectEnvironmentEntry } from "@/modules/harness/lib/harnessEnvStore";
 import { sameRemoteSessionConnection } from "@/modules/remote/sessionConnectionIdentity";
 import type { RemoteSessionSnapshot } from "@/modules/remote/sessionPool";
@@ -17,21 +19,20 @@ function isLiveProject(
   pool: readonly RemoteSessionSnapshot[],
 ): boolean {
   const { env, identity } = project;
+  if (env.kind !== "ssh" || env.sessionId === undefined) return false;
+  const sessionId = liveRemoteSessionId(env.sessionId);
   return (
-    env.kind === "ssh" &&
     env.connection.id === profile.id &&
     identity.resolvedRoot !== undefined &&
     remoteProjectKey(profile.id, env.root) ===
       remoteProjectKey(profile.id, identity.resolvedRoot) &&
     sameRemoteSessionConnection(env.connection, profile) &&
-    env.sessionId !== undefined &&
     pool.some(
       (entry) =>
-        entry.sessionId === env.sessionId &&
+        entry.sessionId === sessionId &&
         entry.key.profileId === identity.profileId &&
         entry.key.root === identity.requestedRoot &&
-        entry.leases > 0 &&
-        entry.state.phase === "ready",
+        isLiveSession(entry),
     )
   );
 }

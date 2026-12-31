@@ -672,3 +672,24 @@ describe("isSessionLostError", () => {
     expect(isSessionLostError(new Error("fs.readDir: not found"))).toBe(false);
   });
 });
+
+
+it("retires the lost helper once and ignores delayed loss after replacement", async () => {
+  const { pool, close } = harness();
+  const first = await pool.acquire(key, connection);
+  pool.channelLost(first.info.session_id);
+  const next = await pool.acquire(key, connection);
+  pool.channelLost(first.info.session_id);
+  expect(next.info.session_id).not.toBe(first.info.session_id);
+  expect(close).toHaveBeenCalledOnce();
+  expect(pool.snapshot()[0].state.phase).toBe("ready");
+  next.release();
+});
+
+it("rejects a channel lost before its open response arrives", async () => {
+  const { pool } = harness();
+  const opening = pool.acquire(key, connection);
+  pool.channelLost(1);
+  await expect(opening).rejects.toThrow();
+  expect(pool.snapshot().some((entry) => entry.state.phase === "ready")).toBe(false);
+});

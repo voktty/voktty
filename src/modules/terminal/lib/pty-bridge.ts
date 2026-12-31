@@ -49,10 +49,11 @@ export async function openPty(
   paneId?: number,
   workspace?: WorkspaceEnv,
   sshSessionName?: string,
+  reconnecting = false,
 ): Promise<PtySession> {
   let owned = paneId === undefined ? undefined : ownedPtyTargets.get(paneId);
   if (!owned && paneId !== undefined && workspace && !isCollabGuestLeaf(paneId)) {
-    if (sshSessionName && workspace.kind === "ssh" && !ownedPtyTargets.requiresOwnership(workspace)) {
+    if ((sshSessionName || reconnecting) && workspace.kind === "ssh" && !ownedPtyTargets.requiresOwnership(workspace)) {
       owned = reserveDuplicateSshTarget(paneId, workspace, cwd);
     }
     owned ??= ownedPtyTargets.claimSibling(paneId, workspace, cwd);

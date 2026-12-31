@@ -165,7 +165,7 @@ import {
   workspaceRelativePath,
 } from "@/modules/quick-open";
 import { openRemoteWorkspace } from "@/modules/remote";
-import { closeRemoteSessionById } from "@/modules/remote/sessionManager";
+import { closeRemoteSessionById, remoteSessions } from "@/modules/remote/sessionManager";
 import { SerialConnectModal } from "@/modules/serial";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import { usePreferencesStore } from "@/modules/settings/preferences";
@@ -2084,6 +2084,17 @@ function DesktopApp() {
   );
 
   const getSelectedTab = useCallback(() => getTab(activeIdRef.current), [getTab]);
+  useEffect(() => {
+    let active = true;
+    const subscription = listen<number>("voktty:ssh-channel-lost", ({ payload }) => {
+      if (active) remoteSessions.channelLost(payload);
+    });
+    return () => {
+      active = false;
+      void subscription.then((stop) => stop()).catch(() => {});
+    };
+  }, []);
+
   useSshDisconnection({
     tabsRef,
     getTab,

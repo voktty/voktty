@@ -1265,6 +1265,7 @@ async function openPtyForSession(
     leafId,
     s.workspaceEnv,
     s.sshSessionName,
+    s.connectionState.phase === "reconnecting",
   );
   // Only resize if the bound dims changed during the spawn: a same-size
   // ResizePseudoConsole during conhost warmup is a known ConPTY trigger for

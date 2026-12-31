@@ -101,6 +101,12 @@ export function remoteSessionKeyId(key: RemoteSessionKey): string {
 export class RemoteSessionPool {
   private readonly entries = new Map<string, Entry>();
   private readonly listeners = new Set<() => void>();
+  private readonly lostBindings = new Map<number, {
+    key: RemoteSessionKey;
+    binding: Entry["binding"];
+    root: string;
+  }>();
+  private readonly earlyLosses = new Set<number>();
   private readonly maxSessions: number;
 
   constructor(private readonly deps: RemoteSessionPoolDeps) {
@@ -130,6 +136,15 @@ export class RemoteSessionPool {
     requested: RemoteSessionKey,
     connection: RemoteSshConnection,
   ): RemoteSessionKey | undefined {
+    const lost = this.lostBindings.get(sessionId);
+    if (lost) {
+      if (
+        lost.key.profileId !== requested.profileId ||
+        (lost.key.root !== requested.root && lost.root !== requested.root) ||
+        !sameRemoteSessionConnection(lost.binding, connection)
+      ) throw new RemoteSessionConnectionChangedError();
+      return lost.key;
+    }
     for (const entry of this.entries.values()) {
       if (entry.info?.session_id !== sessionId) continue;
       if (
@@ -186,6 +201,7 @@ export class RemoteSessionPool {
     entry.cancelIdle = undefined;
     const generation = entry.generation;
     entry.leases += 1;
+    if (entry.info && entry.leases === 1) this.notify();
 
     try {
       const info =
@@ -222,6 +238,32 @@ export class RemoteSessionPool {
       } finally {
         lease.release();
       }
+    }
+  }
+
+  channelLost(sessionId: number): void {
+    if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return;
+    for (const entry of this.entries.values()) {
+      if (entry.info?.session_id !== sessionId) continue;
+      if (entry.closing) return;
+      // The helper may be gone before the first read or PTY attempts recovery.
+      // Keep its requested root (often ".") and binding, never the dead lease.
+      this.lostBindings.set(sessionId, {
+        key: entry.key, binding: entry.binding, root: entry.info.workspace_root,
+      });
+      if (this.lostBindings.size > this.maxSessions) {
+        const oldest = this.lostBindings.keys().next().value;
+        if (oldest !== undefined) this.lostBindings.delete(oldest);
+      }
+      this.invalidate(entry.key, sessionId);
+      return;
+    }
+    // A native EOF event can overtake the matching remote_open response.
+    if (![...this.entries.values()].some((entry) => entry.opening)) return;
+    this.earlyLosses.add(sessionId);
+    if (this.earlyLosses.size > this.maxSessions) {
+      const oldest = this.earlyLosses.values().next().value;
+      if (oldest !== undefined) this.earlyLosses.delete(oldest);
     }
   }
 
@@ -286,6 +328,10 @@ export class RemoteSessionPool {
           throw new Error("The remote session was closed before it was ready.");
         const info = await this.deps.open(connection, entry.key.root);
         entry.info = info;
+        if (this.earlyLosses.delete(info.session_id)) {
+          this.invalidate(entry.key, info.session_id);
+          throw new Error("The remote session was lost during opening.");
+        }
         if (entry.generation !== generation)
           throw new Error("The remote session was closed before it was ready.");
         entry.state = settleConnectionAttempt(entry.state, attempt, "ready");
@@ -320,7 +366,10 @@ export class RemoteSessionPool {
       released = true;
       if (entry.generation !== generation) return;
       entry.leases = Math.max(0, entry.leases - 1);
-      if (entry.leases === 0) this.scheduleIdleClose(entry);
+      if (entry.leases === 0) {
+        this.scheduleIdleClose(entry);
+        this.notify();
+      }
     };
     return {
       info,

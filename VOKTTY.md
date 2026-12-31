@@ -114,7 +114,9 @@ The skills settings catalog, row actions and preview-copy feedback retain their 
 
 ### PTY shell integration
 
-When a regular SSH terminal leaves its helper root, duplicating it acquires a leaf-owned helper lease scoped to the requested directory. The duplicate opens at the canonical root returned by that helper. The source keeps its original session and authorization. Project-owned and restored terminals retain their own acquisition rules.
+The desktop emits `voktty:ssh-channel-lost` with the exact native session ID when a published helper unexpectedly loses its channel. Retire only that ID, preserving the original profile, requested root and canonical root for recovery. The SSH selector requires a ready session with an active lease and no pending close. Selection and host reachability alone cannot establish session health.
+
+When a regular SSH terminal leaves its helper root, duplicating or reconnecting it acquires a leaf-owned helper lease scoped to the requested directory. The new PTY opens at the canonical root returned by that helper. The source keeps its original session and authorization. Project-owned and restored terminals retain their own acquisition rules.
 
 Terminal dictation uses the shared speech provider and binds each recording to the original input epoch, PTY and workspace environment. Losing that target discards the result. Delivery pastes a single line without control characters or Enter. Optional review sends the draft to the selected language model only on explicit request and requires a separate paste action.
 

@@ -1,8 +1,10 @@
+import { hasLiveSession } from "@/modules/remote/liveSession";
 import { native } from "@/modules/ai/lib/native";
 import { t } from "@/modules/i18n";
 import {
   closeRemoteSessionById,
   openHeldRemoteSession,
+  remoteSessions,
 } from "@/modules/remote/sessionManager";
 import { useSpaces } from "@/modules/spaces/lib/useSpaces";
 import type { Tab } from "@/modules/tabs";
@@ -293,7 +295,10 @@ export function useWorkspaceSwitcher({
         env.sessionId === undefined
       )
         return null;
-      const reusable = reusableWorkspaceEnv(env, workspaceEnv);
+      const current = env.kind === "ssh" && env.sessionId === undefined &&
+        workspaceEnv.kind === "ssh" && !hasLiveSession(workspaceEnv, remoteSessions.snapshot())
+        ? LOCAL_WORKSPACE : workspaceEnv;
+      const reusable = reusableWorkspaceEnv(env, current);
       if (reusable) {
         useWorkspaceEnvStore.getState().clearConnection(env);
         return reusable;
@@ -316,7 +321,7 @@ export function useWorkspaceSwitcher({
         useWorkspaceEnvStore.getState().beginConnection(env, target);
       }
       try {
-        const reusableSessionId = reusableRemoteSessionId(env, workspaceEnv);
+        const reusableSessionId = reusableRemoteSessionId(env, current);
         if (env.kind === "ssh" && reusableSessionId !== undefined) {
           prepared = { ...env, sessionId: reusableSessionId };
         } else if (env.kind === "ssh" && env.sessionId === undefined) {
