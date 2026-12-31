@@ -125,3 +125,43 @@ fn publishes_once_after_review() {
         assert!(path.exists());
     }
 }
+
+#[test]
+fn assignments_require_review_and_exclude_competitors() {
+    use std::io::Write;
+    let dir = fixture();
+    let run = |options: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_voktty-cli"))
+            .current_dir(dir.path())
+            .args(["memory", "assignment", "--json"])
+            .args(options)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let data = json!({"role":"dev","limits":"src only","deliverables":"patch","budget":"1h","verification":"unit","reservation":{"agent":"dev","task":"T-42","owner":"dev-1","paths":["src"],"resources":[],"updatedAt":"2026-11-01T13:20:00Z"}});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(data.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default()
+    };
+    let preview = run(&["--preview"]);
+    let path = dir
+        .path()
+        .join(".voktty/locks")
+        .join(preview["result"]["lock"].as_str().unwrap());
+    assert!(!path.exists());
+    assert_eq!(
+        run(&[
+            "--accept-review",
+            preview["result"]["review"].as_str().unwrap()
+        ])["result"]["reserved"],
+        true
+    );
+    assert!(path.exists());
+    assert!(run(&["--preview"]).is_null());
+}

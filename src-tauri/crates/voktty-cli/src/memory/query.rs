@@ -1,3 +1,5 @@
+#[path = "assignment.rs"]
+mod assignment;
 #[path = "finish.rs"]
 mod finish;
 use super::*;
@@ -53,7 +55,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     let since = values.remove("--since");
     let review = values.remove("--accept-review");
     let preview = values.remove("--preview").is_some();
-    if mode == "finish" {
+    if matches!(mode, "finish" | "assignment") {
         if preview == review.is_some()
             || !terms.is_empty()
             || values
@@ -63,9 +65,9 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             return Err(usage_error("use --preview or --accept-review <digest>"));
         }
     } else if preview || review.is_some() {
-        return Err(usage_error("review options require finish"));
+        return Err(usage_error("review options require finish or assignment"));
     }
-    if (mode != "finish" && terms.trim().is_empty())
+    if (!matches!(mode, "finish" | "assignment") && terms.trim().is_empty())
         || terms.len() > 256
         || terms.chars().any(char::is_control)
         || (mode == "delta") != since.is_some()
@@ -184,6 +186,18 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     };
     let (docs, config) =
         read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
+    if o.mode == "assignment" {
+        let result = assignment::assignment(root, &config, o.review.as_deref())?;
+        println!(
+            "{}",
+            if as_json {
+                json!({"ok":true,"result":result})
+            } else {
+                result
+            }
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
     if o.mode == "finish" {
         let result = finish::finish(root, &access, &docs, &config, o.review.as_deref(), &control)?;
         println!(
