@@ -528,9 +528,11 @@ The control plane connects orchestrator agents and the bundled CLI (`voktty agen
 - `agent.status`: returns operational status for a designated agent.
 - `agent.start`: opens an authentic Harness tab via `onCreateHarnessTab` in `WorkspaceSurface`, passing the agent role and initial task. Supports `--new` (fresh session), `--resume` (existing session continuity), `--copy <n>` (isolated worktree clone), and `--task <description>`.
 - `agent.wait`: blocks caller until condition is satisfied (e.g. `--until verdict`, `--until idle`) with bounded timeouts.
-- `agent.result`: returns the latest recorded verdict and summary text.
+- `agent.result`: returns the current task's recorded verdict and summary text.
 - `agent.close`: cleanly terminates an active agent session tab.
 - `agent.send` dispatches team messages of kind `task`, `verdict`, `decision`, `blocker`, `status` or `question`. Desktop maps the CLI default `message` to `status` before bus validation. Only orchestrator tasks may omit the parent message ID.
+
+Team list, status, wait and result queries leave queued messages untouched. Polling does not submit a Harness turn. The board and control queries discard verdicts with invalid timestamps or timestamps before the current task started. Timestamp comparisons use elapsed time across UTC offsets. Remote verdicts still require the native verdict store.
 
 #### Security architecture and invariants
 

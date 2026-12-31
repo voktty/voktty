@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { dispatchAgentMethod } from "@/modules/teams/lib/agentControlBridge";
+import { openAgent } from "@/modules/teams/lib/agentLauncher";
+import {
+  clearLiveAgentRegistry,
+  registerLiveAgent,
+} from "@/modules/teams/lib/agentRegistry";
+import { readTeamState } from "@/modules/teams/lib/teamFs";
+import { readTextFile, writeTextFile } from "@/modules/teams/lib/teamFileIo";
+import { sendHarnessSessionMessage } from "@/modules/harness/lib/harnessControlBridge";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => true) }));
+vi.mock("@/modules/teams/lib/teamFileIo", () => ({
+  readTextFile: vi.fn(),
+  writeTextFile: vi.fn(),
+  ensureDirectory: vi.fn(),
+}));
+vi.mock("@/modules/harness/lib/harnessControlBridge", () => ({
+  getHarnessSessionSnapshot: vi.fn(() => null),
+  sendHarnessSessionMessage: vi.fn(),
+}));
+
+const root = "/fixture";
+const files = new Map<string, string>();
+function register(sessionId: string, agentName: string) {
+  const agentToken = crypto.randomUUID();
+  registerLiveAgent({
+    sessionId,
+    agentName,
+    agentToken,
+    projectPath: root,
+    role: "roles/dev.md",
+    isOrchestrator: false,
+    permissions: { canManageAgents: false },
+    launchedAt: new Date().toISOString(),
+  });
+  return { agent_token: agentToken, session_id: sessionId };
+}
+function snapshot(timestamp: string, started = "2026-11-01T10:00:00Z") {
+  files.set(
+    "agents.json",
+    JSON.stringify({
+      agents: {
+        author: { sessionId: "author-session", status: "idle" },
+        worker: {
+          sessionId: "worker-session",
+          status: "idle",
+          task: "T-42",
+          currentTaskStartedAt: started,
+          lastVerdict: {
+            text: "test report",
+            timestamp,
+            messageId: "reply-42",
+          },
+        },
+      },
+    }),
+  );
+}
+beforeEach(() => {
+  files.set("agents.json", "{}");
+  files.set(
+    "bus.json",
+    JSON.stringify({
+      version: 1,
+      messages: ["author", "worker"].map((to) => ({
+        id: `pending-${to}`,
+        from: "lead",
+        to,
+        text: "follow up",
+        kind: "task",
+        delivered: false,
+      })),
+    }),
+  );
+  files.set(
+    "agents-roster",
+    JSON.stringify({
+      version: 1,
+      agents: ["author", "worker"].map((name) => ({
+        name,
+        role: "roles/dev.md",
+        runtime: { adapter: "codex" },
+        start: "on-demand",
+      })),
+    }),
+  );
+  vi.mocked(readTextFile).mockImplementation(async (path) => {
+    const key = path.endsWith("team/agents.json")
+      ? "agents-roster"
+      : path.slice(path.lastIndexOf("/") + 1);
+    return files.get(key) ?? "{}";
+  });
+  vi.mocked(writeTextFile).mockImplementation(async (path, text) => {
+    files.set(path.slice(path.lastIndexOf("/") + 1), text);
+  });
+});
+afterEach(() => {
+  clearLiveAgentRegistry();
+  files.clear();
+  vi.clearAllMocks();
+});
+
+it("recovers a current verdict after losing the session without draining either queue", async () => {
+  snapshot("2026-11-01T05:10:00-05:00");
+  register("worker-session", "worker");
+  clearLiveAgentRegistry();
+  const caller = register("new-reader", "author");
+  const poll = (method: string) =>
+    dispatchAgentMethod(method, { agent: "worker" }, caller);
+  const queued = files.get("bus.json");
+  for (let i = 0; i < 2; i++) {
+    await expect(poll("agent.status")).resolves.toMatchObject({
+      task: "T-42",
+      lastVerdict: "test report",
+    });
+    await expect(poll("agent.wait")).resolves.toMatchObject({
+      matched: true,
+      verdict: "test report",
+    });
+    await expect(poll("agent.result")).resolves.toMatchObject({
+      messageId: "reply-42",
+      verdict: "test report",
+    });
+  }
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  expect(writeTextFile).not.toHaveBeenCalled();
+  expect(files.get("bus.json")).toBe(queued);
+});
+
+it("retries a disconnected worker only on explicit resume and preserves the other inbox", async () => {
+  snapshot("2026-11-01T10:01:00Z");
+  const caller = register("new-reader", "author");
+  const resume = () =>
+    openAgent(
+      { projectPath: root, agentName: "worker", mode: "resume" },
+      {
+        onNewHarnessTab: () => 1,
+        newSession: vi.fn(),
+        cacheSession: vi.fn(),
+      },
+    );
+  const queue = () => JSON.parse(files.get("bus.json") ?? "{}").messages;
+  vi.mocked(sendHarnessSessionMessage).mockRejectedValueOnce(
+    new Error("disconnected"),
+  );
+  expect((await resume()).ok).toBe(true);
+  expect(queue()).toMatchObject([{ delivered: false }, { delivered: false }]);
+  await dispatchAgentMethod("agent.wait", { agent: "worker" }, caller);
+  expect(sendHarnessSessionMessage).toHaveBeenCalledTimes(1);
+  expect((await resume()).ok).toBe(true);
+  expect(queue()).toMatchObject([{ delivered: false }, { delivered: true }]);
+  expect((await resume()).ok).toBe(true);
+  expect(sendHarnessSessionMessage).toHaveBeenCalledTimes(2);
+  expect(sendHarnessSessionMessage).toHaveBeenLastCalledWith(
+    "worker-session",
+    expect.stringContaining("pending-worker"),
+  );
+  await expect(
+    dispatchAgentMethod("agent.result", { agent: "worker" }, caller),
+  ).resolves.toMatchObject({ messageId: "reply-42" });
+});
+
+it.each([
+  ["2026-11-01T11:00:00+02:00", "2026-11-01T10:00:00Z"],
+  ["invalid", "2026-11-01T10:00:00Z"],
+  ["2026-11-01T10:00:00Z", "invalid"],
+])(
+  "hides stale or invalid evidence (%s, %s) across all readers",
+  async (timestamp, started) => {
+    snapshot(timestamp, started);
+    const caller = register("reader", "author");
+    const poll = (method: string) =>
+      dispatchAgentMethod(method, { agent: "worker" }, caller);
+    expect(
+      (await readTeamState(root)).agents.worker.lastVerdict,
+    ).toBeUndefined();
+    await expect(poll("agent.list")).resolves.toMatchObject({
+      agents: expect.arrayContaining([
+        expect.objectContaining({ name: "worker", lastVerdict: null }),
+      ]),
+    });
+    await expect(poll("agent.status")).resolves.toMatchObject({
+      lastVerdict: null,
+    });
+    await expect(poll("agent.wait")).resolves.toMatchObject({ matched: false });
+    await expect(poll("agent.result")).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  },
+);

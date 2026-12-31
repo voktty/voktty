@@ -135,7 +135,7 @@ it("admits another adapter while the first turn waits and preserves its result o
     ]);
     state.agents.web.lastVerdict = {
       text: "web complete",
-      timestamp: "2026-12-31T12:00:00Z",
+      timestamp: new Date().toISOString(),
     };
   } finally {
     finish(false);

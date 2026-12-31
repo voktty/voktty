@@ -1,4 +1,5 @@
 import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
+import { currentVerdict } from "@/modules/teams/lib/currentVerdict";
 import {
   getHarnessSessionSnapshot,
   interruptHarnessSession,
@@ -461,15 +462,6 @@ export async function dispatchAgentMethod(
         }
       }
 
-      // If the inspected agent is idle/done, check and deliver pending messages (F1)
-      if (status === "idle" || status === "unopened") {
-        try {
-          await deliverPendingMessages(projectPath, agentName);
-        } catch {
-          // Ignore
-        }
-      }
-
       return {
         agent: agentName,
         status,
@@ -528,28 +520,9 @@ export async function dispatchAgentMethod(
         };
       }
 
-      // Deliver pending messages to caller and target agent if not working (F1)
-      try {
-        await deliverPendingMessages(projectPath, callerAgent.agentName);
-      } catch {
-        // Ignore
-      }
-      if (currentStatus !== "working") {
-        try {
-          await deliverPendingMessages(projectPath, agentName);
-        } catch {
-          // Ignore
-        }
-      }
-
       if (until === "verdict") {
-        const verdict = agentState?.lastVerdict;
-        const startedAt = agentState?.currentTaskStartedAt;
-        // F2: only return matched if verdict was produced during/after current task started
-        const isCurrentVerdict =
-          verdict && (!startedAt || verdict.timestamp >= startedAt);
-
-        if (isCurrentVerdict) {
+        const verdict = currentVerdict(agentState);
+        if (verdict) {
           return {
             ok: true,
             matched: true,

@@ -8,6 +8,7 @@ import {
 } from "@/modules/teams/lib/teamFileIo";
 import type { AgentRoster } from "@/modules/workspace-kit/lib/configTypes";
 import { validateRoster } from "./rosterValidation";
+import { currentVerdict } from "@/modules/teams/lib/currentVerdict";
 import {
   TEAM_STATE_SCHEMA,
   type TeamAgentState,
@@ -110,10 +111,11 @@ export async function readTeamState(projectPath: string): Promise<TeamState> {
           // A failed native read cannot authenticate a workspace verdict.
         }
         for (const [name, agent] of Object.entries(parsed.agents ?? {})) {
-          const verdict = verdicts[name];
-          agent.lastVerdict = verdict && (!agent.currentTaskStartedAt || Date.parse(verdict.timestamp) >= Date.parse(agent.currentTaskStartedAt))
-            ? verdict : undefined;
+          agent.lastVerdict = verdicts[name];
         }
+      }
+      for (const agent of Object.values(parsed.agents ?? {})) {
+        if (agent?.lastVerdict && !currentVerdict(agent)) delete agent.lastVerdict;
       }
       return {
         $schema: TEAM_STATE_SCHEMA,
