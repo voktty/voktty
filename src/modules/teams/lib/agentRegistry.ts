@@ -45,6 +45,20 @@ export function generateAgentToken(): string {
 }
 
 export function registerLiveAgent(session: LiveAgentSession): void {
+  const owner = sessionsByToken.get(session.agentToken);
+  if (owner && (
+    owner.sessionId !== session.sessionId ||
+    owner.projectPath !== session.projectPath ||
+    owner.agentName !== session.agentName ||
+    owner.remoteConnectionId !== session.remoteConnectionId ||
+    owner.host !== session.host ||
+    owner.isOrchestrator !== session.isOrchestrator ||
+    owner.permissions.canManageAgents !== session.permissions.canManageAgents
+  )) {
+    throw new Error("Agent token already belongs to a different identity");
+  }
+  const previous = sessionsById.get(session.sessionId);
+  if (previous) sessionsByToken.delete(previous.agentToken);
   sessionsById.set(session.sessionId, session);
   sessionsByToken.set(session.agentToken, session);
   changed();
@@ -84,20 +98,24 @@ export function removeLiveAgent(sessionId: string): void {
 export async function registerLiveAgentWithControl(
   session: LiveAgentSession,
 ): Promise<boolean> {
-  registerLiveAgent(session);
   try {
+    registerLiveAgent(session);
     const { invoke } = await import("@tauri-apps/api/core");
+    if (sessionsById.get(session.sessionId) !== session) return false;
     const ok = await invoke<boolean>("control_register_agent_token", {
       sessionId: session.sessionId,
       token: session.agentToken,
     });
+    if (sessionsById.get(session.sessionId) !== session) return false;
     if (ok === false) {
       removeLiveAgent(session.sessionId);
       return false;
     }
     return true;
   } catch {
-    removeLiveAgent(session.sessionId);
+    if (sessionsById.get(session.sessionId) === session) {
+      removeLiveAgent(session.sessionId);
+    }
     return false;
   }
 }

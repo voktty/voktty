@@ -87,7 +87,7 @@ export async function dispatchAgentMethod(
   }
 
   const callerAgent = getLiveAgentByToken(token);
-  if (!callerAgent) {
+  if (!callerAgent || (caller.session_id !== undefined && caller.session_id !== callerAgent.sessionId)) {
     throw new AgentControlError(
       "forbidden",
       "Caller is not a registered live agent of Voktty",
