@@ -64,7 +64,8 @@ Example assignment
 
 Save the assignment output for the recipient. Only the reservation and slots are persisted.
 The claims guard coordinates one worktree. Independent hosts and worktrees have separate
-locks. Use a unique owner per session. A handoff does not release or transfer a lock.
+locks. The CLI cannot observe free RAM for a resource with `minFreeMemGb` and rejects
+that assignment. Use a unique owner per session. A handoff does not release or transfer a lock.
 
 Example verdict
 

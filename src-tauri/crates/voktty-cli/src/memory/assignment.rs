@@ -91,6 +91,17 @@ pub(super) fn assignment(
     let mut candidate = SlottedWorkReservation::from(reservation);
     acquire_resource_slots(&existing, &mut candidate, &policies, None)
         .map_err(|_| unavailable())?;
+    if policies.iter().any(|policy| {
+        policy.min_free_mem_gb.is_some()
+            && candidate
+                .resource_slots
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(&policy.name))
+    }) {
+        return Err(usage_error(
+            "resource requires a free memory observation unavailable to this command",
+        ));
+    }
     let branch = check::git_text(root, &["symbolic-ref", "--short", "HEAD"]);
     let digest = hex::encode(Sha256::digest(
         json!([root, request, existing, candidate, policies, branch]).to_string(),
