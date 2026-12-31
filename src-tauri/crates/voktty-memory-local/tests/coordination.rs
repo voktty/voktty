@@ -401,12 +401,14 @@ fn successor_reservation_transfer_preserves_atomic_lock_continuity() {
         updated_at: "2030-01-01T10:00:00Z".into(),
     };
 
-    acquire_reservation(root, "T-transfer", &res_initial).unwrap();
+    let lock = acquire_reservation(root, "T-transfer", &res_initial).unwrap();
+    let reviewed = fs::read_to_string(lock).unwrap();
 
     // Imposter cannot transfer the reservation
     let bad_transfer = transfer_reservation(
         root,
         "T-transfer",
+        &reviewed,
         "imposter-owner",
         "owner-beta-1",
         "agent-beta",
@@ -420,6 +422,7 @@ fn successor_reservation_transfer_preserves_atomic_lock_continuity() {
     let path = transfer_reservation(
         root,
         "T-transfer",
+        &reviewed,
         "owner-alpha-1",
         "owner-beta-1",
         "agent-beta",

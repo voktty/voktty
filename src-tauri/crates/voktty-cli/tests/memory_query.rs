@@ -294,11 +294,19 @@ fn transfer_keeps_slots_and_invalid_successor_keeps_owner() {
     let lock = locks.join("task.lock");
     let before=json!({"agent":"dev","task":"T-42","owner":"dev-1","paths":["src"],"resources":["build"],"resourceSlots":{"build":2},"updatedAt":"2026-11-01T13:20:00Z"}).to_string();
     fs::write(&lock, &before).unwrap();
-    assert!(transfer_reservation(dir.path(), "task", "dev-1", "dev-2", "").is_err());
+    assert!(transfer_reservation(dir.path(), "task", &before, "dev-1", "dev-2", "").is_err());
     assert_eq!(fs::read_to_string(&lock).unwrap(), before);
-    transfer_reservation(dir.path(), "task", "dev-1", "dev-2", "reviewer").unwrap();
+    let transfer =
+        |reviewed| transfer_reservation(dir.path(), "task", reviewed, "dev-1", "dev-2", "reviewer");
+    let mut changed: Value = serde_json::from_str(&before).unwrap();
+    changed["resourceSlots"]["build"] = json!(3);
+    let replacement = changed.to_string();
+    fs::write(&lock, &replacement).unwrap();
+    assert!(transfer(&before).is_err());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), replacement);
+    transfer(&replacement).unwrap();
     let after: Value = serde_json::from_slice(&fs::read(lock).unwrap()).unwrap();
-    assert_eq!(after["resourceSlots"]["build"], 2);
+    assert_eq!(after["resourceSlots"]["build"], 3);
     assert_eq!(after["owner"], "dev-2");
 }
 

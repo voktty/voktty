@@ -680,9 +680,11 @@ pub fn release_reservation(root: &Path, name: &str, owner: &str) -> Result<(), C
     Ok(())
 }
 
+/// The reviewed lock contents are a concurrency check, never proof of authority.
 pub fn transfer_reservation(
     root: &Path,
     name: &str,
+    reviewed_contents: &str,
     current_owner: &str,
     successor_owner: &str,
     successor_agent: &str,
@@ -703,6 +705,11 @@ pub fn transfer_reservation(
     }
 
     let content = read_bounded_file(&target_path)?;
+    if content != reviewed_contents {
+        return Err(CoordinationError::Validation(
+            "reservation changed since review".into(),
+        ));
+    }
     let mut slotted = parse_slotted_reservation(&content).map_err(|issues| {
         CoordinationError::Parse(format!(
             "invalid reservation at {}: {:?}",
