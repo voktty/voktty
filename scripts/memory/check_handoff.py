@@ -122,12 +122,28 @@ def verify(cli, root):
     reject(first, b"incompatible")
     git("merge", "--ff-only", "delivery")
     delta = memory("delta", "T-42", "--since", digest)
-    if not delta["changed"] or delta["latestHandoff"]["state"] != "blocked":
-        raise RuntimeError("Merge must preserve the outstanding verification")
-    verdict.update(deliveredAt="2026-01-01-1210", state="delivered", tested="unit and integration",
-                   skipped="none", risks="none", next="review")
-    publish("verified locally")
+    merged = delta["latestHandoff"]
+    # Integration is recorded at publication. Check current ancestry independently.
+    current = memory("brief", "T-42", "--handoff", first)["latestHandoff"]
+    if (not delta["changed"] or merged["integration"] != "unverified"
+            or not current["revisionInHead"]
+            or merged["digest"] != first or merged["state"] != "blocked"
+            or merged["skipped"] != "integration" or merged["risks"] != "lock held"):
+        raise RuntimeError("Merge must preserve the blocker and outstanding verification")
+
+    verdict.update(deliveredAt="2026-01-01-1210", tested="unit and integration",
+                   skipped="none", next="release lock")
+    _, second = publish("verified locally")
     reject(first, b"stale")
+    resumed = memory("brief", "T-42", "--handoff", second)["latestHandoff"]
+    if (resumed["state"] != "blocked" or resumed["risks"] != "lock held"
+            or resumed["skipped"] != "none" or resumed["tested"] != verdict["tested"]
+            or resumed["path"] == merged["path"]):
+        raise RuntimeError("Fresh session lost the blocker after verification")
+
+    verdict.update(deliveredAt="2026-01-01-1220", state="delivered", risks="none", next="review")
+    publish("verified locally")
+    reject(second, b"stale")
 
 
 if __name__ == "__main__":

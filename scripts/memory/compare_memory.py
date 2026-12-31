@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 from pathlib import Path
 import subprocess
@@ -25,7 +26,26 @@ def snapshot(root):
             for path in root.rglob("*")}
 
 
+def create_team_branches(root, env):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c",
+                        "user.email=test@example.invalid", *args],
+                       cwd=root, env=env, capture_output=True, timeout=30, check=True)
+
+    git("init", "-q", "-b", "main")
+    context = root / ".voktty/CONTEXT.md"
+    delivery = context.read_text(encoding="utf-8")
+    context.write_text(delivery.replace("not integrated", "awaiting delivery"), encoding="utf-8")
+    git("add", "-f", ".voktty")
+    git("commit", "-qm", "Install team memory")
+    git("checkout", "-qb", "delivery")
+    context.write_text(delivery, encoding="utf-8")
+    git("commit", "-qam", "Record unmerged delivery")
+
+
 def compare(cli, profile):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "VOKTTY_"))}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         external = profile == "large"
@@ -35,7 +55,7 @@ def compare(cli, profile):
             command = ([sys.executable, "-B", Path(__file__).resolve().with_name("vm.py"),
                         "--cli", cli] if wrapper else [cli, "memory"])
             result = subprocess.run([*command, *args, *plans, "--json"],
-                                    cwd=root, capture_output=True, timeout=30, check=True)
+                                    cwd=root, env=env, capture_output=True, timeout=30, check=True)
             return result.stdout.decode("utf-8")
 
         run("init")
@@ -44,12 +64,22 @@ def compare(cli, profile):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(body, encoding="utf-8")
 
+        if profile == "team":
+            create_team_branches(root, env)
+            git = ["git", "show", "main:.voktty/CONTEXT.md"]
+            original = subprocess.run(git, cwd=root, env=env, capture_output=True,
+                                      check=True, timeout=30).stdout
+            if b"awaiting delivery" not in original or b"not integrated" in original:
+                raise ValueError("Unexpected team baseline")
+
         before_query = snapshot(root)
         expected = {}
 
         def reader(wrapper):
             def query(_docs, key, _iteration):
                 response = run("query", key, wrapper=wrapper)
+                if profile == "team" and "awaiting delivery" in response:
+                    raise ValueError("Query returned stale evidence from main")
                 if expected.setdefault(key, response) != response:
                     raise ValueError(f"Unstable query or wrapper mismatch for {profile}/{key}")
                 return [response], json.loads(response)["result"]["readBytes"]
@@ -68,7 +98,7 @@ def compare(cli, profile):
             after["wrapperColdNs"] = mirrored["coldNs"]
             after["wrapperWarmMedianNs"] = mirrored["warmMedianNs"]
         version = subprocess.run([cli, "--version"], capture_output=True, check=True,
-                                 timeout=10, text=True, cwd=root).stdout.strip()
+                                 timeout=10, text=True, cwd=root, env=env).stdout.strip()
         result.update(cliVersion=version, pythonVersion=platform.python_version(),
                       wrapperParity=True, projectUnchanged=True, providerCache=None,
                       runtimeInstructions=None, wrapperP50Ns=wrapper["p50Ns"],
