@@ -80,7 +80,8 @@ Example verdict
 Use a UTC minute, single-line strings and a state of `partial`, `blocked` or `delivered`.
 Supply full commit IDs when available. Integration is observed against the configured local
 primary branch at publication time. Its date remains unknown. Retry with identical data after
-an interruption. A new timestamp changes the verdict ID.
+an interruption. A truncated record or unexpected trailing fields cause a conflict and
+leave the existing file untouched. A new timestamp changes the verdict ID.
 
 ## Passive events and retention
 

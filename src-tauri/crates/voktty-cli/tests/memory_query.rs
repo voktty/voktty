@@ -124,6 +124,17 @@ fn publishes_once_after_review() {
         );
         assert!(path.exists());
     }
+    let original = fs::read_to_string(&path).unwrap();
+    let truncated = original.split("- branch: ").next().unwrap();
+    for damaged in [
+        truncated.to_owned(),
+        format!("{original}- state: delivered\n"),
+    ] {
+        fs::write(&path, &damaged).unwrap();
+        let hash = preview["result"]["review"].as_str().unwrap();
+        assert!(run(&["--accept-review", hash]).is_null());
+        assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
+    }
 }
 
 #[test]

@@ -61,7 +61,9 @@ pub(super) fn finish(
     let agent = field("agent");
     let date = field("deliveredAt");
     if agent.len() > 48
-        || !agent.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || !agent
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         || date.len() != 15
         || !matches!(field("state"), "blocked" | "partial" | "delivered")
     {
@@ -125,7 +127,17 @@ pub(super) fn finish(
     ));
     let mut published = false;
     if let Some(old) = docs.get(&path) {
-        if !old.starts_with(&prefix) {
+        let suffix = old.strip_prefix(&prefix).and_then(|tail| {
+            let (branch, rest) = tail.strip_prefix("- branch: ")?.split_once('\n')?;
+            (!branch.is_empty() && !branch.chars().any(char::is_control)).then_some(rest)
+        });
+        if !matches!(
+            suffix,
+            Some(
+                "- integration: verified locally\n- integratedAt: unknown\n"
+                    | "- integration: unverified\n- integratedAt: unknown\n"
+            )
+        ) {
             return Err(usage_error("handoff conflict"));
         }
         published = true;
