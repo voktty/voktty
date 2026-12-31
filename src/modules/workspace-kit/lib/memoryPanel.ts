@@ -12,6 +12,7 @@ import type {
 import { authorizeNativeMemoryDirectory } from "@/modules/workspace-kit/lib/nativeMemoryAuthorization";
 import type { MemoryDocuments } from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
 import type { HistoryPage } from "@/modules/workspace-kit/lib/memoryHistory";
+import type { HandoffClient } from "@/modules/workspace-kit/lib/memoryHandoff";
 import type { NativeMemoryRecoveryReview } from "@/modules/workspace-kit/lib/nativeMemoryRecovery";
 export type MemoryPanelTarget = Readonly<{
   path: string;
@@ -63,6 +64,7 @@ export type MemoryDocumentsState =
       status: "documentsReady";
       snapshot: MemoryDocuments;
       history?: (cursor: string | null) => Promise<HistoryPage>;
+      handoff?: HandoffClient;
     }
   | { status: "documentsError"; code: string };
 type Client = Pick<
@@ -81,7 +83,7 @@ type Client = Pick<
   | "cancelRecovery"
   | "isRecoveryReviewCurrent"
 > &
-  Partial<Pick<ReturnType<typeof createNativeMemoryPresentation>, "detectInputs" | "history">>;
+  Partial<Pick<ReturnType<typeof createNativeMemoryPresentation>, "detectInputs" | "history" | "handoff">>;
 type Entry = {
   client: Client;
   retired: boolean;
@@ -400,8 +402,8 @@ export function createMemoryPanelController(
         if (!current()) return;
         const snapshot = await entry.client.documents(receipt, root);
         if (!current() || observation?.root !== root) return;
-        const history = entry.client.history;
-        if (!history || captured.environment.kind !== "local" || captured.path.startsWith("remote://")) {
+        const { history, handoff } = entry.client;
+        if (captured.environment.kind !== "local" || captured.path.startsWith("remote://")) {
           notify({ status: "documentsReady", snapshot });
           return;
         }
@@ -412,12 +414,13 @@ export function createMemoryPanelController(
         notify({
           status: "documentsReady",
           snapshot,
-          history: async (cursor) => {
+          handoff: handoff ? (input) => handoff(receipt, root, input, check) : undefined,
+          history: history ? async (cursor) => {
             check();
             const page = await history(receipt, root, cursor);
             check();
             return page;
-          },
+          } : undefined,
         });
       }, "documents");
     },

@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const koBase = mergeLocale(en, {
   projectMemory: {
+    recordHandoff: "인계 기록",
+    handoffInput: "JSON을 작성하거나 CLI 판정 결과를 붙여 넣으세요(최대 16 KiB).",
+    handoffFailed: "판정 결과, 프로젝트 접근 권한과 현재 리비전을 확인한 후 다시 미리 보세요.",
     history: {
       localOnly: "이벤트 기록은 로컬 프로젝트에서만 사용할 수 있습니다.",
       title: "로컬 이벤트 기록",

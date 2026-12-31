@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const deBase = mergeLocale(en, {
   projectMemory: {
+    recordHandoff: "Übergabe erfassen",
+    handoffInput: "JSON ausfüllen oder ein CLI-Ergebnis einfügen (maximal 16 KiB).",
+    handoffFailed: "Ergebnis, Projektzugriff und aktuelle Revision prüfen und die Vorschau erneut öffnen.",
     history: {
       localOnly: "Der Ereignisverlauf ist nur für lokale Projekte verfügbar.",
       title: "Lokaler Ereignisverlauf",

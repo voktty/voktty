@@ -2,6 +2,9 @@ import type { TranslationSchema } from "./en";
 
 export const es: TranslationSchema = {
   projectMemory: {
+    recordHandoff: "Registrar relevo",
+    handoffInput: "Completa el JSON o pega un veredicto de la CLI (máximo 16 KiB).",
+    handoffFailed: "Comprueba el veredicto, el acceso al proyecto y la revisión actual. Vuelve a generar la vista previa.",
     history: {
       localOnly: "El historial de eventos solo está disponible para proyectos locales.",
       title: "Historial de eventos locales",

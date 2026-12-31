@@ -4,6 +4,7 @@ import type { KitDeploymentEntry } from "@/modules/workspace-kit/lib/deployment"
 import type { MemoryTransport } from "@/modules/workspace-kit/lib/memoryTransport";
 import { loadMemoryDocuments } from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
 import { parseHistoryPage } from "@/modules/workspace-kit/lib/memoryHistory";
+import { parseHandoffReply, type HandoffRequest } from "@/modules/workspace-kit/lib/memoryHandoff";
 import {
   memoryRecoveryReview,
   memoryRestorationReport,
@@ -337,6 +338,22 @@ export function createNativeMemoryPresentation(transport?: MemoryTransport) {
         }
         throw error;
       }
+    },
+    async handoff(
+      receipt: NativeMemorySelection,
+      root: string,
+      request: HandoffRequest,
+      check: () => void,
+    ) {
+      if (transport || !capture(receipt).local) cancelled();
+      const input = structuredClone(request);
+      if (input.kind === "preview" && new TextEncoder().encode(input.verdict).length > 16384)
+        throw new Error("Handoff input exceeds the byte limit");
+      const reply = await reviewRequest(receipt, "project_memory_handoff", { root, request: input }, () => {
+        capture(receipt);
+        check();
+      });
+      return parseHandoffReply(reply, input);
     },
     async history(receipt: NativeMemorySelection, root: string, cursor: string | null) {
       if (transport || !capture(receipt).local) cancelled();

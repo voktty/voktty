@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { useTranslation } from "@/modules/i18n";
 import { MemoryHistory } from "@/modules/workspace-kit/components/MemoryHistory";
+import { MemoryHandoff } from "@/modules/workspace-kit/components/MemoryHandoff";
 import { handoffSummary, latestHandoffs } from "@/modules/workspace-kit/lib/handoffSummary";
 import type { MemoryDocumentsState } from "@/modules/workspace-kit/lib/memoryPanel";
 
@@ -63,6 +64,9 @@ export function MemoryDocuments({
             <p className="break-all font-mono text-xs" dir="auto">
               {snapshot.root}
             </p>
+            {state.status === "documentsReady" && state.handoff ? (
+              <MemoryHandoff key={snapshot.root} submit={state.handoff} />
+            ) : null}
             {state.status === "documentsReady" && state.history ? (
               <MemoryHistory read={state.history} />
             ) : (

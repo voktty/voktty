@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const itBase = mergeLocale(en, {
   projectMemory: {
+    recordHandoff: "Registra passaggio di consegne",
+    handoffInput: "Completa il JSON o incolla un verdetto della CLI (massimo 16 KiB).",
+    handoffFailed: "Controlla il verdetto, l’accesso al progetto e la revisione corrente, poi rigenera l’anteprima.",
     history: {
       localOnly: "La cronologia degli eventi è disponibile solo per i progetti locali.",
       title: "Cronologia eventi locali",

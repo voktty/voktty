@@ -1,5 +1,8 @@
 export const en = {
   projectMemory: {
+    recordHandoff: "Record handoff",
+    handoffInput: "Complete the JSON fields or paste a verdict from the CLI (16 KiB maximum).",
+    handoffFailed: "Check the verdict, project access and current revision, then preview again.",
     history: {
       localOnly: "Event history is only available for local projects.",
       title: "Local event history",

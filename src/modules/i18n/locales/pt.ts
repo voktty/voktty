@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const ptBase = mergeLocale(en, {
   projectMemory: {
+    recordHandoff: "Registrar transferência",
+    handoffInput: "Preencha o JSON ou cole um veredito da CLI (máximo de 16 KiB).",
+    handoffFailed: "Confira o veredito, o acesso ao projeto e a revisão atual e gere a prévia novamente.",
     history: {
       localOnly: "O histórico de eventos está disponível apenas para projetos locais.",
       title: "Histórico de eventos locais",

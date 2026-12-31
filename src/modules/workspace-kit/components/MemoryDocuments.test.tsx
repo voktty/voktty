@@ -77,6 +77,7 @@ it.each(["ssh", "namespace"])("keeps %s documents separate from local history", 
   await click("common.browse");
   expect(container.querySelector("pre")?.textContent).toBe(text);
   expect(container.textContent).toContain("projectMemory.history.localOnly");
+  expect(container.textContent).not.toContain("projectMemory.recordHandoff");
   expect(container.textContent).not.toContain("projectMemory.history.title");
   expect(invoke).not.toHaveBeenCalled();
   expect(remoteInvoke.mock.calls.map(([command]) => command)).toEqual([
@@ -154,6 +155,74 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+const handoff = {
+  path: `.voktty/continuity/handoffs/2026-11-01-1320-dev_api-2-${"a".repeat(64)}.md`,
+  text: "# Handoff v1 · T-4 · H2\n- next: <script>literal</script>",
+  published: false,
+  receipt: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+};
+
+async function enterVerdict(value: string) {
+  const field = container.querySelector("textarea");
+  if (!field) throw new Error("Missing handoff input");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("previews literal text and confirms only the reviewed receipt", async () => {
+  await click("common.browse");
+  await click("projectMemory.recordHandoff");
+  const draft = JSON.parse(container.querySelector("textarea")?.value ?? "{}");
+  const verdict = JSON.stringify({
+    ...draft, task: "T-4", milestone: "H2", agent: "dev_api-2",
+    tested: "unit", skipped: "e2e", risks: "pending", next: "verify",
+    references: ".voktty/PROJECT.md",
+  });
+  await enterVerdict(verdict);
+  expect(invoke).toHaveBeenCalledTimes(4);
+  invoke.mockResolvedValueOnce(handoff);
+  await click("projectMemory.preview");
+  const scope = {
+    handle: { id: 1, token: "owner" },
+    selection: "selection",
+    root: "/canonical/project",
+  };
+  expect(invoke).toHaveBeenLastCalledWith("project_memory_handoff", {
+    ...scope, request: { kind: "preview", verdict },
+  });
+  expect(container.textContent).toContain(handoff.text);
+  expect(container.querySelector("script")).toBeNull();
+  invoke.mockResolvedValueOnce({ ...handoff, published: true, receipt: null });
+  await click("common.save");
+  expect(invoke).toHaveBeenLastCalledWith("project_memory_handoff", {
+    ...scope, request: { kind: "confirm", receipt: handoff.receipt },
+  });
+  expect(container.textContent).toContain("common.saved");
+  expect(container.textContent).not.toContain("projectMemory.publicWarning");
+});
+
+it("rejects oversized drafts, malformed replies and obsolete previews", async () => {
+  await click("common.browse");
+  await click("projectMemory.recordHandoff");
+  await enterVerdict("é".repeat(8193));
+  await click("projectMemory.preview");
+  expect(invoke).toHaveBeenCalledTimes(4);
+  await enterVerdict("{}");
+  invoke.mockResolvedValueOnce({ ...handoff, path: "../outside.md" });
+  await click("projectMemory.preview");
+  expect(container.textContent).toContain("projectMemory.handoffFailed");
+  expect(container.textContent).not.toContain("outside.md");
+  let settle!: (value: typeof handoff) => void;
+  invoke.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+  await click("projectMemory.preview");
+  await click("common.refresh");
+  await act(async () => settle(handoff));
+  expect(container.textContent).not.toContain(handoff.text);
+  expect(container.textContent).not.toContain("common.save");
 });
 
 it("browses only on explicit action with the original receipt and observed root", async () => {

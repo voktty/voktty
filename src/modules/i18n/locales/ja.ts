@@ -2,6 +2,9 @@ import { en, mergeLocale, type DeepPartial, type TranslationSchema } from "./en"
 
 const jaBase = mergeLocale(en, {
   projectMemory: {
+    recordHandoff: "引き継ぎを記録",
+    handoffInput: "JSON に入力するか、CLI の判定を貼り付けてください（最大 16 KiB）。",
+    handoffFailed: "判定、プロジェクトのアクセス権、現在のリビジョンを確認して、再度プレビューしてください。",
     history: {
       localOnly: "イベント履歴はローカルプロジェクトでのみ利用できます。",
       title: "ローカルイベント履歴",

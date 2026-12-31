@@ -166,10 +166,12 @@ Run these commands from a local project with an initialized Voktty kit. They wor
 | Operation | Voktty CLI | Harness |
 |---|---|---|
 | Read a task | `voktty memory brief T-42 --coordination` | Open Memory and choose Browse to inspect shared documents. Private reservations stay outside the document list. |
-| Review and publish | `voktty memory finish --preview --json < verdict.json`, then repeat with `--accept-review <digest>` in place of `--preview` | Refresh Browse to see the published handoff. Reading it grants no permission to transfer reservations. |
+| Review and publish | `voktty memory finish --preview --json < verdict.json`, then repeat with `--accept-review <digest>` in place of `--preview` | In Memory, choose Browse and Record handoff. Paste the same JSON, preview the exact Markdown and select Save. |
 | Resume | `voktty memory delta T-42 --coordination --since <digest>` using the previous brief's digest | Open the handoff summary and follow references within the displayed snapshot. |
 
-Use the preview's `result.review` for publication. Keep the input unchanged for retries. Each field is a nonempty single line. The agent name may contain up to 128 ASCII letters, digits, hyphens or underscores, including the copy suffix. A revision of `unknown` leaves integration unverified.
+In the CLI, use the preview's `result.review` for publication. Harness uses a single-use receipt valid for two minutes on the current local selection with the default plans directory. Refresh Browse to see the published file in the document list. Reading or publishing a handoff grants no permission to transfer reservations.
+
+Keep the input unchanged for retries. Each field is a nonempty single line. The agent name may contain up to 128 ASCII letters, digits, hyphens or underscores, including the copy suffix. A revision of `unknown` leaves integration unverified.
 
 ```json
 {
