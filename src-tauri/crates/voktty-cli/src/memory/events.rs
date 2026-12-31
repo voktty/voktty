@@ -28,14 +28,25 @@ pub(super) fn page(
     }
     let phase = control.read_control().map_err(map_error)?;
     let store = LocalMemoryStore::create_private(&parent, &phase).map_err(map_error)?;
+    let scope = hash(json!([root, options.plans]));
+    if options.history {
+        return store
+            .event_history(&scope, options.cursor.as_deref(), options.limit)
+            .map_err(|e| map_error(ReadError::Store(e)));
+    }
     let key = hash(json!([root, options.terms, options.plans]));
     let mut ids = BTreeMap::new();
     let mut events = BTreeMap::new();
+    let mut history = BTreeMap::new();
     let mut add = |kind: &str, path: &str, text: &str| {
+        // Keep v1 delivery fingerprints stable for outstanding consumer receipts.
         let source = hash(json!([key, kind, path]));
-        let id = hash(json!([source, hex::encode(Sha256::digest(text))]));
-        ids.insert(source, id.clone());
-        events.insert(id.clone(), json!({"kind":kind,"source":path,"id":id}));
+        let revision = hex::encode(Sha256::digest(text));
+        let delivery = hash(json!([source, revision]));
+        let id = hash(json!([scope, kind, path, revision]));
+        ids.insert(source, delivery.clone());
+        history.insert(id.clone(), kind.to_owned());
+        events.insert(delivery, json!({"kind":kind,"source":path,"id":id}));
     };
     for (path, text) in docs {
         let kind = if path.starts_with(".voktty/continuity/handoffs/") {
@@ -51,6 +62,11 @@ pub(super) fn page(
     }
     if let Some(branch) = check::git_text(root, &["symbolic-ref", "--short", "HEAD"]) {
         add("branch", "HEAD", &branch);
+    }
+    if options.batch.is_none() {
+        store
+            .record_event_history(&scope, &history)
+            .map_err(|e| map_error(ReadError::Store(e)))?;
     }
     let (batch, items) = store
         .event_page(&key, &ids, options.batch.as_deref(), options.limit)

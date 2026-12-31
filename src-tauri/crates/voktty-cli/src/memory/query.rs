@@ -30,6 +30,7 @@ pub(crate) struct Options {
     handoff: Option<String>,
     exchange: Option<HandoffAction>,
     coordination: bool,
+    history: bool,
     limit: usize,
     budget: usize,
 }
@@ -50,7 +51,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             continue;
         }
         let value = match key.as_str() {
-            "--archive" | "--preview" | "--coordination" => String::new(),
+            "--archive" | "--preview" | "--coordination" | "--history" => String::new(),
             "--file" | "--project" | "--plans-dir" | "--section" | "--budget" | "--limit"
             | "--cursor" | "--agent" | "--state-dir" | "--batch" | "--accept-review"
             | "--since" | "--handoff" | "--offer-to" | "--offer-from" | "--accept-offer"
@@ -84,13 +85,18 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     }
     let state = values.remove("--state-dir").map(PathBuf::from);
     let batch = values.remove("--batch");
+    let history = values.remove("--history").is_some();
+    if history && mode != "events" {
+        return Err(usage_error("--history requires events"));
+    }
     if matches!(mode, "events" | "ack") {
         if state.is_none()
             || (mode == "ack") != batch.is_some()
             || terms.len() != 1
-            || values
-                .keys()
-                .any(|k| !matches!(k.as_str(), "--limit" | "--project" | "--plans-dir"))
+            || values.keys().any(|k| {
+                !matches!(k.as_str(), "--limit" | "--project" | "--plans-dir")
+                    && !(history && k == "--cursor")
+            })
         {
             return Err(usage_error(
                 "expected consumer and --state-dir, plus --batch for ack",
@@ -198,6 +204,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         handoff,
         exchange,
         coordination,
+        history,
         budget,
         limit,
     })))
@@ -280,6 +287,15 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         return Err(map_error(ReadError::Unavailable));
     }
     let root = resolved_root(&scope).ok_or_else(|| map_error(ReadError::Unavailable))?;
+    if o.history {
+        let result = events::page(root, &std::collections::BTreeMap::new(), &o, &control)?;
+        if as_json {
+            println!("{}", json!({"ok":true,"result":result}));
+        } else {
+            println!("{result}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let access = QueryAccess {
         root: root.to_owned(),
         target: None,

@@ -126,6 +126,7 @@ leave the existing file untouched. A new timestamp changes the verdict ID.
 
 ```sh
 voktty memory events reviewer --state-dir <private-directory> --limit 8 --json
+voktty memory events reviewer --state-dir <private-directory> --history --limit 8 --json
 voktty memory ack reviewer --state-dir <private-directory> --batch <id> --json
 voktty memory review --preview --json
 voktty memory measure --json
@@ -137,7 +138,16 @@ metadata are retained under its private project-memory directory. The first call
 current handoffs, tracking files, changelog and branch. No pending items produces no plain
 output. A consumer has one outstanding batch, valid for 24 hours. Process all items before
 acknowledging. A changed page supersedes its older receipt. Changed revisions remain pending.
-This is polling of current files. Intervening changes between polls may be invisible.
+Event IDs identify the same source revision across consumers, while acknowledgements
+remain consumer-specific. Existing v1 acknowledgement batches keep their fingerprints.
+
+Each poll records distinct observed revisions in a shared private worktree history.
+Use `--history` and the returned `--cursor` to page from newest to oldest without
+changing delivery or acknowledgement state. The history contains opaque IDs, event
+kinds, sequence numbers and first observation times in Unix seconds. It keeps at most
+4,096 entries, evicting older inactive revisions first. Check `discarded` for retention
+loss. A removed source can still appear in history. Intervening changes between polls
+may be invisible. History does not reconstruct the original text.
 No daemon, mailbox access, model calls or background sends are installed.
 `watch.py` provides optional off, notice and wake routing for an embedding runtime. Wake is
 disabled without a trusted adapter that atomically enforces the grant. The test adapter is

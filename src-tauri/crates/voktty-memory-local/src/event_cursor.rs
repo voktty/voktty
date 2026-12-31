@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::BTreeMap;
 
+mod history;
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cursor {

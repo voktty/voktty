@@ -217,6 +217,7 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("Assign: voktty memory assignment (--preview | --accept-review <digest>) < assignment.json");
             println!("Watch: voktty memory ack <consumer> --state-dir <private-directory> --batch <id>");
             println!("Watch: voktty memory events <consumer> --state-dir <private-directory> [--limit N]");
+            println!("History: add --history [--cursor <cursor>] to events to read observed revisions without acknowledging them");
             println!("Inspect: voktty memory review --preview [--limit N]");
             println!("Publish: voktty memory finish (--preview | --accept-review <digest>) < verdict.json");
             println!("Read: voktty memory query [terms] [--file <path>] [--section <heading>] [--archive] [--cursor <cursor>] [--limit N] [--budget bytes] [--plans-dir <relative-directory>] [--project <directory>] [--json]");
