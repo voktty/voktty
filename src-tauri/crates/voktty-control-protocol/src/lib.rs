@@ -28,13 +28,6 @@ pub const METHOD_AGENT_RESULT: &str = "agent.result";
 pub const METHOD_AGENT_STOP: &str = "agent.stop";
 pub const METHOD_AGENT_CLOSE: &str = "agent.close";
 pub const METHOD_MEMORY_HANDOFF: &str = "memory.handoff";
-
-pub fn valid_team_agent_name(name: &str) -> bool {
-    (1..=128).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
 pub const SERVER_RESPONSE_ID: &str = "server";
 pub const METHODS: &[&str] = &[
     METHOD_PING,

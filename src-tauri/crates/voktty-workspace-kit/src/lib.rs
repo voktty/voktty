@@ -5,6 +5,7 @@ mod detect;
 mod document;
 mod git_exclude;
 mod handoff;
+pub mod handoff_plan;
 mod identity;
 mod lock;
 mod memory;

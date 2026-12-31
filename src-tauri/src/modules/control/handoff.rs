@@ -54,7 +54,8 @@ impl Registry {
         if !valid_session_id(&session)
             || !valid_agent_token(&token)
             || agent_name.as_ref().is_some_and(|name| {
-                project.is_none() || !voktty_control_protocol::valid_team_agent_name(name)
+                project.is_none()
+                    || !voktty_workspace_kit::handoff_plan::valid_team_agent_name(name)
             })
             || (self.sessions.len() >= MAX_AGENT_TOKENS && !self.sessions.contains_key(&session))
             || project.as_ref().is_some_and(|path| {
