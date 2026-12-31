@@ -29,6 +29,7 @@ pub const METHOD_AGENT_STOP: &str = "agent.stop";
 pub const METHOD_AGENT_CLOSE: &str = "agent.close";
 pub const METHOD_MEMORY_HANDOFF: &str = "memory.handoff";
 pub const METHOD_MEMORY_ASSIGNMENT: &str = "memory.assignment";
+pub const METHOD_MEMORY_RESERVATION: &str = "memory.reservation";
 pub const SERVER_RESPONSE_ID: &str = "server";
 pub const METHODS: &[&str] = &[
     METHOD_PING,
@@ -58,7 +59,26 @@ pub const METHODS: &[&str] = &[
     METHOD_MEMORY_HANDOFF,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     METHOD_MEMORY_ASSIGNMENT,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    METHOD_MEMORY_RESERVATION,
 ];
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReservationRequest {
+    pub project: String,
+    pub task: String,
+    pub digest: String,
+    pub head: String,
+    pub action: ReservationAction,
+}
+
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReservationAction {
+    Offer(String),
+    Accept(String),
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

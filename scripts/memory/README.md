@@ -74,6 +74,26 @@ A new offer supersedes it. Replacing either session or restarting Desktop retire
 The receipt records agreement only. It cannot change a lock, start a turn or authorize
 a write. Remote sessions and standalone shells cannot participate.
 
+### Transferring a registered reservation
+
+On Linux and macOS, the original session can offer a reservation it acquired
+through this Desktop instance. Both sessions must stay registered in the same
+authorized project. Review the current handoff and reservation before accepting.
+
+```sh
+# Owner
+voktty memory brief T-42 --handoff <digest> --offer-reservation-to next-session --json
+# Successor, using the owner's reservationReceipt.offer within two minutes
+voktty memory brief T-42 --handoff <digest> --accept-reservation <offer-id> --json
+```
+
+Acceptance moves the reservation to the successor session and its registered
+agent, retaining paths and slots. A new offer replaces the previous one.
+Closing either session invalidates the offer. Desktop restart or owner
+replacement loses the in-memory publication evidence. Standalone reservations
+cannot be transferred through this operation. The brief describes the state
+before the action. Read it again with `--coordination` after a transfer.
+
 ## Reviewing writes
 
 Both commands consume UTF-8 JSON on stdin. Review the output and repeat with identical input
@@ -115,7 +135,7 @@ a team request as a standalone write.
 
 The claims guard coordinates one worktree. Independent hosts and worktrees have separate
 locks. The CLI cannot observe free RAM for a resource with `minFreeMemGb` and rejects
-that assignment. Use a unique owner per session. A handoff does not release or transfer a lock.
+that assignment. Use a unique owner per session. Publishing a handoff leaves reservations unchanged.
 
 Example verdict
 

@@ -34,6 +34,10 @@ pub(super) struct Registry {
     sessions: HashMap<String, Arc<Registration>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     reviews: HashMap<String, assignment::Review>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    holdings: HashMap<String, String>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    transfers: HashMap<String, assignment::Transfer>,
     offers: HashMap<String, Offer>,
 }
 
@@ -95,7 +99,12 @@ impl Registry {
     pub(super) fn revoke(&mut self, session: &str) {
         self.sessions.remove(session);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        self.reviews.remove(session);
+        {
+            self.reviews.remove(session);
+            self.holdings.remove(session);
+            self.transfers
+                .retain(|owner, offer| owner != session && offer.successor != session);
+        }
         self.offers
             .retain(|owner, offer| owner != session && offer.successor != session);
     }

@@ -5,6 +5,10 @@ use voktty_control_protocol::{AssignmentReceipt, AssignmentRequest};
 use voktty_memory_local::{path_policy, DiscoveryControl, MemoryReadAccess, MemoryWriteAccess};
 use voktty_workspace_kit::assignment::AssignmentIdentity;
 
+#[path = "transfer.rs"]
+mod transfer;
+pub(super) use transfer::Transfer;
+
 const TTL: Duration = Duration::from_secs(120);
 
 #[derive(Clone)]
@@ -47,6 +51,13 @@ impl MemoryReadAccess for Access<'_> {
     }
 }
 impl MemoryWriteAccess for Access<'_> {
+    fn allows_replace(&self, path: &Path) -> bool {
+        self.allows_create(path)
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("task-") && n.ends_with(".lock"))
+    }
     fn allows_create(&self, path: &Path) -> bool {
         self.allows_metadata(path)
             && path.to_str().is_some_and(path_policy::writable)
@@ -144,9 +155,11 @@ fn execute(
     {
         return None;
     }
-    let slots = publish().ok()?;
+    let (slots, proof) = publish().ok()?;
     let reserved = review.is_some();
     let receipt = if let Some(review) = review {
+        entries.transfers.remove(session);
+        entries.holdings.insert(session.to_owned(), proof);
         review.receipt
     } else {
         let receipt = generate_token().ok()?;
@@ -173,6 +186,9 @@ pub(in crate::modules::control) fn route(
     state: &ControlState,
     registry: &WorkspaceRegistry,
 ) -> ControlResponse {
+    if request.method == voktty_control_protocol::METHOD_MEMORY_RESERVATION {
+        return transfer::route(request, state, registry);
+    }
     match serde_json::from_value(request.params)
         .ok()
         .and_then(|params| execute(state, registry, &request.caller, params))
@@ -208,6 +224,11 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, file.text).unwrap();
         }
+        let config_path = root.join(".voktty/kit.json");
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        config["policies"]["resources"] = json!([{"name":"build","slots":1}]);
+        fs::write(config_path, config.to_string()).unwrap();
         let project = root.to_str().unwrap();
         let state = ControlState::default();
         let register = || {
@@ -231,7 +252,7 @@ mod tests {
                 input: json!({
                     "role":"dev","limits":"src","deliverables":"patch","budget":"1h","verification":"unit",
                     "reservation":{"agent":"dev","task":"T-42","owner":owner,"paths":["src"],
-                        "resources":[],"updatedAt":"2026-11-01T13:20:00Z"}
+                        "resources":["build"],"updatedAt":"2026-11-01T13:20:00Z"}
                 }).to_string(),
             }
         };
@@ -278,5 +299,82 @@ mod tests {
         let records = voktty_memory_local::list_reservations(&root).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].reservation.owner, "session");
+        check_transfer(&state, &registry, &caller, project, &records[0].path);
+    }
+
+    fn check_transfer(
+        state: &ControlState,
+        registry: &WorkspaceRegistry,
+        caller: &CallerContext,
+        project: &str,
+        path: &Path,
+    ) {
+        use voktty_control_protocol::{
+            ReservationAction, ReservationRequest, METHOD_MEMORY_RESERVATION, PROTOCOL_VERSION,
+        };
+        let next = CallerContext {
+            session_id: Some("next".into()),
+            agent_token: Some("b".repeat(32)),
+            pane_id: None,
+        };
+        let register = || {
+            assert!(state.0.agent_tokens.lock().unwrap().register_agent(
+                "next".into(),
+                "b".repeat(32),
+                Some(project.into()),
+                Some("dev-2".into())
+            ))
+        };
+        register();
+        let send = |caller: &CallerContext, action| {
+            route(
+                ControlRequest {
+                    protocol: PROTOCOL_VERSION,
+                    id: "test".into(),
+                    method: METHOD_MEMORY_RESERVATION.into(),
+                    token: String::new(),
+                    caller: caller.clone(),
+                    params: json!(ReservationRequest {
+                        project: project.into(),
+                        task: "T-42".into(),
+                        digest: "d".repeat(64),
+                        head: "e".repeat(40),
+                        action
+                    }),
+                },
+                state,
+                registry,
+            )
+        };
+        let offer = || {
+            send(caller, ReservationAction::Offer("next".into()))
+                .result
+                .unwrap()["offer"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let accept = |id: String| send(&next, ReservationAction::Accept(id));
+        let original = fs::read_to_string(path).unwrap();
+        let replaced = offer();
+        register();
+        assert!(!accept(replaced).ok);
+        let stale = offer();
+        fs::write(path, format!("{original}\n")).unwrap();
+        assert!(!accept(stale).ok);
+        assert_eq!(fs::read_to_string(path).unwrap(), format!("{original}\n"));
+        fs::write(path, original).unwrap();
+        let id = offer();
+        assert!(!send(caller, ReservationAction::Accept(id.clone())).ok);
+        assert!(accept(id.clone()).ok);
+        assert!(!accept(id).ok);
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(record["agent"], "dev-2");
+        assert_eq!(record["owner"], "next");
+        assert_eq!(record["resourceSlots"]["build"], 1);
+        assert_eq!(record["paths"], json!(["src"]));
+        assert!(!send(caller, ReservationAction::Offer("next".into())).ok);
+        let guard = AutoClaimsGuard::acquire(Path::new(project), "other", None).unwrap();
+        drop(guard);
     }
 }

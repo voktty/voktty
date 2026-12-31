@@ -68,6 +68,75 @@ impl Guard {
             .and_then(|file| file.metadata())
             .is_ok_and(|meta| same_file(&self.original, &meta))
     }
+
+    pub fn replace(
+        &self,
+        path: &Path,
+        name: &str,
+        expected: &str,
+        payload: &str,
+        access: &(impl MemoryReadAccess + crate::MemoryWriteAccess),
+        phase: &ReadControl,
+    ) -> Result<(), ReadError> {
+        let stage = format!(".voktty-stage-{}", uuid::Uuid::new_v4());
+        let staging = path.join(&stage);
+        let target = path.join(name);
+        if !self.current()
+            || !access.allows_create(&staging)
+            || !access.allows_remove_staging(&staging)
+            || !access.allows_replace(&target)
+            || Directory::open_root(path, phase)?.identity() != self.locks.identity()
+        {
+            return Err(ReadError::Denied);
+        }
+        let parent = self.locks.file.as_raw_fd();
+        let source = CString::new(stage.as_str()).map_err(|_| ReadError::InvalidInput)?;
+        let destination = CString::new(name).map_err(|_| ReadError::InvalidInput)?;
+        let fd = unsafe {
+            libc::openat(
+                parent,
+                source.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600,
+            )
+        };
+        if fd < 0 {
+            return Err(ReadError::Io);
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let owned = || {
+            let actual = open_at(&self.locks.file, OsStr::new(&stage), false)?.metadata()?;
+            let held = file.metadata()?;
+            Ok::<_, io::Error>(
+                actual.dev() == held.dev() && actual.ino() == held.ino() && actual.nlink() == 1,
+            )
+        };
+        let result = (|| {
+            (&file)
+                .write_all(payload.as_bytes())
+                .and_then(|_| file.sync_all())
+                .map_err(|_| ReadError::Io)?;
+            if !matches!(self.locks.read_text(path,name,access,phase)?,PathFact::File{text} if text==expected)
+                || !access.allows_replace(&target)
+                || !self.current()
+                || !owned().map_err(|_| ReadError::Io)?
+                || Directory::open_root(path, phase)?.identity() != self.locks.identity()
+            {
+                return Err(ReadError::StaleRoot);
+            }
+            if unsafe { libc::renameat(parent, source.as_ptr(), parent, destination.as_ptr()) } != 0
+            {
+                return Err(ReadError::Io);
+            }
+            self.locks.file.sync_all().map_err(|_| ReadError::Io)
+        })();
+        if result.is_err() && owned().unwrap_or(false) {
+            unsafe {
+                libc::unlinkat(parent, source.as_ptr(), 0);
+            }
+        }
+        result
+    }
 }
 
 impl Drop for Guard {

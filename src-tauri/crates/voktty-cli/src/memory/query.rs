@@ -8,7 +8,7 @@ mod finish;
 mod review;
 use super::*;
 use sha2::{Digest, Sha256};
-use voktty_control_protocol::HandoffAction;
+use voktty_control_protocol::{HandoffAction, ReservationAction};
 use voktty_memory_local::read_query_documents;
 use voktty_workspace_kit::query::select_memory;
 
@@ -29,6 +29,7 @@ pub(crate) struct Options {
     since: Option<String>,
     handoff: Option<String>,
     exchange: Option<HandoffAction>,
+    transfer: Option<ReservationAction>,
     coordination: bool,
     history: bool,
     limit: usize,
@@ -52,10 +53,25 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         }
         let value = match key.as_str() {
             "--archive" | "--preview" | "--coordination" | "--history" => String::new(),
-            "--file" | "--project" | "--plans-dir" | "--section" | "--budget" | "--limit"
-            | "--cursor" | "--agent" | "--state-dir" | "--batch" | "--accept-review"
-            | "--since" | "--handoff" | "--offer-to" | "--offer-from" | "--accept-offer"
-            | "--inspect-offer" => args
+            "--file"
+            | "--project"
+            | "--plans-dir"
+            | "--section"
+            | "--budget"
+            | "--limit"
+            | "--cursor"
+            | "--agent"
+            | "--state-dir"
+            | "--batch"
+            | "--accept-review"
+            | "--since"
+            | "--handoff"
+            | "--offer-to"
+            | "--offer-from"
+            | "--accept-offer"
+            | "--inspect-offer"
+            | "--offer-reservation-to"
+            | "--accept-reservation" => args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .filter(|v| !v.starts_with('-') && !v.trim().is_empty())
@@ -120,7 +136,26 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         (None, None, None, Some(id)) => Some(HandoffAction::From(id)),
         _ => return Err(usage_error("choose one handoff action")),
     };
-    if exchange.is_some() && handoff.is_none() {
+    let transfer = match (
+        values.remove("--offer-reservation-to"),
+        values.remove("--accept-reservation"),
+    ) {
+        (None, None) => None,
+        (Some(id), None) if exchange.is_none() => Some(ReservationAction::Offer(id)),
+        (None, Some(id))
+            if exchange.is_none()
+                && id.len() == 64
+                && id.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Some(ReservationAction::Accept(id))
+        }
+        _ => {
+            return Err(usage_error(
+                "choose one valid handoff or reservation action",
+            ))
+        }
+    };
+    if (exchange.is_some() || transfer.is_some()) && handoff.is_none() {
         return Err(usage_error("handoff actions require --handoff"));
     }
     if handoff.as_ref().is_some_and(|id| {
@@ -203,6 +238,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         since,
         handoff,
         exchange,
+        transfer,
         coordination,
         history,
         budget,
@@ -516,7 +552,38 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             result["related"] = Value::Null;
         }
     }
-    if let Some(action) = o.exchange {
+    if let Some(action) = o.transfer {
+        if result.to_string().len() + 180 > o.budget {
+            return Err(usage_error("increase output budget"));
+        }
+        let request = voktty_control_protocol::ReservationRequest {
+            project: root
+                .to_str()
+                .ok_or_else(|| usage_error("invalid project"))?
+                .into(),
+            task: o.terms,
+            digest: o.handoff.ok_or_else(|| usage_error("missing digest"))?,
+            head: result["worktree"]["head"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            action,
+        };
+        let reply = team_request(
+            voktty_control_protocol::METHOD_MEMORY_RESERVATION,
+            json!(request),
+        )?;
+        let offer = reply["offer"].as_str().unwrap_or_default();
+        let transferred = matches!(request.action, ReservationAction::Accept(_));
+        if offer.len() != 64
+            || !offer.bytes().all(|b| b.is_ascii_hexdigit())
+            || reply["transferred"] != transferred
+            || matches!(request.action,ReservationAction::Accept(id) if id!=offer)
+        {
+            return Err(usage_error("invalid reservation receipt"));
+        }
+        result["reservationReceipt"] = json!({"offer":offer,"transferred":transferred});
+    } else if let Some(action) = o.exchange {
         if result.to_string().len() + 180 > o.budget {
             return Err(usage_error("increase output budget"));
         }
@@ -564,6 +631,9 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         if !result["handoffReceipt"].is_null() {
             println!("Handoff receipt {}", result["handoffReceipt"]);
         }
+        if !result["reservationReceipt"].is_null() {
+            println!("Reservation receipt {}", result["reservationReceipt"]);
+        }
         for item in result["items"]
             .as_array()
             .into_iter()
@@ -588,35 +658,39 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn exchange_handoff(params: voktty_control_protocol::HandoffRequest) -> Result<Value, CliError> {
-    use voktty_control_protocol::{
-        ControlRequest, HandoffReceipt, METHOD_MEMORY_HANDOFF, PROTOCOL_VERSION,
-    };
+fn team_request(method: &str, params: Value) -> Result<Value, CliError> {
+    use voktty_control_protocol::{ControlRequest, PROTOCOL_VERSION};
     let caller = crate::current_caller_context();
     if caller.session_id.is_none()
         || caller.agent_token.is_none()
         || std::env::var_os("VOKTTY_CONTROL_ADDR").is_none()
         || std::env::var_os("VOKTTY_CONTROL_TOKEN").is_none()
     {
-        return Err(usage_error("handoff action requires a local team session"));
+        return Err(usage_error("this action requires a local team session"));
     }
     let endpoint = crate::load_endpoint()?;
     let request = ControlRequest {
         protocol: PROTOCOL_VERSION,
         id: crate::request_id(),
         token: endpoint.token,
-        method: METHOD_MEMORY_HANDOFF.into(),
-        params: json!(params),
+        method: method.into(),
+        params,
         caller,
     };
     let response = crate::send_request(&endpoint.address, &request)?;
     if !response.ok {
         return Err(usage_error(
-            "handoff unavailable or session no longer eligible",
+            "team operation unavailable or session no longer eligible",
         ));
     }
-    let receipt: HandoffReceipt = serde_json::from_value(response.result.unwrap_or_default())
-        .map_err(|_| usage_error("invalid handoff response"))?;
+    Ok(response.result.unwrap_or_default())
+}
+
+fn exchange_handoff(params: voktty_control_protocol::HandoffRequest) -> Result<Value, CliError> {
+    use voktty_control_protocol::{HandoffReceipt, METHOD_MEMORY_HANDOFF};
+    let receipt: HandoffReceipt =
+        serde_json::from_value(team_request(METHOD_MEMORY_HANDOFF, json!(params))?)
+            .map_err(|_| usage_error("invalid handoff response"))?;
     let matches_action = match &params.action {
         HandoffAction::Offer(_) => !receipt.accepted,
         HandoffAction::From(_) => true,

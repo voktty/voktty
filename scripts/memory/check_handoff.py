@@ -86,6 +86,9 @@ def verify(cli, root):
         raise RuntimeError("Unauthenticated handoff accepted")
 
     def exchange(flag, value, action, accepted):
+        reservation = "reservation" in flag
+        method = "memory.reservation" if reservation else "memory.handoff"
+        result_key = "reservationReceipt" if reservation else "handoffReceipt"
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
@@ -102,22 +105,26 @@ def verify(cli, root):
                 with channel, channel.makefile("rb") as stream:
                     channel.settimeout(5)
                     request = json.loads(stream.readline(65537))
-                    if (request["method"] != "memory.handoff" or
+                    if (request["method"] != method or
+                            (reservation and request["params"]["task"] != "T-42") or
                             request["caller"]["session_id"] != session or
                             request["params"]["head"] != verdict["revision"] or
                             request["params"]["digest"] != first or
                             request["params"]["action"] != {action: value}):
                         raise RuntimeError("Incorrect handoff request")
-                    receipt = dict(offer="c" * 64, accepted=accepted)
+                    receipt = {"offer": "c" * 64,
+                               "transferred" if reservation else "accepted": accepted}
                     reply = dict(protocol=1, id=request["id"], ok=True, result=receipt)
                     channel.sendall(json.dumps(reply).encode() + b"\n")
-                if json.loads(pending.result().stdout)["result"]["handoffReceipt"] != receipt:
+                if json.loads(pending.result().stdout)["result"][result_key] != receipt:
                     raise RuntimeError("Incorrect handoff receipt")
 
     exchange("--offer-to", "next", "offer", False)
     exchange("--offer-from", "owner", "from", False)
     exchange("--accept-offer", "c" * 64, "accept", True)
     exchange("--inspect-offer", "c" * 64, "inspect", True)
+    exchange("--offer-reservation-to", "next", "offer", False)
+    exchange("--accept-reservation", "c" * 64, "accept", True)
     git("checkout", "-q", "main")
     reject(first, b"incompatible")
     git("merge", "--ff-only", "delivery")
