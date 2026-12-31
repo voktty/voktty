@@ -169,7 +169,7 @@ impl LocalMemoryStore {
         if !digest(scope) {
             return Err(StoreError::InvalidInput);
         }
-        let _lock = self.lock_named("events.lock")?;
+        let _lock = self.event_lock()?;
         let path = self.directory.join(format!("history-v1-{scope}.json"));
         let mut history = History::load(&path)?;
         let now = std::time::SystemTime::now()

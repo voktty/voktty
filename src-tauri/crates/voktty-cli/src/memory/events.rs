@@ -112,15 +112,16 @@ fn team_page(
         }
         ids.insert(scope.clone(), id);
     }
-    let (batch, items) = store
-        .team_event_page(&scope, &ids, options.batch.as_deref())
+    let delivery = store
+        .team_event_delivery(&scope, &ids, options.batch.as_deref())
         .map_err(store_error)?;
-    let items: Vec<_> = items
+    let items: Vec<_> = delivery
+        .items
         .iter()
         .map(|id| json!({"kind":kind,"source":agent,"id":id}))
         .collect();
     Ok(
-        json!({"scope":format!("team-{kind}"),"batch":batch,"items":items,"acknowledged":options.batch.is_some()}),
+        json!({"scope":format!("team-{kind}"),"batch":delivery.batch,"validThrough":delivery.valid_through,"items":items,"acknowledged":options.batch.is_some()}),
     )
 }
 
@@ -231,11 +232,15 @@ pub(super) fn page(
             .record_event_history(&scope, &history)
             .map_err(|e| map_error(ReadError::Store(e)))?;
     }
-    let (batch, items) = store
-        .event_page(&key, &ids, options.batch.as_deref(), options.limit)
+    let delivery = store
+        .event_delivery(&key, &ids, options.batch.as_deref(), options.limit)
         .map_err(|e| map_error(ReadError::Store(e)))?;
-    let items: Vec<_> = items.iter().filter_map(|id| events.get(id)).collect();
+    let items: Vec<_> = delivery
+        .items
+        .iter()
+        .filter_map(|id| events.get(id))
+        .collect();
     Ok(
-        json!({"batch":batch,"items":items,"scope":"worktree","acknowledged":options.batch.is_some()}),
+        json!({"batch":delivery.batch,"validThrough":delivery.valid_through,"items":items,"scope":"worktree","acknowledged":options.batch.is_some()}),
     )
 }

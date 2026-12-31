@@ -116,6 +116,7 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
     let next = Some("aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff");
     let page = run("lead", first, None, false).unwrap();
     let batch = Some(page["batch"].as_str().unwrap());
+    assert!(page["validThrough"].is_u64());
     assert_eq!(page["items"][0]["kind"], kind);
     assert_eq!(run("lead", first, None, false).unwrap(), page);
     assert!(run("other", first, batch, false).is_none());
@@ -124,10 +125,9 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
     assert!(run("lead", Some("invalid"), None, false).is_none());
     let changed = run("lead", next, None, false).unwrap();
     assert_ne!(page["items"], changed["items"]);
-    assert_eq!(
-        run("lead", next, changed["batch"].as_str(), false).unwrap()["acknowledged"],
-        true
-    );
+    let ack = run("lead", next, changed["batch"].as_str(), false).unwrap();
+    assert_eq!(ack["acknowledged"], true);
+    assert_eq!(ack.get("validThrough"), Some(&Value::Null));
     assert!(run("lead", next, changed["batch"].as_str(), false).is_none());
     assert_eq!(run("lead", next, None, false).unwrap()["items"], json!([]));
     assert_eq!(run("lead", None, None, true).unwrap()["retained"], 2);

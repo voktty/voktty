@@ -17,6 +17,7 @@ mod bootstrap;
 pub mod coordination;
 mod discovery;
 mod event_cursor;
+pub use event_cursor::EventDelivery;
 #[cfg(test)]
 #[path = "../../../test_support/memory_parent.rs"]
 mod memory_parent;

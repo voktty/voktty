@@ -27,6 +27,8 @@ fn history_retains_replaced_evidence_without_sharing_receipts() {
         .join(".voktty/continuity/handoffs/private-name.md");
     std::fs::write(&source, "first observation").unwrap();
     let original = read("one");
+    assert!(original["validThrough"].is_u64());
+    assert_eq!(read("one")["validThrough"], original["validThrough"]);
     let second = read("two");
     assert_ne!(original["batch"], second["batch"]);
     let event = |page: &Value| {
@@ -90,5 +92,6 @@ fn history_retains_replaced_evidence_without_sharing_receipts() {
         .as_bool()
         .unwrap());
     assert!(read("one")["items"].as_array().unwrap().is_empty());
+    assert!(read("one")["validThrough"].is_null());
     assert_eq!(event(&read("two")), event(&changed));
 }
