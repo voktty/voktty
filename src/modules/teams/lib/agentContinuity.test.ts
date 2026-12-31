@@ -1,3 +1,9 @@
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dispatchAgentMethod } from "@/modules/teams/lib/agentControlBridge";
 import { openAgent } from "@/modules/teams/lib/agentLauncher";
@@ -104,6 +110,105 @@ afterEach(() => {
   files.clear();
   vi.clearAllMocks();
 });
+
+const cli = process.env.VOKTTY_TEST_CLI;
+
+it.skipIf(!cli)("rechecks CLI approval batches across team registration changes", async () => {
+  if (!cli) throw new Error("Missing test CLI");
+  const bridge = await vi.importActual<typeof import("@/modules/harness/lib/harnessControlBridge")>(
+    "@/modules/harness/lib/harnessControlBridge",
+  );
+  const { newSession } = await import("@/modules/harness/lib/session");
+  vi.mocked(getHarnessSessionSnapshot).mockImplementation(bridge.getHarnessSessionSnapshot);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "voktty-observe-")));
+  const project = join(folder, "project");
+  const state = join(folder, "private");
+  const session = newSession("codex", project);
+  session.id = "worker-session";
+  session.blocks = [{ id: "request", role: "approval", text: "", approval: { requestId: 7 } }];
+  const submit = vi.fn();
+  const unregister = bridge.registerHarnessSessionHandle(session.id, {
+    getSession: () => session,
+    submit,
+  });
+  const token = crypto.randomUUID().replace(/-/g, "").repeat(2);
+  const server = createServer((socket) => {
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on("error", () => socket.destroy());
+    let input = "";
+    socket.setEncoding("utf8");
+    const read = async (chunk: string) => {
+      input += chunk;
+      if (input.length > 65536) return socket.destroy();
+      if (!input.includes("\n")) return;
+      socket.off("data", read);
+      try {
+        const request = JSON.parse(input);
+        if (request.token !== token || request.method !== "agent.wait") return socket.destroy();
+        const result = await dispatchAgentMethod(request.method, request.params, request.caller);
+        const reply = { protocol: 1, id: request.id, ok: true, result };
+        socket.end(`${JSON.stringify(reply)}\n`);
+      } catch {
+        socket.destroy();
+      }
+    };
+    socket.on("data", read);
+  });
+  try {
+    mkdirSync(project);
+    mkdirSync(state, { mode: 0o700 });
+    await new Promise<void>((ready, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", ready);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing control address");
+    const execute = promisify(execFile);
+    const env = { PATH: process.env.PATH, HOME: folder };
+    await execute(resolve(cli), ["memory", "init"], { cwd: project, env, timeout: 10000 });
+    snapshot("2026-11-01T10:01:00Z");
+    register(session.id, "worker", project);
+    let reader = register("reader", "author", project);
+    const poll = async (batch?: string, history = false) => {
+      const { stdout } = await execute(resolve(cli), [
+        "memory", batch ? "ack" : "events", "reviewer", "--approval-of", "worker",
+        "--state-dir", state, "--json", ...(batch ? ["--batch", batch] : []),
+        ...(history ? ["--history"] : []),
+      ], {
+        cwd: project,
+        timeout: 10000,
+        env: {
+          ...env,
+          VOKTTY_CONTROL_ADDR: `127.0.0.1:${address.port}`,
+          VOKTTY_CONTROL_TOKEN: token,
+          VOKTTY_AGENT_TOKEN: reader.agent_token,
+          VOKTTY_SESSION_ID: reader.session_id,
+        },
+      });
+      return JSON.parse(stdout).result;
+    };
+    const original = await poll();
+    expect(original.items).toMatchObject([{ kind: "approval", source: "worker" }]);
+    register(session.id, "worker", project);
+    await expect(poll(original.batch)).rejects.toThrow();
+    const replacement = await poll();
+    expect(replacement.items).not.toEqual(original.items);
+    reader = register("reader", "author", project);
+    await expect(poll(replacement.batch)).rejects.toThrow();
+    const current = await poll();
+    expect(current.items).not.toEqual(replacement.items);
+    expect((await poll(current.batch)).acknowledged).toBe(true);
+    expect((await poll()).items).toEqual([]);
+    session.blocks = [];
+    expect((await poll(undefined, true)).retained).toBe(3);
+    expect(submit).not.toHaveBeenCalled();
+    expect(writeTextFile).not.toHaveBeenCalled();
+  } finally {
+    server.close();
+    unregister();
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, 30000);
 
 it("scopes approval revisions to both registrations and the live requests", async () => {
   const bridge = await vi.importActual<typeof import("@/modules/harness/lib/harnessControlBridge")>(
