@@ -4,6 +4,8 @@ mod assignment;
 mod events;
 #[path = "finish.rs"]
 mod finish;
+#[path = "review.rs"]
+mod review;
 use super::*;
 use sha2::{Digest, Sha256};
 use voktty_memory_local::read_query_documents;
@@ -76,7 +78,17 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     let since = values.remove("--since");
     let review = values.remove("--accept-review");
     let preview = values.remove("--preview").is_some();
-    if matches!(mode, "finish" | "assignment") {
+    if mode == "review" {
+        if !preview
+            || review.is_some()
+            || !terms.is_empty()
+            || values
+                .keys()
+                .any(|k| !matches!(k.as_str(), "--project" | "--plans-dir" | "--limit"))
+        {
+            return Err(usage_error("use review --preview"));
+        }
+    } else if matches!(mode, "finish" | "assignment") {
         if preview == review.is_some()
             || !terms.is_empty()
             || values
@@ -88,7 +100,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     } else if preview || review.is_some() {
         return Err(usage_error("review options require finish or assignment"));
     }
-    if (!matches!(mode, "finish" | "assignment") && terms.trim().is_empty())
+    if (!matches!(mode, "review" | "finish" | "assignment") && terms.trim().is_empty())
         || terms.len() > 256
         || terms.chars().any(char::is_control)
         || (mode == "delta") != since.is_some()
@@ -209,6 +221,18 @@ pub(super) fn run(o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     };
     let (docs, config) =
         read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
+    if o.mode == "review" {
+        let result = review::report(&docs, &config, o.limit);
+        println!(
+            "{}",
+            if as_json {
+                json!({"ok":true,"result":result})
+            } else {
+                result
+            }
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
     if matches!(o.mode.as_str(), "events" | "ack") {
         let result = events::page(root, &docs, &o, &control)?;
         if as_json {

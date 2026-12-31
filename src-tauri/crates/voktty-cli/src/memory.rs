@@ -74,7 +74,7 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
             Ok(MemoryCommand::Status { project })
         }
         "activate" => activate::parse(args.collect()),
-        "assignment" | "ack" | "events" | "finish" | "query" | "brief" | "delta" => query::parse(command,args.collect()),
+        "assignment" | "ack" | "events" | "review" | "finish" | "query" | "brief" | "delta" => query::parse(command,args.collect()),
         "check" => check::parse(args.collect()),
         "init" => init::parse(args.collect()),
         "migrate" => migrate::parse(args.collect()),
@@ -217,6 +217,7 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("Assign: voktty memory assignment (--preview | --accept-review <digest>) < assignment.json");
             println!("Watch: voktty memory ack <consumer> --state-dir <private-directory> --batch <id>");
             println!("Watch: voktty memory events <consumer> --state-dir <private-directory> [--limit N]");
+            println!("Inspect: voktty memory review --preview [--limit N]");
             println!("Publish: voktty memory finish (--preview | --accept-review <digest>) < verdict.json");
             println!("Read: voktty memory query <terms> [--section <heading>] [--archive] [--cursor <cursor>] [--limit N] [--budget bytes] [--plans-dir <relative-directory>] [--project <directory>] [--json]");
             println!("Resume: voktty memory brief <task> [--section <milestone>] or memory delta <task> --since <digest>");

@@ -190,3 +190,14 @@ fn receipts_do_not_hide_later_changes() {
     assert_eq!(read()["result"]["items"].as_array().unwrap().len(), 1);
     assert_eq!(ack("dev")["ok"], false);
 }
+
+#[test]
+fn review_preserves_duplicates() {
+    let dir = fixture();
+    let root = dir.path();
+    let duplicate = root.join(".voktty/plans/other.md");
+    std::fs::copy(root.join(".voktty/plans/task.md"), &duplicate).unwrap();
+    let report = cli(root, &["review", "--preview"]);
+    assert!(report.to_string().contains("duplicateOf"));
+    assert!(duplicate.exists());
+}
