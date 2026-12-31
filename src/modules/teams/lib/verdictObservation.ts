@@ -1,6 +1,6 @@
-import { getLiveAgentBySessionId } from "@/modules/teams/lib/agentRegistry";
+import { getLiveAgentBySessionId, listLiveAgents } from "@/modules/teams/lib/agentRegistry";
 import { currentVerdict } from "@/modules/teams/lib/currentVerdict";
-import type { LiveAgentSession, TeamAgentState } from "@/modules/teams/types";
+import type { LiveAgentSession, TeamAgentState, TeamState } from "@/modules/teams/types";
 
 type Publication = {
   recipient: string;
@@ -33,13 +33,12 @@ export function recordVerdict(sender: LiveAgentSession, recipient: string, state
   });
 }
 
-export function observeVerdict(reader: LiveAgentSession, agent: string, state?: TeamAgentState) {
-  const sender = state?.sessionId && getLiveAgentBySessionId(state.sessionId);
-  if (!sender || sender.agentName !== agent || sender.projectPath !== reader.projectPath) return;
+function currentPublication(sender: LiveAgentSession, state?: TeamAgentState) {
   const receipt = publications.get(sender);
-  if (!receipt || receipt.recipient !== reader.agentName) return;
+  if (!receipt) return;
   const verdict = currentVerdict(state);
   if (
+    state?.sessionId !== sender.sessionId ||
     receipt.start !== state.currentTaskStartedAt || receipt.task !== state.task ||
     receipt.messageId !== verdict?.messageId || receipt.timestamp !== verdict.timestamp ||
     receipt.text !== verdict.text
@@ -47,6 +46,20 @@ export function observeVerdict(reader: LiveAgentSession, agent: string, state?: 
     publications.delete(sender);
     return;
   }
+  return receipt;
+}
+
+export function retireSupersededVerdicts(project: string, state: TeamState) {
+  for (const sender of listLiveAgents(project)) {
+    currentPublication(sender, state.agents[sender.agentName]);
+  }
+}
+
+export function observeVerdict(reader: LiveAgentSession, agent: string, state?: TeamAgentState) {
+  const sender = state?.sessionId && getLiveAgentBySessionId(state.sessionId);
+  if (!sender || sender.agentName !== agent || sender.projectPath !== reader.projectPath) return;
+  const receipt = currentPublication(sender, state);
+  if (!receipt || receipt.recipient !== reader.agentName) return;
   const revision = receipt.revisions.get(reader) ?? crypto.randomUUID();
   receipt.revisions.set(reader, revision);
   return revision;

@@ -552,6 +552,8 @@ Local team sessions may select a separate approval stream with `memory events <c
 
 The separate `--verdict-of <agent>` stream uses the same polling and acknowledgement rules. A local authenticated `agent.send` records the latest verdict in memory after the team state write under the project lock. Only the addressed agent name can observe it while the sender registration remains live. The current task and start time, message ID, timestamp and verdict text must still match. The reader registration scopes the opaque revision. Only observed IDs and history metadata persist in the private event store. Restarting Desktop loses unpublished observations. Ordinary `agent.result` and `agent.wait` retain their existing behavior.
 
+A successful local team state write retires superseded verdicts even between polls. Failed writes leave the previous publication intact. External changes restored before any observation are indistinguishable from unchanged files.
+
 - **Ephemeral token authentication**: Every launched agent receives a cryptographically generated `VOKTTY_AGENT_TOKEN`. The token is held in-memory and validated natively by the control bridge. Tokens are strictly ephemeral: never saved to disk, team state, log streams, process arguments, or SSH transports.
 - **Supervisor mode enforcement**: Agents designated as `supervised` in the roster cannot be relaxed to `automatic` by subordinate calls or orchestrators; callers can only enforce stricter supervision.
 - **Rate limiting and recursion mitigation**: Inter-agent message exchanges are capped at 30 messages per minute. Each message decrements a hop counter (default 8) to prevent autonomous ping-pong loops.

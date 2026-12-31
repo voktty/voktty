@@ -11,7 +11,7 @@ import {
   clearLiveAgentRegistry,
   registerLiveAgent,
 } from "@/modules/teams/lib/agentRegistry";
-import { readTeamState } from "@/modules/teams/lib/teamFs";
+import { readTeamState, writeTeamState } from "@/modules/teams/lib/teamFs";
 import { readTextFile, writeTextFile } from "@/modules/teams/lib/teamFileIo";
 import {
   getHarnessSessionSnapshot,
@@ -393,7 +393,7 @@ it("ignores persisted approval flags after the live session disconnects", async 
   expect(writeTextFile).not.toHaveBeenCalled();
 });
 
-it("observes only published verdicts for the intended reader and current task", async () => {
+it.each(["poll", "save"])("retires published verdicts on task change at %s", async (phase) => {
   const timestamp = "2024-01-01T00:00:00Z";
   snapshot(timestamp, timestamp);
   files.set("bus.json", JSON.stringify({ version: 1, messages: [{
@@ -424,8 +424,16 @@ it("observes only published verdicts for the intended reader and current task", 
   expect(renewed).not.toEqual(first);
   const changed = JSON.parse(saved);
   changed.agents.worker.task = "replacement";
-  files.set("agents.json", JSON.stringify(changed));
-  await expect(observe(next)).resolves.toMatchObject({ matched: false });
+  if (phase === "save") {
+    vi.mocked(writeTextFile).mockRejectedValueOnce(new Error("write failed"));
+    await expect(writeTeamState(root, changed)).rejects.toThrow("write failed");
+    await expect(observe(next)).resolves.toEqual(renewed);
+    await writeTeamState(root, changed);
+    vi.clearAllMocks();
+  } else {
+    files.set("agents.json", JSON.stringify(changed));
+    await expect(observe(next)).resolves.toMatchObject({ matched: false });
+  }
   files.set("agents.json", saved);
   await expect(observe(next)).resolves.toMatchObject({ matched: false });
   expect(writeTextFile).not.toHaveBeenCalled();

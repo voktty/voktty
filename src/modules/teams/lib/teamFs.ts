@@ -9,6 +9,7 @@ import {
 import type { AgentRoster } from "@/modules/workspace-kit/lib/configTypes";
 import { validateRoster } from "./rosterValidation";
 import { currentVerdict } from "@/modules/teams/lib/currentVerdict";
+import { retireSupersededVerdicts } from "@/modules/teams/lib/verdictObservation";
 import {
   TEAM_STATE_SCHEMA,
   type TeamAgentState,
@@ -166,6 +167,9 @@ export async function writeTeamState(
   };
 
   await writeTextFile(filePath, JSON.stringify(payload, null, 2));
+  if (!projectPath.startsWith("remote://")) {
+    retireSupersededVerdicts(projectPath, payload);
+  }
 }
 
 export type GenericApprovalEntry = {
