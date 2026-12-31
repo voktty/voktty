@@ -397,13 +397,17 @@ export async function sendMessage(
 export async function deliverPendingMessages(
   projectPath: string,
   agentName: string,
+  launch?: { sessionId: string; mode: "new" | "resume" },
 ): Promise<number> {
   return runProjectExclusive(projectPath, async () => {
     const busState = await readBus(projectPath);
     const teamState = await readTeamState(projectPath);
-    const sessionId = teamState.agents[agentName]?.sessionId;
+    const agent = teamState.agents[agentName];
+    const sessionId = agent?.sessionId;
 
     if (!sessionId) return 0;
+    if (launch && sessionId !== launch.sessionId) return 0;
+    if (launch?.mode === "new" && agent.status === "idle" && !agent.lastVerdict) return 0;
 
     let isWorking = false;
     try {

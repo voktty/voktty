@@ -5,6 +5,7 @@ import type {
   AgentRoster,
 } from "@/modules/workspace-kit/lib/configTypes";
 import { HARNESSES, type HarnessId } from "@/modules/harness/lib/session";
+import { sendHarnessSessionMessage } from "@/modules/harness/lib/harnessControlBridge";
 import { modelEffortSetting, resolveModel } from "@/modules/harness/lib/models";
 import type { SshConnection } from "@/modules/ssh/types";
 import {
@@ -12,6 +13,7 @@ import {
   getLiveAgentBySessionId,
   listLiveAgents,
   registerLiveAgentWithControl,
+  revokeLiveAgent,
 } from "./agentRegistry";
 import {
   readRole,
@@ -367,12 +369,37 @@ export type LauncherDependencies = {
   sshConnections?: readonly SshConnection[] | null;
 };
 
+async function openRegisteredTab(
+  open: () => number,
+  sessionId: string,
+  token: string,
+  kind: "new" | "resume" | "live",
+): Promise<number | undefined> {
+  if (getLiveAgentBySessionId(sessionId)?.agentToken !== token) return undefined;
+  try {
+    const tabId = open();
+    if (Number.isSafeInteger(tabId) && tabId >= 0) return tabId;
+  } catch {
+    // A throwing opener and an invalid tab ID both leave admission incomplete.
+  }
+  if (kind !== "live" && getLiveAgentBySessionId(sessionId)?.agentToken === token) {
+    await revokeLiveAgent(sessionId);
+    if (kind === "new") {
+      const { evictCachedSession } = await import("@/modules/harness/lib/sessionStore");
+      if (!getLiveAgentBySessionId(sessionId)) evictCachedSession(sessionId);
+    }
+  }
+  return undefined;
+}
+
 export async function openAgent(
   params: OpenAgentParams,
   deps: LauncherDependencies,
 ): Promise<OpenAgentResult> {
-  const result = await runProjectExclusive<OpenAgentResult>(params.projectPath, async () => {
-    if (typeof deps.onNewHarnessTab !== "function") {
+  type Admission = OpenAgentResult & { initialTurn?: () => Promise<boolean> };
+  const { initialTurn, ...result } = await runProjectExclusive<Admission>(params.projectPath, async () => {
+    const openTab = deps.onNewHarnessTab;
+    if (typeof openTab !== "function") {
       return {
         ok: false,
         agent: params.agentName,
@@ -680,11 +707,11 @@ export async function openAgent(
         };
       }
 
-      const effectiveCwd = sessionCwd;
-      const tabId = deps.onNewHarnessTab(
-        params.spaceId,
-        effectiveCwd,
+      const tabId = await openRegisteredTab(
+        () => openTab(params.spaceId, sessionCwd, existingSessionId),
         existingSessionId,
+        agentToken,
+        existingLive ? "live" : "resume",
       );
 
       if (typeof tabId !== "number") {
@@ -797,8 +824,6 @@ export async function openAgent(
     if (supervised) {
       session.composerSeed = promptSeed;
     }
-    deps.cacheSession(session);
-
     const agentToken = generateAgentToken();
     const isRemote = hostResolution.kind === "ssh";
     const remoteHostStr = isRemote ? `ssh:${hostResolution.alias}` : undefined;
@@ -837,27 +862,8 @@ export async function openAgent(
       };
     }
 
-    // 2. Open tab
-    const tabId = deps.onNewHarnessTab(
-      params.spaceId,
-      sessionCwd,
-      session.id,
-    );
-
-    if (typeof tabId !== "number") {
-      return {
-        ok: false,
-        agent: effectiveAgentName,
-        sessionId: session.id,
-        mode: "new",
-        supervised,
-        error: "request_failed",
-        reason: "Harness tab opener failed to create a tab",
-      };
-    }
-
-    // 3. Write state
     const now = new Date().toISOString();
+    const previous = state.agents[effectiveAgentName];
     state.agents[effectiveAgentName] = {
       ...state.agents[effectiveAgentName],
       sessionId: session.id,
@@ -870,7 +876,43 @@ export async function openAgent(
       worktree: copyWorktreePath ?? null,
       ...(isRemote ? { host: remoteHostStr } : {}),
     };
-    await writeTeamState(params.projectPath, state);
+    try {
+      await writeTeamState(params.projectPath, state);
+    } catch {
+      if (getLiveAgentBySessionId(session.id)?.agentToken === agentToken) {
+        await revokeLiveAgent(session.id);
+      }
+      return {
+        ok: false, agent: effectiveAgentName, sessionId: session.id,
+        mode: "new", supervised, error: "request_failed",
+        reason: "Failed to save team state before opening the agent",
+      };
+    }
+
+    const tabId = await openRegisteredTab(
+      () => {
+        deps.cacheSession(session);
+        return openTab(params.spaceId, sessionCwd, session.id);
+      },
+      session.id,
+      agentToken,
+      "new",
+    );
+
+    if (typeof tabId !== "number") {
+      if (previous) state.agents[effectiveAgentName] = previous;
+      else delete state.agents[effectiveAgentName];
+      await writeTeamState(params.projectPath, state);
+      return {
+        ok: false,
+        agent: effectiveAgentName,
+        sessionId: session.id,
+        mode: "new",
+        supervised,
+        error: "request_failed",
+        reason: "Harness tab opener failed to create a tab",
+      };
+    }
 
     if (isRemote && params.task) {
       try {
@@ -892,16 +934,16 @@ export async function openAgent(
       }
     }
 
-    // 4. I1: Send task to unsupervised agents at the end; if send fails, degrade to awaiting_owner with composerSeed
-    if (!supervised) {
+    const registration = getLiveAgentBySessionId(session.id);
+    const current = () => registration?.agentToken === agentToken &&
+      getLiveAgentBySessionId(session.id) === registration;
+    const initialTurn = async () => {
+      if (!current()) return false;
       let sendSucceeded = false;
       try {
         if (typeof deps.sendSessionMessage === "function") {
           sendSucceeded = await deps.sendSessionMessage(session.id, promptSeed);
         } else {
-          const { sendHarnessSessionMessage } = await import(
-            "@/modules/harness/lib/harnessControlBridge"
-          );
           await sendHarnessSessionMessage(session.id, promptSeed);
           sendSucceeded = true;
         }
@@ -909,16 +951,20 @@ export async function openAgent(
         sendSucceeded = false;
       }
 
-      if (!sendSucceeded) {
+      if (sendSucceeded) return current();
+      if (!current()) return false;
+      await runProjectExclusive(params.projectPath, async () => {
+        const latest = await readTeamState(params.projectPath);
+        const agent = latest.agents[effectiveAgentName];
+        if (!current() || agent?.sessionId !== session.id || agent.status !== "working" ||
+            agent.currentTaskStartedAt !== now || agent.lastVerdict) return;
         session.composerSeed = promptSeed;
         deps.cacheSession(session);
-        state.agents[effectiveAgentName] = {
-          ...state.agents[effectiveAgentName],
-          status: "awaiting_owner",
-        };
-        await writeTeamState(params.projectPath, state);
-      }
-    }
+        agent.status = "awaiting_owner";
+        await writeTeamState(params.projectPath, latest);
+      });
+      return false;
+    };
 
     return {
       ok: true,
@@ -928,14 +974,21 @@ export async function openAgent(
       mode: "new",
       supervised,
       ...(effortResolution.warning ? { warning: effortResolution.warning } : {}),
+      initialTurn: supervised ? undefined : initialTurn,
     };
   });
+
+  // The adapter may need another project operation to finish its turn.
+  if (initialTurn && !(await initialTurn())) return result;
 
   // S1: Deliver any pending messages queued for this agent once session is active
   if (result.ok && (!result.supervised || result.mode === "resume")) {
     try {
       const { deliverPendingMessages } = await import("./teamBus");
-      await deliverPendingMessages(params.projectPath, result.agent);
+      await deliverPendingMessages(params.projectPath, result.agent, {
+        sessionId: result.sessionId,
+        mode: result.mode,
+      });
     } catch {
       // Non-blocking
     }

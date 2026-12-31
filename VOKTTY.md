@@ -519,6 +519,8 @@ Project-local runtime tracking conforms to `urn:voktty:team-state:1`:
 - Records agent operational status (`unopened`, `working`, `idle`, `waiting_approval`, `awaiting_owner`, `quota_paused`, `error`, `host_unconfigured`), active task descriptions, last verdicts, recorded errors, and associated Git worktree paths for isolated copies.
 - Concurrency invariant: disk writes are protected by project-exclusive serialization (`runProjectExclusive`). Workspace state files are untrusted for security decisions and never confer execution or host authority.
 
+The shared team launcher serializes admission per project, including capacity checks, registration, initial state and tab creation. It releases the project lock before waiting for an automatic agent's initial submission. A failed submission can restore the composer only for the same live registration and still-working task. Failed new-tab creation revokes the new registration and restores the previous agent state. Launch cleanup never releases a worktree reservation.
+
 #### Control plane RPC protocol (`agent.*`)
 
 The control plane connects orchestrator agents and the bundled CLI (`voktty agent *`) to team management:
