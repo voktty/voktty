@@ -31,7 +31,8 @@ of scanned document text. Private mailbox and session data are outside this sear
 
 Save the brief digest within the current session. Delta compares the observed memory and Git
 summary, including porcelain status, and returns a fresh selection when changed. It cannot
-detect every edit within an already dirty source file. Start with a new brief after compaction
+detect every edit within an already dirty source file. With an unchanged digest, use the
+returned cursor to request the next page explicitly. Start with a new brief after compaction
 or provider changes. A single line such as `Active plan: .voktty/plans/task.md` in CONTEXT.md
 adds a project packet pointer. It does not authorize file access.
 

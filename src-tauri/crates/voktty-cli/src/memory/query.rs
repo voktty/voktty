@@ -401,10 +401,9 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     if let Some(since) = o.since {
         let changed = result["digest"] != since;
         result["changed"] = json!(changed);
-        if !changed {
+        if !changed && o.cursor.is_none() {
             result["items"] = json!([]);
             result["latestHandoff"] = Value::Null;
-            result["cursor"] = Value::Null;
             result["related"] = Value::Null;
         }
     }
