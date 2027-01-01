@@ -385,6 +385,20 @@ Check preservation after manual moves.
 
 ### Checking a schema upgrade in a disposable checkout
 
+On Linux, build two trusted CLI binaries with kit 1.5.0 and a newer kit.
+Run the check from the repository root.
+
+```sh
+python3 -B scripts/memory/check_upgrade.py --baseline "$BASELINE_CLI" --candidate "$CANDIDATE_CLI"
+```
+
+The script creates a temporary repository, gives the CLI only Git on PATH,
+compares the published bytes with the reviewed plan and checks the lock
+against the installed files. It restores the four reviewed targets from the
+fixture snapshot and checks the original tree and Git status. A synthetic
+version bump exercises this procedure before the next release. Repeat with
+the release candidate to check its actual template changes.
+
 Install the baseline kit with `memory init --activation pending --rules-mode project-owned`.
 Add a local role under `.voktty/team/roles/`, project rules in `.voktty/PROJECT.md`
 and an indexed waiting plan. Commit the fixture. Save the original lock and
