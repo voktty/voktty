@@ -5,6 +5,7 @@ import { createProxyFetch } from "@/modules/ai/lib/proxyFetch";
 import { getAllKeys, getCustomEndpointKey } from "@/modules/ai/lib/keyring";
 import {
   getProvider,
+  isCompatModelId,
   MODEL_CONTEXT_LIMITS,
   MODELS,
   parseCompatModelId,
@@ -34,8 +35,9 @@ const localProxyFetch = createProxyFetch({ allowPrivateNetwork: true });
 
 const activeControllers = new Map<string, AbortController>();
 type ApiTarget = Pick<SendTurnInput, "cwd" | "model" | "providerAccountId">;
-type SessionSettings = ApiTarget & Pick<SendTurnInput, "runtimeMode" | "onEvent">;
-const historyBySession = new Map<string, ApiTarget & { messages: ModelMessage[] }>();
+type SessionSettings = Pick<SendTurnInput, "runtimeMode" | "onEvent">;
+const sessionTargets = new Map<string, ApiTarget>();
+const historyBySession = new Map<string, ModelMessage[]>();
 const sessionSettings = new Map<string, SessionSettings>();
 const pendingApprovals = new Map<string, Map<number, (allowed: boolean) => void>>();
 let apiToolsModule: typeof import("./apiTools") | undefined;
@@ -55,6 +57,39 @@ export function boundedApiHistory(messages: ModelMessage[]): ModelMessage[] {
     while (start < index) total -= sizes[start++];
   }
   return messages.slice(start);
+}
+
+function endpointModel(modelId: string, endpoints: readonly CustomEndpoint[]) {
+  const parsed = modelId.startsWith("api:")
+    ? parseCompatModelId(`compat-${modelId.slice(4)}`)
+    : parseCompatModelId(modelId);
+  const ep = endpoints.find((entry) => entry.id === parsed.endpointId);
+  return { ep, activeModel: (parsed.subModelId || ep?.modelId || modelId).trim() };
+}
+
+function routeChanged(model: string, before: LocalConfig, after: LocalConfig): boolean {
+  if (model.startsWith(API_PROVIDER_MODEL_PREFIX)) {
+    switch (model.split(":").slice(2).join(":")) {
+      case "lmstudio-local":
+        return before.lmstudioBaseURL !== after.lmstudioBaseURL || before.lmstudioModelId !== after.lmstudioModelId;
+      case "mlx-local":
+        return before.mlxBaseURL !== after.mlxBaseURL || before.mlxModelId !== after.mlxModelId;
+      case "ollama-local":
+        return before.ollamaBaseURL !== after.ollamaBaseURL || before.ollamaModelId !== after.ollamaModelId;
+      case "openai-compatible-custom":
+        return before.openaiCompatibleBaseURL !== after.openaiCompatibleBaseURL ||
+          before.openaiCompatibleModelId !== after.openaiCompatibleModelId;
+      case "openrouter-custom":
+        return before.openrouterModelId !== after.openrouterModelId;
+      default:
+        return false;
+    }
+  }
+  const previous = endpointModel(model, before.customEndpoints ?? []);
+  const current = endpointModel(model, after.customEndpoints ?? []);
+  return previous.ep?.baseURL !== current.ep?.baseURL ||
+    previous.ep?.protocol !== current.ep?.protocol ||
+    previous.activeModel !== current.activeModel;
 }
 
 async function resolveApiModel(
@@ -83,22 +118,7 @@ async function resolveApiModel(
     return buildConfiguredLanguageModel(chatModelId, keys, local);
   }
 
-  let endpointId = "";
-  let subModelId = "";
-
-  if (modelId.startsWith("api:")) {
-    const raw = modelId.slice(4);
-    const colonIndex = raw.indexOf(":");
-    endpointId = colonIndex === -1 ? raw : raw.slice(0, colonIndex);
-    subModelId = colonIndex === -1 ? "" : raw.slice(colonIndex + 1);
-  } else if (modelId.startsWith("compat-")) {
-    const parsed = parseCompatModelId(modelId);
-    endpointId = parsed.endpointId;
-    subModelId = parsed.subModelId ?? "";
-  }
-
-  const ep = endpoints.find((e) => e.id === endpointId);
-  const activeModel = (subModelId || ep?.modelId || modelId).trim();
+  const { ep, activeModel } = endpointModel(modelId, endpoints);
 
   if (ep) {
     const key = (await getCustomEndpointKey(ep.id)) ?? "";
@@ -126,6 +146,8 @@ async function resolveApiModel(
   }
 
   if (requireConfigured) throw new Error("KIT_MEMORY_MODEL_UNSUPPORTED");
+  if (modelId.startsWith("api:") || isCompatModelId(modelId))
+    throw new Error("The selected API endpoint is not configured.");
   // Fallback to generic OpenAI compatible if no endpoint matched
   const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
   return createOpenAICompatible({
@@ -144,6 +166,16 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
   // Cancel previous running turn on the same session if any
   activeControllers.get(input.sessionId)?.abort();
 
+  const previous = sessionTargets.get(input.sessionId);
+  if (previous && !sameTarget(previous, input)) {
+    historyBySession.delete(input.sessionId);
+    void apiToolsModule?.forgetApiTools(input.sessionId).catch(() => {});
+  }
+  sessionTargets.set(input.sessionId, {
+    cwd: input.cwd,
+    model: input.model,
+    providerAccountId: input.providerAccountId,
+  });
   const controller = new AbortController();
   activeControllers.set(input.sessionId, controller);
   sessionSettings.delete(input.sessionId);
@@ -165,9 +197,8 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
       input.onEvent({ type: "session.ended", code: 0 });
       return;
     }
-    const previous = historyBySession.get(input.sessionId);
     const history: ModelMessage[] = [
-      ...(previous && sameTarget(previous, input) ? previous.messages : []),
+      ...(historyBySession.get(input.sessionId) ?? []),
       { role: "user", content: input.text },
     ];
 
@@ -228,9 +259,6 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
       }
       check();
       sessionSettings.set(input.sessionId, {
-        cwd: input.cwd,
-        model: input.model,
-        providerAccountId: input.providerAccountId,
         runtimeMode: input.runtimeMode,
         onEvent: input.onEvent,
       });
@@ -278,12 +306,7 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
     }
 
     if (response.length && activeControllers.get(input.sessionId) === controller) {
-      historyBySession.set(input.sessionId, {
-        cwd: input.cwd,
-        model: input.model,
-        providerAccountId: input.providerAccountId,
-        messages: boundedApiHistory([...history, ...response]),
-      });
+      historyBySession.set(input.sessionId, boundedApiHistory([...history, ...response]));
     }
 
     input.onEvent({ type: "message.completed" });
@@ -315,7 +338,8 @@ export async function cancelApiTurn(sessionId: string): Promise<void> {
 
 export async function steerApiTurn(input: SteerTurnInput): Promise<void> {
   const settings = sessionSettings.get(input.sessionId);
-  if (!settings || !sameTarget(settings, input)) {
+  const target = sessionTargets.get(input.sessionId);
+  if (!settings || !target || !sameTarget(target, input)) {
     throw new HarnessSteerRejectedError("Start a new API turn for this session and target.");
   }
   return sendApiTurn({
@@ -335,13 +359,15 @@ export function respondApiApproval(
 
 export async function stopApiSession(sessionId: string): Promise<void> {
   sessionSettings.delete(sessionId);
-  await cancelApiTurn(sessionId);
+  if (!historyBySession.has(sessionId)) sessionTargets.delete(sessionId);
+  void cancelApiTurn(sessionId);
   await apiToolsModule?.forgetApiTools(sessionId);
 }
 
 export async function forgetApiSession(sessionId: string): Promise<void> {
-  await stopApiSession(sessionId);
+  sessionTargets.delete(sessionId);
   historyBySession.delete(sessionId);
+  await stopApiSession(sessionId);
 }
 
 export function bindApiSession(
@@ -480,11 +506,15 @@ export function ensureApiRegistered(): void {
       state.lmstudioModelId !== previous.lmstudioModelId ||
       state.mlxModelId !== previous.mlxModelId ||
       state.ollamaModelId !== previous.ollamaModelId ||
-      state.openaiCompatibleBaseURL !== previous.openaiCompatibleBaseURL ||
       state.openaiCompatibleModelId !== previous.openaiCompatibleModelId ||
       state.openrouterModelId !== previous.openrouterModelId
-    )
+    ) {
+      for (const [sessionId, target] of sessionTargets) {
+        if (routeChanged(target.model, previous, state))
+          void forgetApiSession(sessionId).catch(() => {});
+      }
       changed();
+    }
   });
   void refreshApiCatalog();
 }
