@@ -250,7 +250,18 @@ Example assignment
 }
 ```
 
-Save the assignment output for the recipient. Only the reservation and slots are persisted.
+For the recipient, copy only `result.workOrder` from the JSON response.
+It combines the task and agent, role, limits, deliverables, verification,
+budget, paths, resources, slots, scope and ownership source. The preview
+has `reserved: false`. Use the confirmation response to check that the
+reservation was made. Neither the work order nor a copy of it grants
+permission to transfer a reservation.
+
+The CLI omits the session owner and review digest from the work order.
+Review the supplied text for private information before sharing it.
+If the compact JSON object exceeds 3 KiB, `workOrder` is null and the
+original assignment remains available in the private response. No field
+is truncated. Only the reservation and slots are persisted.
 The standalone command accepts exactly the fields shown above. Without an agent
 token, preview and confirmation report `ownerSource: "declared"`. These labels
 provide no authenticated identity or authority to transfer a reservation.

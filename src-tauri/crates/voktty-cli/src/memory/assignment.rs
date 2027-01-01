@@ -37,6 +37,25 @@ fn validate_locks(root: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
+fn with_work_order(mut result: Value) -> Value {
+    let input = &result["assignment"];
+    let reservation = &input["reservation"];
+    let order = json!({
+        "task":reservation["task"], "agent":reservation["agent"], "role":input["role"],
+        "limits":input["limits"], "deliverables":input["deliverables"],
+        "budget":input["budget"], "verification":input["verification"],
+        "paths":reservation["paths"], "resources":reservation["resources"],
+        "slots":result["slots"], "reserved":result["reserved"],
+        "scope":result["scope"], "ownerSource":result["ownerSource"]
+    });
+    result["workOrder"] = if order.to_string().len() <= 3 * 1024 {
+        order
+    } else {
+        Value::Null
+    };
+    result
+}
+
 fn registered_assignment(
     root: &Path,
     bytes: &[u8],
@@ -82,7 +101,7 @@ pub(super) fn assignment(
     let assignment =
         Assignment::parse(&bytes, config, AssignmentIdentity::Declared).map_err(usage_error)?;
     if std::env::var_os("VOKTTY_AGENT_TOKEN").is_some() {
-        return registered_assignment(root, &bytes, review);
+        return registered_assignment(root, &bytes, review).map(with_work_order);
     }
     validate_locks(root)?;
     let name = format!(
@@ -130,12 +149,12 @@ pub(super) fn assignment(
         )
         .map_err(map_error)?;
     }
-    Ok(json!({
+    Ok(with_work_order(json!({
         "scope":"worktree", "ownerSource":"declared", "branch":branch,
         "review":digest, "reserved":review.is_some(), "assignment":request,
         "lock":name, "slots":candidate.resource_slots,
         "activeReservations":existing.len(), "resources":policies
-    }))
+    })))
 }
 
 struct ReservationAccess<'a>(&'a Path);
@@ -293,4 +312,43 @@ pub(super) fn summary(
         view["resources"][index]["oldestClaimAgeSeconds"] = json!(age);
     }
     (evidence, view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_order_excludes_session_and_review_and_never_truncates_limits() {
+        let mut result = json!({
+            "ownerSource":"registered", "scope":"worktree", "reserved":false,
+            "slots":{"build":1}, "review":"private-review",
+            "assignment":{
+                "reservation":{"task":"T-42","agent":"dev","owner":"private-session",
+                    "paths":["src"],"resources":["build"]},
+                "role":"developer","limits":"src only","deliverables":"patch",
+                "verification":"unit tests","budget":"1h"
+            }
+        });
+        let preview = with_work_order(result.clone());
+        let order = &preview["workOrder"];
+        assert_eq!(
+            order,
+            &json!({
+                "task":"T-42","agent":"dev","role":"developer","limits":"src only",
+                "deliverables":"patch","verification":"unit tests","budget":"1h",
+                "paths":["src"],"resources":["build"],"slots":{"build":1},
+                "scope":"worktree","ownerSource":"registered","reserved":false
+            })
+        );
+        result["reserved"] = json!(true);
+        assert_eq!(
+            with_work_order(result.clone())["workOrder"]["reserved"],
+            true
+        );
+        result["assignment"]["limits"] = json!("漢".repeat(1024));
+        let large = with_work_order(result.clone());
+        assert_eq!(large["assignment"], result["assignment"]);
+        assert_eq!(large.get("workOrder"), Some(&Value::Null));
+    }
 }
