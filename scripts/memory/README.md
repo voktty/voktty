@@ -360,6 +360,12 @@ development server first. Use a separate network namespace on shared hosts.
 xvfb-run -a dbus-run-session -- node scripts/memory/check-desktop-observation.mjs
 ```
 
+The runner cuts the final line from a T-53 publication and checks that
+the CLI omits its verdict. It also refreshes Browse with a temporary
+oversized plan, then restores the complete catalog. Both the truncated
+publication and a unique handoff in the partial catalog require manual
+selection and must display exactly the observed text.
+
 The runner publishes conflicting handoffs for T-4 and a newer blocked
 handoff for T-42 using CLI preview and confirmation. Browse must leave the
 tie unselected, open each candidate on demand and switch tasks without

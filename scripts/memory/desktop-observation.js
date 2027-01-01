@@ -31,13 +31,45 @@ async function waitForPanel(step, find, timeout = 9000) {
 async function checkHandoff(panel) {
   stage = "handoff";
   const evidence = await (await fetch("/evidence")).json();
-  const input = panel.querySelector("input[type=search]");
+  const input = () => panel.querySelector("input[type=search]");
   const search = (task) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
-      input, task,
+      input(), task,
     );
-    flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+    flushSync(() => input().dispatchEvent(new Event("input", { bubbles: true })));
   };
+  function choose(candidate) {
+    search(candidate.task);
+    if (panel.querySelector('pre, fieldset button[aria-pressed="true"]'))
+      throw new Error("Automatically selected an incomplete handoff");
+    const option = [...panel.querySelectorAll("fieldset button")].find(
+      (button) => button.textContent === candidate.path,
+    );
+    flushSync(() => option.click());
+    if (panel.querySelector("pre")?.textContent !== candidate.text)
+      throw new Error("Manual selection lost the observed document");
+  }
+  stage = "truncated";
+  choose(evidence.cut);
+  async function refreshCatalog(mode) {
+    stage = mode;
+    const response = await fetch("/" + mode, { method: "POST" });
+    if (!response.ok) throw new Error("Cannot change temporary catalog");
+    const previous = input();
+    const refresh = [...panel.querySelectorAll("button")].find(
+      (button) => button.textContent === t("common.refresh"),
+    );
+    refresh.click();
+    await waitForPanel(mode, () => !previous.isConnected && input());
+    if (panel.textContent.includes(t("projectMemory.incomplete")) !== (mode === "partial"))
+      throw new Error("Incorrect snapshot coverage");
+  }
+  await refreshCatalog("partial");
+  try {
+    choose({ task: evidence.task, path: evidence.path, text: evidence.published });
+  } finally {
+    await refreshCatalog("restore");
+  }
   stage = "tie";
   search(evidence.tiedTask);
   if (panel.querySelector('pre, fieldset button[aria-pressed="true"]'))
@@ -70,7 +102,7 @@ async function checkHandoff(panel) {
   if (link?.textContent !== evidence.reference) throw new Error("Wrong reference");
   link.click();
   await waitForPanel("reference", () =>
-    !input.value &&
+    !input().value &&
     panel.querySelector('fieldset button[aria-pressed="true"]')?.textContent === evidence.reference &&
     panel.querySelector("pre")?.textContent === evidence.text,
   );

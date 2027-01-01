@@ -98,7 +98,17 @@ async function prepareHandoff() {
   const fields = ["state", "tested", "skipped", "risks", "next", "revision"];
   for (const field of fields) assert.equal(latest[field], verdict[field]);
   assert.equal(latest.integration, "unverified");
+  const cutTask = "T-53";
+  const cut = await publish({ ...verdict, task: cutTask, deliveredAt: "2026-01-01-1158" });
+  const cutPath = join(project, cut.path);
+  const original = await readFile(cutPath, "utf8");
+  const truncated = original.replace(/- integratedAt: unknown\n$/, "");
+  assert.notEqual(truncated, original);
+  await writeFile(cutPath, truncated);
+  assert.equal((await run("brief", cutTask)).latestHandoff ?? null, null);
   return {
+    cut: { task: cutTask, path: cut.path, text: truncated },
+    published: await readFile(join(project, latest.path), "utf8"),
     tiedTask: tied.task,
     choices: [
       { path: blocked.path, state: "blocked" },
@@ -135,6 +145,17 @@ const server = createServer((req, res) => {
   }
   if (req.method === "POST" && req.headers.origin === origin && registration) {
     const current = registration;
+    if (req.url === "/partial" || req.url === "/restore") {
+      const path = join(project, ".voktty/plans/oversized-fixture.md");
+      const change = req.url === "/partial"
+        ? writeFile(path, "x".repeat(262145), { flag: "wx" })
+        : rm(path);
+      void change.then(() => res.end(), (error) => {
+        current.reject(error);
+        res.writeHead(500).end();
+      });
+      return;
+    }
     if (sshFixture && /^\/elapsed\/\d{1,6}$/.test(req.url)) {
       console.log(expectedId ? "Document timeout" : "Channel loss", req.url.slice(9), "ms");
       return res.end();
