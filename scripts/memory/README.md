@@ -23,6 +23,13 @@ query with `--cursor` to continue. A truncated excerpt may require a larger budg
 Budgets range from 1,024 to 24,576 bytes. Check `matches`, `omitted`, `ambiguous` and each
 item's `truncated` field. Zero matches refers only to the searched documents.
 
+For a complete text view, use `query --file <path>` without search terms or
+`--section`. Keep paging until `cursor` is null, including when `omitted` is
+zero. A continuation has the same line range and a `byteOffset` measured in
+UTF-8 bytes from the start of that group. Append it directly to the preceding
+text. Join distinct groups with a newline. This view normalizes line endings
+and omits the final line terminator.
+
 The reader scans Markdown project and context files, plans, architecture, domains, handoffs
 and the continuity changelog. Hidden files, README and template stubs are excluded. External
 plans require an exact match between `--plans-dir` and the kit configuration. Archive search

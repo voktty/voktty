@@ -101,19 +101,29 @@ pub fn select_memory(
         hash.update(Sha256::digest(text));
     }
     let digest = hex::encode(hash.finalize());
-    let skip = match cursor {
-        None => 0,
-        Some(c) => c
-            .split_once(':')
-            .filter(|(d, _)| *d == digest)
-            .and_then(|(_, n)| n.parse::<usize>().ok())
-            .ok_or("stale or invalid cursor")?,
+    let file = section.is_none() && docs.len() == 1 && docs.contains_key(query);
+    let (skip, offset) = match cursor {
+        None => (0, 0),
+        Some(c) => {
+            let position = c
+                .strip_prefix(&digest)
+                .and_then(|s| s.strip_prefix(':'))
+                .ok_or("stale or invalid cursor")?;
+            let (index, bytes) = position.split_once(':').unwrap_or((position, "0"));
+            let parse = |s: &str| s.parse::<usize>().map_err(|_| "invalid cursor");
+            (parse(index)?, parse(bytes)?)
+        }
     };
+    if offset > 0 && !file {
+        return Err("invalid cursor");
+    }
     let section = section.map(fold);
     let mut hits = vec![];
     let mut total = 0usize;
     let mut remaining = budget - 480;
     let mut full = false;
+    let mut continuation = None;
+    let mut invalid_offset = offset > 0;
     for (path, text) in docs {
         let lines: Vec<_> = text.lines().collect();
         let file_hash = hex::encode(Sha256::digest(text));
@@ -138,6 +148,16 @@ pub fn select_memory(
             }
             let mut item = json!({"path":path,"line":start+1,"endLine":end,"digest":file_hash});
             let body = lines[start..end].join("\n");
+            let from = if total - 1 == skip { offset } else { 0 };
+            if from > 0 {
+                if from >= body.len() || !body.is_char_boundary(from) {
+                    full = true;
+                    return;
+                }
+                invalid_offset = false;
+                item["byteOffset"] = json!(from);
+            }
+            let body = &body[from..];
             let mut n = body.len().min(remaining);
             while !body.is_char_boundary(n) {
                 n -= 1;
@@ -147,6 +167,13 @@ pub fn select_memory(
                 item["truncated"] = json!(n < body.len());
                 let size = item.to_string().len() + 1;
                 if size <= remaining && (n >= 32 || n == body.len() || hits.is_empty()) {
+                    if file && n < body.len() {
+                        full = true;
+                        if n == 0 {
+                            return;
+                        }
+                        continuation = Some(format!("{digest}:{}:{}", total - 1, from + n));
+                    }
                     remaining -= size;
                     hits.push(item);
                     break;
@@ -155,7 +182,7 @@ pub fn select_memory(
                     full = true;
                     break;
                 }
-                n = n.saturating_sub((size - remaining).max(1));
+                n = n.saturating_sub((size - remaining).max(1)).max(n / 2);
                 while !body.is_char_boundary(n) {
                     n -= 1;
                 }
@@ -185,14 +212,14 @@ pub fn select_memory(
             }
         }
     }
-    let next = skip + hits.len();
-    if skip > total || (next < total && hits.is_empty()) {
+    let next = skip.saturating_add(hits.len());
+    if invalid_offset || skip > total || (next < total && hits.is_empty()) {
         return Err("invalid cursor or budget too small for source");
     }
     Ok(
         json!({"schema":1,"digest":digest,"matches":total,"omitted":total-next,
         "ambiguous":section.is_some() && total>1,
-        "cursor":(next<total).then(||format!("{digest}:{next}")),"items":hits}),
+        "cursor":continuation.or_else(||(next<total).then(||format!("{digest}:{next}"))),"items":hits}),
     )
 }
 
@@ -222,6 +249,35 @@ mod tests {
             run("T-12", Some("H3"))["items"][0]["text"],
             "## H3\n### Déjà\nαβ"
         );
+    }
+    #[test]
+    fn file_pages_resume_inside_a_truncated_group() {
+        let body = format!("{}\nsecond\nthird\nfourth", "漢\"".repeat(900));
+        let docs = BTreeMap::from([("a.md".into(), body.clone())]);
+        let page =
+            |cursor: Option<&str>| select_memory(&docs, "scope", "a.md", None, cursor, 1024, 2);
+        let mut result = page(None).unwrap();
+        let digest = result["digest"].as_str().unwrap();
+        for suffix in ["0:1", "0:99999", "2:1"] {
+            assert!(page(Some(&format!("{digest}:{suffix}"))).is_err());
+        }
+        let mut text = String::new();
+        for _ in 0..50 {
+            assert!(result.to_string().len() <= 1024);
+            for item in result["items"].as_array().unwrap() {
+                if let Some(offset) = item["byteOffset"].as_u64() {
+                    assert_eq!(offset as usize, text.len());
+                } else if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(item["text"].as_str().unwrap());
+            }
+            let Some(cursor) = result["cursor"].as_str() else {
+                break;
+            };
+            result = page(Some(cursor)).unwrap();
+        }
+        assert_eq!(text, body);
     }
     #[test]
     fn bounds_and_binds_pages() {
