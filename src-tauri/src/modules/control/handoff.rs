@@ -11,6 +11,9 @@ use voktty_control_protocol::{CallerContext, HandoffAction, HandoffReceipt, Hand
 #[path = "observation.rs"]
 pub(super) mod observation;
 
+#[path = "delegation.rs"]
+pub(crate) mod delegation;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "assignment.rs"]
 pub(super) mod assignment;
@@ -42,6 +45,7 @@ pub(super) struct Registry {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     transfers: HashMap<String, assignment::Transfer>,
     offers: HashMap<String, Offer>,
+    splits: HashMap<String, delegation::Split>,
 }
 
 impl Registry {
@@ -101,6 +105,7 @@ impl Registry {
 
     pub(super) fn revoke(&mut self, session: &str) {
         self.sessions.remove(session);
+        self.splits.remove(session);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.reviews.remove(session);

@@ -7073,6 +7073,10 @@ export const es: TranslationSchema = {
   },
   teams: {
     reviewSplit: {
+      accept: "Aceptar este reparto para revisión",
+      revoke: "Retirar aceptación",
+      accepted: "Reparto aceptado para revisión. La ejecución sigue desactivada.",
+      reviewOnly: "La aceptación dura hasta dos minutos y no autoriza ningún lanzamiento.",
       title: "Reparto propuesto",
       note: "Propuesta del asistente. Responsables, modelos y reservas sin verificar. Coste desconocido. Solo revisión.",
       slots: "Plazas libres del equipo",

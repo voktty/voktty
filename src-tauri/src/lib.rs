@@ -554,6 +554,7 @@ pub fn run() {
             control::control_frontend_ready,
             control::control_respond,
             control::control_register_agent_token,
+            control::handoff::delegation::control_review_split,
             control::control_revoke_agent_token,
             aliases::aliases_get_config_path,
             aliases::aliases_get_state,

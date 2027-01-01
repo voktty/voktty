@@ -6,6 +6,7 @@ import {
   subscribeTeamRegistry,
 } from "@/modules/teams/lib/agentRegistry";
 import { MAX_TEAM_AGENTS } from "@/modules/teams/lib/agentLauncher";
+import SplitAcceptance from "./SplitAcceptance";
 import {
   parseReview,
   rejectedScope,
@@ -52,6 +53,8 @@ export default function DelegationReview({
       key={id}
       id={id}
       initial={draft}
+      sessionId={session.id}
+      project={session.cwd}
       identity={reviewIdentity(session, checkout, registry)}
       scope={rejectedScope(session.cwd, draft)}
       live={live}
@@ -62,12 +65,16 @@ export default function DelegationReview({
 function Review({
   id,
   initial,
+  sessionId,
+  project,
   identity,
   scope,
   live,
 }: {
   id: string;
   initial: ReviewDraft;
+  sessionId: string;
+  project: string;
   identity: string;
   scope: string;
   live: string[];
@@ -156,6 +163,13 @@ function Review({
       <p>
         {t("teams.reviewSplit.alternative")} · {draft.solo}
       </p>
+      {edit === null && assessment.action === "propose" && (
+        <SplitAcceptance
+          sessionId={sessionId}
+          project={project}
+          scope={JSON.stringify([id, identity, draft])}
+        />
+      )}
       {edit !== null && (
         <label className="block">
           {t("teams.reviewSplit.edit")}

@@ -21,7 +21,7 @@ use voktty_control_protocol::{
 
 use crate::modules::{fs, workspace};
 
-mod handoff;
+pub(crate) mod handoff;
 pub(crate) use handoff::observation::TeamHistory;
 
 const CONTROL_EVENT: &str = "voktty:control-request";

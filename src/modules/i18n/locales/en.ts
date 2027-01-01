@@ -6936,6 +6936,10 @@ export const en = {
   },
   teams: {
     reviewSplit: {
+      accept: "Accept this split for review",
+      revoke: "Withdraw acceptance",
+      accepted: "Split accepted for review. Execution remains disabled.",
+      reviewOnly: "Acceptance lasts up to two minutes and does not authorize any launches.",
       title: "Proposed split",
       note: "Reported by the assistant. Owners, models and reservations are unverified. Cost unknown. Review only.",
       slots: "Free team slots",
