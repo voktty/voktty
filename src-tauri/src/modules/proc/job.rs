@@ -25,6 +25,11 @@ unsafe impl Sync for ProcessJob {}
 impl ProcessJob {
     #[cfg(test)]
     pub(crate) fn active_processes(&self) -> io::Result<u32> {
+        self.process_counts().map(|(_, active)| active)
+    }
+
+    #[cfg(test)]
+    fn process_counts(&self) -> io::Result<(u32, u32)> {
         use windows_sys::Win32::System::JobObjects::{
             JobObjectBasicAccountingInformation, QueryInformationJobObject,
             JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
@@ -48,10 +53,10 @@ impl ProcessJob {
         if written != size {
             return Err(io::Error::other("Incomplete job accounting information"));
         }
-        Ok(info.ActiveProcesses)
+        Ok((info.TotalProcesses, info.ActiveProcesses))
     }
 
-    pub fn create_for(pid: u32) -> io::Result<Self> {
+    fn create() -> io::Result<Self> {
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() || job == INVALID_HANDLE_VALUE {
@@ -72,22 +77,26 @@ impl ProcessJob {
                 return Err(e);
             }
 
+            Ok(Self { handle: job })
+        }
+    }
+
+    pub fn create_for(pid: u32) -> io::Result<Self> {
+        let job = Self::create()?;
+        unsafe {
             let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, FALSE, pid);
             if process.is_null() {
-                let e = io::Error::last_os_error();
-                CloseHandle(job);
-                return Err(e);
+                return Err(io::Error::last_os_error());
             }
 
-            let assign = AssignProcessToJobObject(job, process);
+            let assign = AssignProcessToJobObject(job.handle, process);
+            let error = (assign == 0).then(io::Error::last_os_error);
             CloseHandle(process);
-            if assign == 0 {
-                let e = io::Error::last_os_error();
-                CloseHandle(job);
-                return Err(e);
+            if let Some(error) = error {
+                return Err(error);
             }
 
-            Ok(Self { handle: job })
+            Ok(job)
         }
     }
 }
@@ -99,6 +108,10 @@ impl Drop for ProcessJob {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "job_creation_tests.rs"]
+mod creation_tests;
 
 #[cfg(test)]
 mod tests {
