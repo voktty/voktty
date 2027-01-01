@@ -170,6 +170,10 @@ fn publishes_once_after_review() {
         .iter()
         .any(|f| f["path"] == ".voktty/mailbox/private.md"));
     let brief = cli(dir.path(), &["brief", "T-42"]);
+    assert_eq!(
+        brief["result"]["latestHandoff"]["reference"],
+        ".voktty/plans/task.md"
+    );
     let digest = brief["result"]["latestHandoff"]["digest"].as_str().unwrap();
     let verify = || cli(dir.path(), &["brief", "T-42", "--handoff", digest]);
     assert_eq!(verify()["ok"], false);
@@ -178,6 +182,7 @@ fn publishes_once_after_review() {
     fs::write(&tied, &original).unwrap();
     let ambiguous = cli(dir.path(), &["brief", "T-42"]);
     assert_eq!(ambiguous["result"]["latestHandoff"]["ambiguous"], true);
+    assert!(ambiguous["result"]["latestHandoff"]["reference"].is_null());
     assert_eq!(verify()["ok"], false);
     let truncated = original.split("- branch: ").next().unwrap();
     for damaged in [
@@ -189,6 +194,42 @@ fn publishes_once_after_review() {
         assert!(run(&["--accept-review", hash]).is_null());
         assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
     }
+}
+
+#[test]
+fn handoff_reference_requires_a_single_observed_target_and_spare_budget() {
+    let dir = fixture();
+    let root = dir.path();
+    let path = ".voktty/continuity/handoffs/2026-10-12-1230-dev.md";
+    fs::create_dir_all(root.join(".voktty/continuity/handoffs")).unwrap();
+    let write = |target: &str| {
+        let body = format!(
+            "# Handoff v1 · T-45 · H2\n- task: T-45\n- state: blocked\n- references: {target}\n"
+        );
+        fs::write(root.join(path), body).unwrap();
+    };
+    for target in [
+        path,
+        "../private.md",
+        ".voktty/mailbox/private.md",
+        ".voktty/PROJECT.md\n- references: .voktty/CONTEXT.md",
+        ".voktty/PROJECT.md\n- task: T-46",
+    ] {
+        write(target);
+        let brief = cli(root, &["brief", "T-45"]);
+        let latest = &brief["result"]["latestHandoff"];
+        assert_eq!(latest["state"], "blocked");
+        assert!(latest.get("reference").is_none());
+    }
+    let target = format!(".voktty/plans/{}.md", "a".repeat(160));
+    fs::write(root.join(&target), "Evidence").unwrap();
+    write(&target);
+    let brief = cli(root, &["brief", "T-45"]);
+    assert_eq!(brief["result"]["latestHandoff"]["reference"], target);
+    let budget = (brief.to_string().len() - 1).to_string();
+    let small = cli(root, &["brief", "T-45", "--budget", &budget]);
+    assert_eq!(small["result"]["latestHandoff"]["state"], "blocked");
+    assert!(small["result"]["latestHandoff"].get("reference").is_none());
 }
 
 #[test]

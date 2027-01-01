@@ -57,6 +57,44 @@ const env = {
 
 let registration;
 let expectedId;
+let evidence;
+
+async function prepareHandoff() {
+  const input = await readFile(join(import.meta.dirname, "blocked-verdict.json"), "utf8");
+  const verdict = JSON.parse(input);
+  const run = async (...args) => {
+    const pending = execute(cli, ["memory", ...args, "--json"], {
+      cwd: project, env, timeout: 12000,
+    });
+    if (args[0] === "finish") pending.child.stdin.end(input);
+    return JSON.parse((await pending).stdout).result;
+  };
+  const before = await run("brief", verdict.task);
+  const preview = await run("finish", "--preview");
+  const saved = await run("finish", "--accept-review", preview.review);
+  const { latestHandoff: latest, digest } = await run("brief", verdict.task);
+  const changed = await run("delta", verdict.task, "--since", before.digest);
+  assert.equal(changed.changed, true);
+  assert.deepEqual(changed.latestHandoff, latest);
+  const unchanged = await run("delta", verdict.task, "--since", digest);
+  assert.equal(unchanged.changed, false);
+  assert.equal(unchanged.latestHandoff, null);
+  assert.equal(latest.path, saved.path);
+  assert.equal(latest.ambiguous, false);
+  assert.equal(latest.reference, ".voktty/PROJECT.md");
+  const fields = ["state", "tested", "skipped", "risks", "next", "revision"];
+  for (const field of fields) assert.equal(latest[field], verdict[field]);
+  assert.equal(latest.integration, "unverified");
+  return {
+    task: verdict.task,
+    milestone: verdict.milestone,
+    path: latest.path,
+    fields: [...fields, "integration"].map((key) => "- " + key + ": " + latest[key]),
+    reference: latest.reference,
+    text: await readFile(join(project, latest.reference), "utf8"),
+  };
+}
+
 const server = createServer((req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (req.headers.host !== "127.0.0.1:5173") return res.writeHead(403).end();
@@ -68,6 +106,7 @@ const server = createServer((req, res) => {
       );
     }
     if (req.url === "/project") return res.end(project);
+    if (req.url === "/evidence") return res.end(JSON.stringify(evidence));
     if (req.url === "/ssh")
       return res.end(sshFixture ? "yes" : "");
     if (req.url === "/prior") return res.end(expectedId ?? "");
@@ -217,6 +256,7 @@ try {
   await mkdir(project);
   await mkdir(state, { mode: 0o700, recursive: true });
   await execute(cli, ["memory", "init"], { cwd: project, env, timeout: 12000 });
+  evidence = await prepareHandoff();
   server.listen(5173, "127.0.0.1");
   await once(server, "listening");
   await check(await check());

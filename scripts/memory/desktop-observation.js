@@ -28,7 +28,35 @@ async function waitForPanel(step, find, timeout = 9000) {
   throw new Error("Missing panel state");
 }
 
-async function checkRemotePanel(target, snapshot, afterRead) {
+async function checkHandoff(panel) {
+  stage = "handoff";
+  const evidence = await (await fetch("/evidence")).json();
+  const input = panel.querySelector("input[type=search]");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+    input, evidence.task,
+  );
+  flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+  const selected = panel.querySelector('fieldset button[aria-pressed="true"]');
+  const summary = [...panel.querySelectorAll("details")].find(
+    (item) => item.querySelector("summary")?.textContent ===
+      "Handoff v1 · " + evidence.task + " · " + evidence.milestone,
+  );
+  const fields = summary?.querySelector("p")?.textContent.split("\n");
+  if (selected?.textContent !== evidence.path ||
+      !evidence.fields.every((field) => fields?.includes(field)))
+    throw new Error("Handoff differs from CLI brief");
+  stage = "reference";
+  const link = summary.querySelector("button");
+  if (link?.textContent !== evidence.reference) throw new Error("Wrong reference");
+  link.click();
+  await waitForPanel("reference", () =>
+    !input.value &&
+    panel.querySelector('fieldset button[aria-pressed="true"]')?.textContent === evidence.reference &&
+    panel.querySelector("pre")?.textContent === evidence.text,
+  );
+}
+
+async function checkMemoryPanel(target, snapshot, afterRead) {
   const host = document.body.appendChild(document.createElement("div"));
   const view = createRoot(host);
   const dialog = () => document.querySelector('[role="dialog"]');
@@ -49,14 +77,15 @@ async function checkRemotePanel(target, snapshot, afterRead) {
     const panel = await waitForPanel("catalog", () =>
       dialog()?.querySelector("fieldset button") && dialog(),
     );
-    if (
+    await checkHandoff(panel);
+    if (snapshot && (
       !panel.textContent.includes(t("projectMemory.history.localOnly")) ||
       panel.textContent.includes(t("projectMemory.recordHandoff"))
-    ) throw new Error("Incorrect SSH actions");
-    const documents = snapshot.files.filter(
+    )) throw new Error("Incorrect SSH actions");
+    const documents = snapshot?.files.filter(
       (file) => file.fact.kind === "file" && file.fact.text,
-    );
-    if (documents.length < 2) throw new Error("Incomplete fixture");
+    ) ?? [];
+    if (snapshot && documents.length < 2) throw new Error("Incomplete fixture");
     for (const file of documents.slice(0, 2)) {
       stage = "document";
       const option = [...panel.querySelectorAll("fieldset button")].find(
@@ -178,8 +207,8 @@ async function checkRemote(path) {
       throw new Error("Missing kit");
     stage = "history";
     await expectCancelled(client.history(selection, path, null));
-    await checkRemotePanel(target, snapshot);
-    await checkRemotePanel(
+    await checkMemoryPanel(target, snapshot);
+    await checkMemoryPanel(
       {
         ...target,
         path: remotePath("voktty-ssh-" + connection.id, path),
@@ -204,7 +233,7 @@ async function checkRemote(path) {
   }
   if (remoteSessions.snapshot().some((entry) => entry.key.profileId === connection.id))
     throw new Error("SSH session reopened");
-  await checkRemotePanel(target, snapshot, (panel) => checkReadFault(panel, target));
+  await checkMemoryPanel(target, snapshot, (panel) => checkReadFault(panel, target));
   stage = "registration";
 }
 
@@ -301,6 +330,9 @@ function Bridge() {
 
 async function register() {
   const projectPath = await (await fetch("/project")).text();
+  await checkMemoryPanel({
+    path: projectPath, environment: { kind: "local" }, source: "terminal:local",
+  });
   if ((await (await fetch("/ssh")).text()) === "yes") await checkRemote(projectPath);
   for (const name of ["worker", "reader"]) {
     const agentToken = generateAgentToken();

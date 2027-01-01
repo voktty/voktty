@@ -647,8 +647,15 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         };
         result["handoffReceipt"] = exchange_handoff(params)?;
     }
-    if result.to_string().len() + 24 > o.budget {
+    let response_bytes = result.to_string().len() + 24;
+    if response_bytes > o.budget {
         return Err(usage_error("increase output budget"));
+    }
+    if let Some(path) = handoff_reference(&result["latestHandoff"], &docs) {
+        let field = json!({"reference":path});
+        if field.to_string().len() <= o.budget - response_bytes {
+            result["latestHandoff"]["reference"] = json!(path);
+        }
     }
     if as_json {
         println!("{}", json!({"ok":true,"result":result}));
@@ -702,6 +709,30 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn handoff_reference<'a>(
+    latest: &Value,
+    docs: &'a std::collections::BTreeMap<String, String>,
+) -> Option<&'a str> {
+    let source = latest["path"].as_str()?;
+    let body = docs.get(source)?;
+    if latest["ambiguous"] != false || !body.starts_with("# Handoff v1 ") {
+        return None;
+    }
+    let mut references = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("- references: "));
+    let path = references.next()?;
+    (references.next().is_none()
+        && path != source
+        && docs.contains_key(path)
+        && body
+            .lines()
+            .filter(|line| line.starts_with("- task: "))
+            .count()
+            == 1)
+        .then_some(path)
 }
 
 fn team_request(method: &str, params: Value) -> Result<Value, CliError> {

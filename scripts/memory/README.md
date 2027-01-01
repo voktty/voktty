@@ -36,6 +36,13 @@ returned cursor to request the next page explicitly. Start with a new brief afte
 or provider changes. A single line such as `Active plan: .voktty/plans/task.md` in CONTEXT.md
 adds a project packet pointer. It does not authorize file access.
 
+When a brief or changed delta includes `latestHandoff.reference`, pass that path to
+`memory query --file` with the same scope options. The CLI only returns a complete
+path to another observed document when the handoff and reference are unambiguous
+and space remains. An absent field can mean the target was outside the query
+scope or the budget was too small. Browse can open a reference only if its own
+snapshot contains the file.
+
 For a successor working in the same checkout, save `latestHandoff.digest` from the
 reviewed brief. Run `voktty memory brief T-42 --handoff <digest> --json` to check the
 exact document against the observed HEAD. A newer or changed handoff, a tie at the
@@ -344,6 +351,13 @@ development server first. Use a separate network namespace on shared hosts.
 xvfb-run -a dbus-run-session -- node scripts/memory/check-desktop-observation.mjs
 ```
 
+The runner publishes a synthetic blocked handoff using the CLI preview and
+confirmation flow. It compares a changed delta with the brief and checks that
+an unchanged delta omits the handoff. On each launch Browse searches for the
+task, compares its selected handoff, status, tests, risks and next step with
+the CLI result and opens the referenced project document. The SSH check above
+also performs this comparison for a host path and a Harness remote URI.
+
 The check serves a temporary test view from memory on the Desktop development
 origin. The view mounts the React control bridge, registers two synthetic local
 sessions and signals compaction. The fixture passes its disposable reader token
@@ -358,7 +372,7 @@ The runner stops Desktop with an outstanding batch, starts a second process
 with the same temporary profile, and checks history pagination, rejection of
 the old batch, acknowledgement and an empty subsequent poll. It removes the
 temporary project and profile on exit. This exercises the graphical runtime
-without opening a provider session or testing the full Memory panel.
+without opening a provider session.
 
 ## Reproducing measurements
 
