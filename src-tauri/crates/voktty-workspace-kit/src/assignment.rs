@@ -109,6 +109,38 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn both_assignment_modes_require_every_brief_field() {
+        let config = json!({"policies":{"resources":[]}});
+        let input = json!({
+            "role":"dev", "limits":"src", "deliverables":"patch", "budget":"1h", "verification":"unit",
+            "reservation":{"agent":"dev","task":"T-42","owner":"session","paths":["src"],
+                "resources":[],"updatedAt":"2026-11-01T13:20:00Z"}
+        });
+        let check = |request: &Value, valid| {
+            let bytes = serde_json::to_vec(request).unwrap();
+            for identity in [
+                AssignmentIdentity::Declared,
+                AssignmentIdentity::Registered {
+                    agent: "dev",
+                    owner: "session",
+                },
+            ] {
+                assert_eq!(Assignment::parse(&bytes, &config, identity).is_ok(), valid);
+            }
+        };
+        check(&input, true);
+        for field in ["role", "limits", "deliverables", "budget", "verification"] {
+            let mut request = input.clone();
+            request.as_object_mut().unwrap().remove(field);
+            check(&request, false);
+            for invalid in [Value::Null, json!(42), json!(" \t\n")] {
+                request[field] = invalid;
+                check(&request, false);
+            }
+        }
+    }
+
+    #[test]
     fn registered_assignment_requires_both_identity_fields() {
         let input = json!({
             "role":"dev", "limits":"src", "deliverables":"patch", "budget":"1h", "verification":"unit",

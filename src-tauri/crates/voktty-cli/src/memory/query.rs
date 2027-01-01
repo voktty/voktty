@@ -546,8 +546,11 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             }
         }
     }
+    let mut block_report = None;
     if o.mode != "query" {
-        let latest = latest_handoffs(&docs, &o.terms, o.handoff.is_some())?;
+        let selection = latest_handoffs(&docs, &o.terms, o.handoff.is_some())?;
+        block_report = observed_at.map(|now| selection.block_report(now));
+        let latest = selection.records;
         if latest.len() > 1 {
             if o.handoff.is_some() {
                 return Err(usage_error("stale or ambiguous handoff"));
@@ -685,6 +688,12 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             result["latestHandoff"]["reference"] = json!(path);
         }
     }
+    if let Some(report) = block_report {
+        let field = json!({"blockReport":report});
+        if result.to_string().len() + field.to_string().len() + 24 <= o.budget {
+            result["worktree"]["coordination"]["blockReport"] = report;
+        }
+    }
     if as_json {
         println!("{}", json!({"ok":true,"result":result}));
     } else {
@@ -755,16 +764,56 @@ fn has_publication_tail(path: &str, body: &str) -> bool {
         || body.ends_with("\n- integratedAt: unknown\r\n")
 }
 
+#[derive(Default)]
+struct HandoffSelection<'a> {
+    records: Vec<(&'a str, &'a str)>,
+    conflicting_task: bool,
+}
+
+impl HandoffSelection<'_> {
+    fn block_report(&self, now: std::time::SystemTime) -> Value {
+        let [(path, body)] = self.records.as_slice() else {
+            return Value::Null;
+        };
+        if self.conflicting_task
+            || !body.starts_with("# Handoff v1 ")
+            || !has_publication_tail(path, body)
+        {
+            return Value::Null;
+        }
+        let mut states = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("- state: "));
+        let blocked = match (states.next(), states.next()) {
+            (Some("blocked"), None) => true,
+            (Some("partial" | "delivered"), None) => false,
+            _ => return Value::Null,
+        };
+        let Some(ms) = path
+            .strip_prefix(".voktty/continuity/handoffs/")
+            .and_then(voktty_workspace_kit::handoff_created_at_ms)
+        else {
+            return Value::Null;
+        };
+        let age = now
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| elapsed.checked_sub(Duration::from_millis(ms)))
+            .map(|elapsed| elapsed.as_secs());
+        json!({"source":path,"reportedBlocked":blocked,"ageSeconds":age})
+    }
+}
+
 fn latest_handoffs<'a>(
     docs: &'a std::collections::BTreeMap<String, String>,
     task: &str,
     verifying: bool,
-) -> Result<Vec<(&'a str, &'a str)>, CliError> {
+) -> Result<HandoffSelection<'a>, CliError> {
     let numbered = task
         .strip_prefix("T-")
         .or_else(|| task.strip_prefix("t-"))
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
-    let mut latest = Vec::new();
+    let mut latest = HandoffSelection::default();
     let mut minute = None;
     for (path, body) in docs.iter().rev() {
         let Some(time) = path
@@ -786,8 +835,11 @@ fn latest_handoffs<'a>(
         let matches = |id: &str| id == task || (numbered && id.eq_ignore_ascii_case(task));
         if let Some(second) = tasks.next() {
             // A malformed newer record must not revive an older receipt.
-            if verifying && (matches(first) || matches(second) || tasks.any(matches)) {
-                return Err(usage_error("stale or ambiguous handoff"));
+            if matches(first) || matches(second) || tasks.any(matches) {
+                if verifying {
+                    return Err(usage_error("stale or ambiguous handoff"));
+                }
+                latest.conflicting_task = true;
             }
             continue;
         }
@@ -796,7 +848,7 @@ fn latest_handoffs<'a>(
                 return Err(usage_error("stale or ambiguous handoff"));
             }
             minute = Some(time);
-            latest.push((path.as_str(), body.as_str()));
+            latest.records.push((path.as_str(), body.as_str()));
         }
     }
     Ok(latest)

@@ -88,6 +88,13 @@ These ages do not establish when a conflict began or when a reservation expires.
 An empty group or any future or unparseable contributing timestamp gives a
 null age. A later observation may show larger ages with `changed: false`.
 
+Check `worktree.coordination.blockReport` for the latest handoff's `source`,
+`reportedBlocked` and `ageSeconds`. The age starts at the UTC minute in the
+filename. A false value means the author reported partial or delivered work.
+Check the tracking board for other outstanding decisions. A null report means
+the evidence is missing or inconclusive. The field can be absent when the
+response budget is tight. Increase `--budget` or lower `--limit` to retry.
+
 To check your own pending messages from one sender, run
 `voktty memory brief T-42 --coordination --messages-from worker --json`.
 Use the same options with `delta`. The current Desktop registration determines
