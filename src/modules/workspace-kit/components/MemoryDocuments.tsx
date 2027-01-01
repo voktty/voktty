@@ -35,11 +35,14 @@ export function MemoryDocuments({
   const snapshot = state.status === "documentsReady" ? state.snapshot : null;
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+  const identifier = /^[tq]-\d+$/.test(needle)
+    ? new RegExp(`(?:^|[^\\p{L}\\p{N}-])${needle}(?![\\p{L}\\p{N}-])`, "iu")
+    : null;
+  const contains = (text: string) =>
+    identifier ? identifier.test(text) : text.toLowerCase().includes(needle);
   const files = (snapshot?.files ?? []).filter(
     ({ path, fact }) =>
-      !needle ||
-      path.toLowerCase().includes(needle) ||
-      (fact.kind === "file" && fact.text.toLowerCase().includes(needle)),
+      !needle || contains(path) || (fact.kind === "file" && contains(fact.text)),
   );
   const task = /^t-\d+$/.test(needle) ? needle : undefined;
   const latest = latestHandoffs(files, task);
@@ -61,9 +64,7 @@ export function MemoryDocuments({
   });
   const lines = content.split("\n");
   const matches = needle
-    ? lines.flatMap((line, index) =>
-        line.toLowerCase().includes(needle) ? [index] : [],
-      )
+    ? lines.flatMap((line, index) => (contains(line) ? [index] : []))
     : [];
   const loading = state.status === "documentsLoading";
   return (

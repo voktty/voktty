@@ -509,8 +509,12 @@ it("requires a choice for tied handoffs and leaves unobserved links inert", asyn
 
 it("selects only the requested task across parallel handoffs and keeps other hits browsable", async () => {
   const snapshot = completeReply();
+  snapshot.files.push({
+    path: ".voktty/plans/T-420.md",
+    fact: { kind: "file", text: "T-420\nαT-4\nT-4-extra\nQ-70" },
+  });
   for (const [minute, task, extra] of [
-    ["1200", "T-4", ""],
+    ["1200", "T-4", "T-420 unrelated\nQ-7: pending\nQ-70 unrelated"],
     ["1210", "T-42", "- next: see T-4 and T-7"],
     ["1220", "T-4", "- task: T-7"],
   ]) {
@@ -531,6 +535,8 @@ it("selects only the requested task across parallel handoffs and keeps other hit
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await search("T-4");
+  expect(container.textContent).not.toContain("T-420.md");
+  expect(container.textContent).toContain("common.search (2)");
   expect(container.querySelector("summary")?.textContent).toContain("T-4 · H3");
   expect(container.querySelector("details")?.textContent).toContain("agent: dev_api-2");
   expect(container.querySelector("details")?.textContent).toContain("revision: unknown");
@@ -539,6 +545,10 @@ it("selects only the requested task across parallel handoffs and keeps other hit
   expect(container.querySelector("pre")).toBeNull();
   await click(".voktty/continuity/handoffs/2026-10-12-1210-dev_api-2.md");
   expect(container.querySelector("pre")?.textContent).toContain("T-42");
+  await search("q-7");
+  expect(container.textContent).not.toContain("T-420.md");
+  expect(container.textContent).toContain("common.search (1)");
+  expect(container.textContent).toContain("6 · Q-7: pending");
   expect(invoke).toHaveBeenCalledTimes(4);
 });
 
