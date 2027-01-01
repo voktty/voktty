@@ -1,18 +1,18 @@
-import { expect, it, vi } from "vitest";
-import {
-  mkdtempSync,
-  writeFileSync,
-  rmSync,
-  mkdirSync,
-  symlinkSync,
-} from "node:fs";
-import { readFileSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { HostChildBackend } from "./child-backend";
 import { REMOTE_PROVIDERS } from "@/modules/connections/model/protocol";
+import { expect, it, vi } from "vitest";
+import { HostChildBackend } from "./child-backend";
 
 it("resolves every provider and runs only allowed provider commands", async () => {
   const directory = mkdtempSync(join(tmpdir(), "voktty-catalog-test-"));
@@ -333,7 +333,9 @@ setInterval(() => {}, 1000);
         args: [],
         cwd: directory,
       });
-      await vi.waitFor(() => expect(descendant).toBeTruthy());
+      await vi.waitFor(() => expect(descendant).toBeTruthy(), {
+        timeout: 5_000,
+      });
       await backend.kill("tree");
       await vi.waitFor(
         () => expect(() => process.kill(descendant!, 0)).toThrow(),
@@ -384,8 +386,10 @@ setInterval(() => {}, 1000);
   });
   let tree: { provider: number; descendant: number } | undefined;
   try {
-    await vi.waitFor(() => expect(existsSync(treeFile)).toBe(true));
-    tree = JSON.parse(readFileSync(treeFile, "utf8"));
+    // The guard and provider both start Node before the PID record is complete.
+    tree = await vi.waitFor(() => JSON.parse(readFileSync(treeFile, "utf8")), {
+      timeout: 5_000,
+    });
     guard.stdio[3]?.destroy();
     await vi.waitFor(
       () => {
@@ -415,4 +419,4 @@ setInterval(() => {}, 1000);
       retryDelay: 100,
     });
   }
-}, 10_000);
+}, 25_000);
