@@ -45,32 +45,17 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
         cmd
     };
     assert!(cli().arg("init").output().unwrap().status.success());
-    let run = |reader: &str, revision: Option<&str>, batch: Option<&str>, history: bool| {
+    let observe = |reader: &str, revision: Option<&str>, mut cmd: Command| {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let mut cmd = cli();
-        cmd.args([
-            if batch.is_some() { "ack" } else { "events" },
-            "one",
-            &flag,
-            target,
-            "--json",
-            "--state-dir",
-        ])
-        .arg(state.path())
-        .env(
-            "VOKTTY_CONTROL_ADDR",
-            listener.local_addr().unwrap().to_string(),
-        )
-        .env("VOKTTY_CONTROL_TOKEN", "a".repeat(64))
-        .env("VOKTTY_AGENT_TOKEN", "b".repeat(32))
-        .env("VOKTTY_SESSION_ID", "session");
-        if let Some(value) = batch {
-            cmd.args(["--batch", value]);
-        }
-        if history {
-            cmd.arg("--history");
-        }
+        cmd.args([&flag, target, "--json"])
+            .env(
+                "VOKTTY_CONTROL_ADDR",
+                listener.local_addr().unwrap().to_string(),
+            )
+            .env("VOKTTY_CONTROL_TOKEN", "a".repeat(64))
+            .env("VOKTTY_AGENT_TOKEN", "b".repeat(32))
+            .env("VOKTTY_SESSION_ID", "session");
         let child = std::thread::spawn(move || cmd.output().unwrap());
         let start = Instant::now();
         let mut socket = loop {
@@ -91,8 +76,7 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
         assert_eq!(request["params"]["memoryObservation"], true);
         assert_eq!(request["params"]["until"], condition);
         assert_eq!(request["caller"]["session_id"], "session");
-        let mut result =
-            json!({"ok":true,"reader":reader,"agent":target,"matched":revision.is_some()});
+        let mut result = json!({"ok":true,"reader":reader,"agent":target,"matched":revision.is_some(),"text":"private-body"});
         if let Some(value) = revision {
             result[field] = json!(value);
             if kind == "approval" {
@@ -107,6 +91,9 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
         )
         .unwrap();
         let output = child.join().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(!stdout.contains("private-body"));
+        assert!(!revision.is_some_and(|id| stdout.contains(id)));
         output
             .status
             .success()
@@ -114,6 +101,61 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
     };
     let first = Some("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
     let next = Some("aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff");
+    if kind == "messages" {
+        let brief = || {
+            let mut cmd = cli();
+            cmd.args(["brief", "T-1", "--coordination"]);
+            cmd
+        };
+        let offline = brief()
+            .env_remove("VOKTTY_AGENT_TOKEN")
+            .args([&flag, target, "--json"])
+            .output()
+            .unwrap();
+        assert!(offline.status.success());
+        let unknown: Value = serde_json::from_slice(&offline.stdout).unwrap();
+        let inbox = "/worktree/coordination/mailbox";
+        assert_eq!(
+            unknown["result"].pointer(inbox).unwrap(),
+            &json!({"source":"agent.wait","from":target,"pending":null})
+        );
+        let live = observe("lead", first, brief()).unwrap();
+        assert_eq!(live.pointer(inbox).unwrap()["pending"], true);
+        let delta = |revision| {
+            let mut cmd = cli();
+            cmd.args([
+                "delta",
+                "T-1",
+                "--coordination",
+                "--since",
+                live["digest"].as_str().unwrap(),
+            ]);
+            observe("lead", revision, cmd).unwrap()
+        };
+        assert_eq!(delta(first)["changed"], false);
+        assert_eq!(delta(next)["changed"], true);
+        assert_eq!(delta(None).pointer(inbox).unwrap()["pending"], false);
+        assert_eq!(
+            delta(Some("invalid")).pointer(inbox),
+            unknown["result"].pointer(inbox)
+        );
+    }
+    let run = |reader: &str, revision: Option<&str>, batch: Option<&str>, history: bool| {
+        let mut cmd = cli();
+        cmd.args([
+            if batch.is_some() { "ack" } else { "events" },
+            "one",
+            "--state-dir",
+        ])
+        .arg(state.path());
+        if let Some(value) = batch {
+            cmd.args(["--batch", value]);
+        }
+        if history {
+            cmd.arg("--history");
+        }
+        observe(reader, revision, cmd)
+    };
     let page = run("lead", first, None, false).unwrap();
     let batch = Some(page["batch"].as_str().unwrap());
     assert!(page["validThrough"].is_u64());

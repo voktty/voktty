@@ -39,14 +39,13 @@ impl Signal {
     }
 }
 
-fn team_page(
-    signal: Signal,
-    root: &Path,
-    parent: &Path,
-    agent: &str,
-    options: &Options,
-    control: &DiscoveryControl,
-) -> Result<Value, CliError> {
+struct Observation {
+    kind: &'static str,
+    reader: String,
+    revision: Option<String>,
+}
+
+fn observe_team(signal: Signal, root: &Path, agent: &str) -> Result<Observation, CliError> {
     let (kind, condition, field) = match signal {
         Signal::Approval => ("approval", "waiting_approval", "approvalRevision"),
         Signal::Verdict => ("verdict", "verdict", "verdictRevision"),
@@ -79,12 +78,40 @@ fn team_page(
         }
         _ => return Err(invalid()),
     };
+    Ok(Observation {
+        kind,
+        reader: reader.into(),
+        revision: revision.cloned(),
+    })
+}
+
+pub(super) fn mailbox(root: &Path, sender: &str) -> (Value, Value) {
+    let observation = observe_team(Signal::Messages, root, sender).ok();
+    let pending = observation.as_ref().map(|o| o.revision.is_some());
+    let identity = observation.map(|o| hash(json!([o.reader, o.revision])));
+    let view = json!({"source":"agent.wait","from":sender,"pending":pending});
+    (json!([view, identity]), view)
+}
+
+fn team_page(
+    signal: Signal,
+    root: &Path,
+    parent: &Path,
+    agent: &str,
+    options: &Options,
+    control: &DiscoveryControl,
+) -> Result<Value, CliError> {
+    let Observation {
+        kind,
+        reader,
+        revision,
+    } = observe_team(signal, root, agent)?;
     let phase = control.read_control().map_err(map_error)?;
     let scope = LocalMemoryStore::team_event_scope(
         kind,
         root,
         options.plans.as_deref(),
-        reader,
+        &reader,
         agent,
         &options.terms,
     );

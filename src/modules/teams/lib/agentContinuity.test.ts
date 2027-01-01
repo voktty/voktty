@@ -171,6 +171,25 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
     snapshot("2026-11-01T10:01:00Z");
     const worker = register(session.id, "worker", project);
     let reader = register("reader", "author", project);
+    const inbox = async (pending: boolean | null) => {
+      const { stdout } = await execute(resolve(cli), [
+        "memory", "brief", "T-42", "--coordination", "--messages-from", "worker", "--json",
+      ], {
+        cwd: project,
+        timeout: 10000,
+        env: {
+          ...env,
+          VOKTTY_CONTROL_ADDR: `127.0.0.1:${address.port}`,
+          VOKTTY_CONTROL_TOKEN: token,
+          VOKTTY_AGENT_TOKEN: reader.agent_token,
+          VOKTTY_SESSION_ID: reader.session_id,
+        },
+      });
+      expect(stdout).not.toContain("private result");
+      expect(JSON.parse(stdout).result.worktree.coordination.mailbox).toEqual({
+        source: "agent.wait", from: "worker", pending,
+      });
+    };
     const poll = async (batch?: string, history = false, cursor?: string) => {
       const { stdout } = await execute(resolve(cli), [
         "memory", batch ? "ack" : "events", "reviewer",
@@ -247,6 +266,7 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
     if (kind === "verdict" || kind === "messages") {
       const timestamp = "2024-01-01T00:00:00Z";
       snapshot(timestamp, timestamp);
+      if (kind === "messages") await inbox(false);
       expect((await poll()).items).toEqual([]);
       files.set("bus.json", JSON.stringify({ version: 1, messages: [{
         from: "author", to: "worker", kind: "task", id: "job", hop: 0, delivered: true, timestamp,
@@ -257,6 +277,7 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
       }, worker);
       vi.clearAllMocks();
       const published = await poll();
+      if (kind === "messages") await inbox(true);
       expect(published.items).toMatchObject([{ kind, source: "worker" }]);
       expect(JSON.stringify(published)).not.toContain("private result");
       expect(await poll()).toEqual(published);
@@ -265,12 +286,14 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
       const renewed = await poll();
       expect(renewed.items).not.toEqual(published.items);
       expect((await poll(renewed.batch)).acknowledged).toBe(true);
+      if (kind === "messages") await inbox(true);
       expect((await poll()).items).toEqual([]);
       const history = await poll(undefined, true);
       expect(history.retained).toBe(2);
       expect(history.items.map(({ id }: { id: string }) => id)).toEqual([renewed.items[0].id]);
       expect(history.cursor).toBeTruthy();
       clearLiveAgentRegistry();
+      if (kind === "messages") await inbox(null);
       await expect(poll(undefined, true, history.cursor)).rejects.toThrow();
       register(session.id, "worker", project);
       reader = register("reader", "author", project);

@@ -81,6 +81,16 @@ These ages do not establish when a conflict began or when a reservation expires.
 An empty group or any future or unparseable contributing timestamp gives a
 null age. A later observation may show larger ages with `changed: false`.
 
+To check your own pending messages from one sender, run
+`voktty memory brief T-42 --coordination --messages-from worker --json`.
+Use the same options with `delta`. The current Desktop registration determines
+the recipient even when `--agent` selects another agent's assignment.
+`worktree.coordination.mailbox.pending` is true for a verified pending publication,
+false when none matches, and null without a valid observation. This covers the
+live sender's tracked publications only. It never reads message bodies into the
+CLI, records an event or marks a message delivered. Acknowledging an event batch
+leaves the message pending.
+
 ### Confirming a handoff between local team sessions
 
 Both agents must be registered with the same running Desktop instance and the same

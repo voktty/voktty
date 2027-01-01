@@ -227,6 +227,7 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("Resume: voktty memory brief (<task> | --agent <name>) [--section <milestone>] or memory delta <task> --since <digest>");
             println!("Verify: voktty memory brief <task> --handoff <latestHandoff.digest>");
             println!("Reservations: add --coordination to brief or delta for worktree observations");
+            println!("Inbox: add --coordination --messages-from <agent> to brief or delta for pending messages to the live reader (null if unknown)");
             println!("Local team: add --offer-to <session>, --offer-from <session>, --accept-offer <id> or --inspect-offer <id>");
             println!("Check: voktty memory check [--project <directory>] [--before <ref>] [--json]\nChecks current memory files and protected rules against a git commit baseline (default HEAD)\nwithout opening global memory storage or changing files. Exits nonzero on memory loss or\ninvalid --before refs; protected rule changes (AGENTS.md, kit bases) are reported as warnings.\n");
             println!("Recovery: voktty memory recover [--project <directory>]\n                              --preview | --accept-review <sha256> [--json]\nReviews and completes interrupted initialization from the project's record.\nPreserves project content and original rules; refuses live or unknown operations.\nDoes not open global memory storage, change permissions or start an agent.\nNo force or automatic acceptance; review the complete plan before applying it.\n");

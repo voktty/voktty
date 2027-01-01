@@ -33,6 +33,7 @@ pub(crate) struct Options {
     exchange: Option<HandoffAction>,
     transfer: Option<ReservationAction>,
     coordination: bool,
+    mailbox_sender: Option<String>,
     history: bool,
     limit: usize,
     budget: usize,
@@ -109,6 +110,17 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         return Err(usage_error("--agent requires brief or delta"));
     }
     let state = values.remove("--state-dir").map(PathBuf::from);
+    let mailbox_sender = if coordination {
+        values.remove("--messages-from")
+    } else {
+        None
+    };
+    if mailbox_sender
+        .as_deref()
+        .is_some_and(|s| !events::agent_name(s))
+    {
+        return Err(usage_error("invalid message sender"));
+    }
     let mut team_event = None;
     for (flag, signal) in [
         ("--approval-of", events::Signal::Approval),
@@ -286,6 +298,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         exchange,
         transfer,
         coordination,
+        mailbox_sender,
         history,
         budget,
         limit,
@@ -488,8 +501,13 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             "authority":"evidence only","assignment":assignment
         });
         let coordination = observed_at.map(|now| {
-            let (evidence, view) =
+            let (mut evidence, mut view) =
                 assignment::summary(reservations.as_deref(), &o.terms, &config, now.into());
+            if let Some(sender) = &o.mailbox_sender {
+                let (identity, mailbox) = events::mailbox(root, sender);
+                evidence["mailbox"] = identity;
+                view["mailbox"] = mailbox;
+            }
             context["coordination"] = evidence;
             view
         });
