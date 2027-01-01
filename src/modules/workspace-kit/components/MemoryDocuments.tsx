@@ -10,7 +10,14 @@ import type { MemoryDocumentsState } from "@/modules/workspace-kit/lib/memoryPan
 import {
   MAX_DOCUMENT_BYTES,
   MAX_SNAPSHOT_TEXT_BYTES,
+  type MemoryDocument,
 } from "@/modules/workspace-kit/lib/nativeMemoryDocuments";
+
+function canSelectHandoff(file: MemoryDocument) {
+  if (file.fact.kind !== "file") return false;
+  const generated = /-[a-fA-F0-9]{64}\.md$/.test(file.path) || /^- id: /m.test(file.fact.text);
+  return !generated || /\n- integratedAt: unknown\r?\n$/.test(file.fact.text);
+}
 
 export function MemoryDocuments({
   state,
@@ -39,7 +46,9 @@ export function MemoryDocuments({
   const file =
     files.find((item) => item.path === selected) ??
     (latest.length || task
-      ? latest.length === 1 ? latest[0] : undefined
+      ? snapshot?.complete && latest.length === 1 && canSelectHandoff(latest[0])
+        ? latest[0]
+        : undefined
       : files.find((item) => item.fact.kind === "file"));
   const summary = file && snapshot ? handoffSummary(file, snapshot.files) : null;
   const reference = summary?.reference;
@@ -201,7 +210,7 @@ export function MemoryDocuments({
                       </p>
                     )}
                   </>
-                ) : latest.length > 1 || (task && files.length) ? (
+                ) : latest.length > 0 || (task && files.length) ? (
                   <p role="status">{t("common.browse")} ({latest.length || files.length})</p>
                 ) : (
                   <p role="status">{t("common.noResults")}</p>

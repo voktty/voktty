@@ -543,7 +543,10 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             tie["omitted"] = json!(latest.len() - paths.len());
             tie["candidates"] = json!(paths);
             result["latestHandoff"] = tie;
-        } else if let Some(&(path, body)) = latest.first() {
+        } else if let Some(&(path, body)) = latest
+            .first()
+            .filter(|(path, body)| has_publication_tail(path, body))
+        {
             let digest = hex::encode(Sha256::digest(json!([identity, path, body]).to_string()));
             let mut last = json!({"path":path,"digest":digest,"ambiguous":false});
             for key in [
@@ -714,6 +717,17 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn has_publication_tail(path: &str, body: &str) -> bool {
+    let generated = path
+        .strip_suffix(".md")
+        .and_then(|name| name.rsplit_once('-'))
+        .is_some_and(|(_, id)| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        || body.lines().any(|line| line.starts_with("- id: "));
+    !generated
+        || body.ends_with("\n- integratedAt: unknown\n")
+        || body.ends_with("\n- integratedAt: unknown\r\n")
 }
 
 fn latest_handoffs<'a>(

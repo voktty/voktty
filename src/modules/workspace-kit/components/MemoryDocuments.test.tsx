@@ -446,13 +446,37 @@ it("offers no browser for incomplete observations or unsupported environments", 
   ).toBe(false);
 });
 
-it("summarizes a handoff and opens only a reference in the same snapshot", async () => {
+function completeReply() {
   const snapshot = reply();
+  snapshot.complete = true;
+  snapshot.blockedCount = 0;
+  snapshot.files = snapshot.files.filter(({ fact }) => fact.kind !== "blocked");
+  return snapshot;
+}
+
+it.each(["partial catalog", "truncated publication"])(
+  "requires explicit selection for a %s even with one visible candidate",
+  async (reason) => {
+    const snapshot = reason === "partial catalog" ? reply() : completeReply();
+    const body = "# Handoff v1 · T-4 · H2\n\n- id: abc\n- task: T-4\n- state: delivered\n";
+    const content = reason === "partial catalog" ? `${body}- integratedAt: unknown\n` : body;
+    snapshot.files.push({ path: handoff.path, fact: { kind: "file", text: content } });
+    invoke.mockResolvedValueOnce(snapshot);
+    await click("common.browse");
+    expect(container.querySelector("pre")).toBeNull();
+    await click(handoff.path);
+    expect(container.querySelector("pre")?.textContent).toBe(content);
+    expect(invoke).toHaveBeenCalledTimes(4);
+  },
+);
+
+it("summarizes a handoff and opens only a reference in the same snapshot", async () => {
+  const snapshot = completeReply();
   snapshot.files.push({
-    path: ".voktty/continuity/handoffs/2026-10-12-1230-dev.md",
+    path: handoff.path,
     fact: {
       kind: "file",
-      text: "# Handoff v1 · T-42 · H3\r\n- state: blocked\r\n- next: <script>\r\n- references: .voktty/PROJECT.md",
+      text: "# Handoff v1 · T-42 · H3\r\n- state: blocked\r\n- next: <script>\r\n- references: .voktty/PROJECT.md\r\n- integratedAt: unknown\r\n",
     },
   });
   invoke.mockResolvedValueOnce(snapshot);
@@ -467,7 +491,7 @@ it("summarizes a handoff and opens only a reference in the same snapshot", async
 });
 
 it("requires a choice for tied handoffs and leaves unobserved links inert", async () => {
-  const snapshot = reply();
+  const snapshot = completeReply();
   for (const name of ["2026-10-12-1230-a", "2026-10-12-1230-b", "2026-13-40-9999-c"]) {
     snapshot.files.push({
       path: `.voktty/continuity/handoffs/${name}.md`,
@@ -484,7 +508,7 @@ it("requires a choice for tied handoffs and leaves unobserved links inert", asyn
 });
 
 it("selects only the requested task across parallel handoffs and keeps other hits browsable", async () => {
-  const snapshot = reply();
+  const snapshot = completeReply();
   for (const [minute, task, extra] of [
     ["1200", "T-4", ""],
     ["1210", "T-42", "- next: see T-4 and T-7"],
@@ -519,7 +543,7 @@ it("selects only the requested task across parallel handoffs and keeps other hit
 });
 
 it("shows the latest handoff and filters evidence without another native request", async () => {
-  const snapshot = reply();
+  const snapshot = completeReply();
   snapshot.files.push({
     path: ".voktty/continuity/handoffs/2026-10-12-1230-dev.md",
     fact: { kind: "file", text: "# T-42" },

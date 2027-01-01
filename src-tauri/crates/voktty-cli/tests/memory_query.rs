@@ -197,6 +197,27 @@ fn publishes_once_after_review() {
 }
 
 #[test]
+fn truncated_publication_does_not_restore_an_older_verdict() {
+    let dir = fixture();
+    let root = dir.path();
+    let folder = root.join(".voktty/continuity/handoffs");
+    fs::create_dir_all(&folder).unwrap();
+    let body = "# Handoff v1 · T-4 · H2\n- task: T-4\n- state: delivered\n";
+    fs::write(folder.join("2026-10-12-1150-old.md"), body).unwrap();
+    let before = cli(root, &["brief", "T-4"]);
+    let digest = before["result"]["digest"].as_str().unwrap();
+    let path = folder.join(format!("2026-10-12-1200-dev-{}.md", "a".repeat(64)));
+    fs::write(&path, body).unwrap();
+    assert!(cli(root, &["brief", "T-4"])["result"]["latestHandoff"].is_null());
+    let delta = cli(root, &["delta", "T-4", "--since", digest]);
+    assert_eq!(delta["result"]["changed"], true);
+    assert!(delta["result"]["latestHandoff"].is_null());
+    fs::write(path, format!("{body}- integratedAt: unknown\r\n")).unwrap();
+    let restored = cli(root, &["brief", "T-4"]);
+    assert_eq!(restored["result"]["latestHandoff"]["state"], "delivered");
+}
+
+#[test]
 fn tied_handoffs_require_selection_within_the_requested_task() {
     let dir = fixture();
     let root = dir.path();
