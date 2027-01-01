@@ -29,7 +29,7 @@ class AdmissionTests(unittest.TestCase):
         first = self.runtime()
         self.assertTrue(first.authorize(self.grant, 45))
         items = [{"id": "a" * 64, "kind": "handoff"}]
-        self.assertEqual(route(items, mode="wake", grant=self.grant,
+        self.assertEqual(route(items, mode="wake", grant=self.grant, observed_grant=self.grant,
                                runtime=first, now=12), "a" * 64)
         self.assertIsNone(first.idle_target())
         first.close()
@@ -42,6 +42,22 @@ class AdmissionTests(unittest.TestCase):
         self.assertTrue(second.submit_once(self.grant, "b" * 64))
         second.observe(self.target)
         self.assertFalse(second.submit_once(self.grant, "c" * 64))
+
+    def test_poll_cannot_cross_reconnection_with_identical_terms(self):
+        worker = self.runtime()
+        items = [{"id": "a" * 64, "kind": "handoff"}]
+        self.assertIsNone(worker.poll_once(lambda: self.fail("unexpected poll")))
+        self.assertEqual(worker.poll_once(lambda: items, mode="notice"), "a" * 64)
+        self.assertTrue(worker.authorize(self.grant, 10))
+
+        def reconnect():
+            worker.observe(None)
+            worker.observe(self.target)
+            self.assertTrue(worker.authorize(self.grant, 10))
+            return items
+
+        self.assertIsNone(worker.poll_once(reconnect, mode="wake"))
+        self.assertEqual(worker.poll_once(lambda: items, mode="wake"), "a" * 64)
 
     def test_failed_charge_rolls_back_event(self):
         worker = self.runtime()

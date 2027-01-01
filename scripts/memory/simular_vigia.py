@@ -135,20 +135,28 @@ def simulate(cli, root):
     try:
         runtime.observe(target)
         require(runtime.authorize(grant, 10), "grant rejected")
+        require(route(first["items"], mode="wake", now=now, grant=grant, runtime=runtime)
+                is None, "pre-authorization batch accepted")
+        for filename in sorted(expected)[:2]:
+            (folder / filename).write_text("# New revision after consent\n", encoding="utf-8")
+        fresh = page(consumers[0])
+        require(len(fresh["items"]) == 2, "expected two new revisions")
 
         def wake(item):
-            return route([item], mode="wake", now=now, grant=grant, runtime=runtime)
+            return runtime.poll_once(lambda: [item], mode="wake")
 
-        item = first["items"][1]
-        require(wake(item) == item["id"], "missing simulated action")
+        item, other_item = fresh["items"]
+        require(runtime.poll_once(lambda: page(consumers[0])["items"], mode="wake")
+                == item["id"], "missing simulated action")
         runtime.observe(target)
         for _ in range(100):
             require(wake(item) is None, "duplicate simulated action")
         now = 14
-        require(wake(first["items"][2]) is None, "clock rollback accepted")
+        require(wake(other_item) is None, "clock rollback accepted")
         now = 16
         runtime.observe(replace(target, session="two"))
-        require(wake(first["items"][2]) is None, "replacement session accepted")
+        require(wake(other_item) is None, "replacement session accepted")
+        require(page(consumers[0]) == fresh, "routing acknowledged the batch")
     finally:
         runtime.close()
 

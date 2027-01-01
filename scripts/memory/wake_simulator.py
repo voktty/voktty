@@ -3,10 +3,10 @@ import hashlib
 import json
 import re
 import sqlite3
-from dataclasses import astuple
-from threading import Lock
+from dataclasses import astuple, replace
+from threading import RLock
 
-from watch import Grant, Target
+from watch import Grant, Target, route
 
 
 def digest(value):
@@ -15,7 +15,7 @@ def digest(value):
 
 class SimulatedRuntime:
     def __init__(self, database, clock):
-        self._lock = Lock()
+        self._lock = RLock()
         self._clock = clock
         self._target = None
         self._session_target = None
@@ -102,10 +102,30 @@ class SimulatedRuntime:
                               (now, period, policy, now)).rowcount:
                 return False
             db.commit()
-            self._grant = grant
+            # Reauthorizing identical terms must retire outstanding polls.
+            self._grant = replace(grant)
             self._period = period
             self._cap = turn_cap
             return True
+
+    def poll_once(self, poll, *, mode="off"):
+        if mode == "off":
+            return None
+        if mode == "notice":
+            return route(poll(), mode=mode, now=self._clock())
+        if mode != "wake":
+            raise ValueError("invalid mode")
+        with self._lock:
+            observed = self._grant
+            if not observed or self.idle_target() != observed.target:
+                return None
+            generation = self._generation
+        items = poll()
+        with self._lock:
+            if self._grant is not observed or self._generation != generation:
+                return None
+            return route(items, mode=mode, now=self._clock(), grant=self._grant,
+                         observed_grant=observed, runtime=self)
 
     def stop(self):
         with self._lock, self._db as db:

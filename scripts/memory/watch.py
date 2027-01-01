@@ -33,21 +33,25 @@ class Runtime(Protocol):
         """
 
 
-def route(items, *, mode="off", now, grant=None, runtime=None):
+def route(items, *, mode="off", now, grant=None, observed_grant=None, runtime=None):
     """Route at most one event. The caller retains responsibility for ack."""
     if mode == "off" or not items:
         return None
     if mode not in ("notice", "wake"):
         raise ValueError("invalid mode")
+    if mode == "wake" and (not grant or observed_grant != grant or not runtime):
+        return None
     for item in items[:40]:
+        if not isinstance(item, dict):
+            continue
         event = item.get("id")
         if not isinstance(event, str) or not re.fullmatch("[a-f0-9]{64}", event):
             continue
         if mode == "notice":
             return event
-        if item.get("kind") not in ("handoff", "message", "test", "unblocked"):
+        if item.get("kind") not in ("handoff", "messages", "test", "resolved"):
             continue
-        if (not grant or not runtime or not grant.period or
+        if (not grant.period or
                 not all(vars(grant.target).values()) or
                 not grant.starts <= now < grant.expires or
                 grant.turns <= 0 or grant.cost_micros <= 0 or

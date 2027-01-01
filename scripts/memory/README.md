@@ -359,6 +359,19 @@ No daemon, mailbox access, model calls or background sends are installed.
 disabled without a trusted adapter that atomically enforces the grant. The test adapter is
 simulated. The CLI has no live wake adapter.
 
+The embedding runtime must capture the immutable grant before polling and
+pass it separately as `observed_grant` along with the current `grant`.
+Missing or changed grants suppress simulated submission. The event body
+cannot supply consent. Only the CLI kinds `handoff`, `messages`, `test`
+and `resolved` are eligible. Notice mode requires no grant and never calls
+the runtime. A matching grant alone cannot authenticate a batch or replace
+the adapter's atomic check at delivery.
+
+Use `SimulatedRuntime.poll_once` to exercise this boundary. It releases
+the lock while reading events, so stop and disconnect can interrupt a
+poll. A new authorization invalidates the response even if its terms
+match. Off mode skips the poll and notice mode never reserves a turn.
+
 `wake_simulator.py` exercises admission with synthetic session observations and a temporary
 SQLite database. Each accepted event reserves its full simulated turn cap and one turn
 in the same transaction. Reopening requires explicit authorization and retains prior
