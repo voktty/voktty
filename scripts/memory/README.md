@@ -619,3 +619,29 @@ Byte columns sum one response or scan per case. The median uses
 `1 - sentBytes / baselineBytes` for each case. The full response contains the
 synthetic corpus with filenames. The native scan also visits installed kit
 documents. Small responses can still require reading the entire query scope.
+
+### Returning to a task
+
+After the 12 probes, `compare_memory.py` adds a separate synthetic task.
+The `resume` report checks the objective and status in a brief, then requests
+three sections for the blocker, test evidence and next step. The sections
+are independent sources. A matching task digest alone cannot validate them.
+
+Each row covers four CLI calls per scenario, including all three expansions.
+`cold` and `lost` request a fresh brief. Only `retained` starts with a saved
+brief and checks its digest with delta. These labels describe the evidence
+available to the caller. Filesystem and provider caches are uncontrolled.
+
+| Profile | Full corpus bytes | JSON cold or lost | JSON retained | Plain cold or lost | Plain retained | Bytes scanned per scenario |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | 1,305 | 2,011 | 1,818 | 785 | 681 | 9,656 |
+| Team | 2,056 | 2,055 | 1,862 | 829 | 725 | 12,584 |
+| Large | 302,334 | 2,010 | 1,820 | 776 | 675 | 1,186,940 |
+
+The JSON run measures elapsed time and counts complete responses repeated
+from the cold run. A separate plain-text replay checks each digest, source
+range and excerpt against JSON. The byte counts for these two formats are
+alternatives. JSON metadata alone can outweigh the savings on small projects.
+For plain text the median reduction across the three profiles was 59.68%
+with a fresh brief and 64.74% with retained evidence. The comparison excludes
+Harness prefixes, mandatory startup files and any model traffic.

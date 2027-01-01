@@ -3,11 +3,53 @@ import re
 import unittest
 from pathlib import Path
 
-from compare_memory import query_matches
+from compare_memory import FOLLOW_UPS, SUMMARY, TASK, TRACKING, plain_size, query_matches, resume_trial
 from measure_memory import CASES, PROFILES, full_read, measure
 
 
 class BaselineTests(unittest.TestCase):
+    def test_plain_result_requires_source_and_revision(self):
+        item = dict(path="plan.md", line=1, endLine=2, text="## T-43\nrévision")
+        result = dict(digest="abc", items=[item])
+        text = "Digest abc\nplan.md:1-2\n## T-43\nrévision\n"
+        self.assertEqual(plain_size(text, result), len(text.encode()))
+        for missing in ("abc", "plan.md", "révision"):
+            with self.assertRaises(ValueError):
+                plain_size(text.replace(missing, ""), result)
+
+    def resume_reader(self, stale=False):
+        def run(command, *args):
+            items = []
+            if command == "brief":
+                key, path, fact = TASK, TRACKING, SUMMARY
+            elif command == "query":
+                key, path, fact = next(row for row in FOLLOW_UPS if row[0] == args[3])
+                self.assertEqual(args, ("--file", f".voktty/{path}", "--section",
+                                        key, "--require-complete"))
+            else:
+                self.assertEqual((command, *args), ("delta", TASK, "--since", "revision"))
+            if command != "delta":
+                items.append(dict(path=f".voktty/{path}", text=f"## {key}\n{fact}"))
+            return json.dumps(dict(result=dict(cursor=None, omitted=0, ambiguous=False,
+                                               digest="revision", changed=stale,
+                                               items=items, readBytes=100)))
+        return run
+
+    def test_resume_counts_expansions_even_with_unchanged_task(self):
+        report = resume_trial(self.resume_reader(), False, 10000)
+        cold = report["cold"]
+        self.assertEqual(cold["repeatedBytes"], 0)
+        self.assertGreater(cold["expansionBytes"], 0)
+        self.assertEqual(report["retained"]["repeatedBytes"], cold["expansionBytes"])
+        self.assertEqual(report["lost"]["repeatedBytes"], cold["sentBytes"])
+        for sample in report.values():
+            self.assertEqual((sample["calls"], sample["readBytes"]), (4, 400))
+            self.assertIsNone(sample["providerCache"])
+
+    def test_changed_selection_cannot_reuse_summary(self):
+        with self.assertRaisesRegex(ValueError, "revision"):
+            resume_trial(self.resume_reader(stale=True), False, 10000)
+
     def test_profiles(self):
         for profile in PROFILES:
             result = measure(profile, full_read)
