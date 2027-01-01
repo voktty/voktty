@@ -173,12 +173,32 @@ pub(super) fn tasks(records: &[SlottedWorkReservation], agent: &str) -> Vec<Valu
         .collect()
 }
 
+fn age_seconds(updated: &str, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
+    let updated = chrono::DateTime::parse_from_rfc3339(updated).ok()?;
+    (updated <= now).then(|| now.signed_duration_since(updated).num_seconds())
+}
+
+fn oldest_age<'a>(
+    times: impl Iterator<Item = &'a str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<i64> {
+    let mut oldest = None;
+    for time in times {
+        oldest = oldest.max(Some(age_seconds(time, now)?));
+    }
+    oldest
+}
+
 pub(super) fn summary(
     records: Option<&[SlottedWorkReservation]>,
     task: &str,
     config: &Value,
-) -> Value {
-    let unknown = || json!({"scope":"worktree","source":".voktty/locks","observed":false});
+    now: chrono::DateTime<chrono::Utc>,
+) -> (Value, Value) {
+    let unknown = || {
+        let evidence = json!({"scope":"worktree","source":".voktty/locks","observed":false});
+        (evidence.clone(), evidence)
+    };
     let Some(records) = records else {
         return unknown();
     };
@@ -201,6 +221,7 @@ pub(super) fn summary(
         .filter(|r| r.reservation.task == task)
         .collect();
     let mut conflicts = std::collections::BTreeSet::new();
+    let mut conflict_times = std::collections::BTreeSet::new();
     for current in &matches {
         for other in records {
             if other.reservation.owner == current.reservation.owner {
@@ -214,19 +235,34 @@ pub(super) fn summary(
                     .any(|p| paths_overlap(path, p))
                 {
                     conflicts.insert(path);
+                    conflict_times.insert(current.reservation.updated_at.as_str());
+                    conflict_times.insert(other.reservation.updated_at.as_str());
                 }
             }
         }
     }
-    let resources = config["policies"]["resources"].as_array().into_iter().flatten().take(8)
-        .map(|policy| {
-            let name = policy["name"].as_str().unwrap_or_default();
-            let occupied: std::collections::BTreeSet<_> = records.iter()
-                .flat_map(|r| r.resource_slots.iter())
-                .filter(|(key, _)| key.eq_ignore_ascii_case(name))
-                .map(|(_, slot)| slot).collect();
-            json!({"resource":name,"capacity":policy["slots"],"observedSlots":occupied,"available":null})
-        }).collect::<Vec<_>>();
+    let policies = config["policies"]["resources"].as_array();
+    let mut resources = Vec::new();
+    let mut resource_claims = Vec::new();
+    for policy in policies.into_iter().flatten().take(8) {
+        let name = policy["name"].as_str().unwrap_or_default();
+        let capacity = policy["slots"].as_u64().unwrap_or_default();
+        let mut occupied = std::collections::BTreeSet::new();
+        let mut times = Vec::new();
+        for record in records {
+            let Some(claim) = record.resource_claim(name) else {
+                continue;
+            };
+            times.push(record.reservation.updated_at.as_str());
+            if let Some(slot) = claim.filter(|slot| (1..=capacity).contains(&u64::from(*slot))) {
+                occupied.insert(slot);
+            }
+        }
+        resources.push(json!({
+            "resource":name,"capacity":policy["slots"],"observedSlots":occupied,"available":null
+        }));
+        resource_claims.push((times.len(), oldest_age(times.into_iter(), now)));
+    }
     let claims = matches
         .iter()
         .take(4)
@@ -240,8 +276,21 @@ pub(super) fn summary(
     let digest = hex::encode(Sha256::digest(
         serde_json::to_vec(records).unwrap_or_default(),
     ));
-    json!({"scope":"worktree","source":".voktty/locks","observed":true,"digest":digest,
+    let evidence = json!({"scope":"worktree","source":".voktty/locks","observed":true,"digest":digest,
         "total":records.len(),"matches":matches.len(),"claims":claims,
         "conflicts":conflicts.iter().take(8).collect::<Vec<_>>(),"conflictCount":conflicts.len(),
-        "resources":resources,"resourceCount":config["policies"]["resources"].as_array().map(Vec::len)})
+        "resources":resources,"resourceCount":policies.map(Vec::len)});
+    let mut view = evidence.clone();
+    view["policySource"] = json!(".voktty/kit.json");
+    view["observedAt"] = json!(now.timestamp_millis());
+    view["oldestConflictClaimAgeSeconds"] = json!(oldest_age(conflict_times.into_iter(), now));
+    for (index, record) in matches.iter().take(4).enumerate() {
+        view["claims"][index]["ageSeconds"] =
+            json!(age_seconds(&record.reservation.updated_at, now));
+    }
+    for (index, (count, age)) in resource_claims.into_iter().enumerate() {
+        view["resources"][index]["claimCount"] = json!(count);
+        view["resources"][index]["oldestClaimAgeSeconds"] = json!(age);
+    }
+    (evidence, view)
 }

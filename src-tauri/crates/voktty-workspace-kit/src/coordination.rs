@@ -106,6 +106,22 @@ fn resource_base_and_slot(raw: &str) -> (&str, Option<u32>) {
     (trimmed, None)
 }
 
+impl SlottedWorkReservation {
+    /// None means no claim. Some(None) means a claim without a declared slot.
+    pub fn resource_claim(&self, name: &str) -> Option<Option<u32>> {
+        let inline = self.reservation.resources.iter().find_map(|resource| {
+            let (base, slot) = resource_base_and_slot(resource);
+            base.eq_ignore_ascii_case(name).then_some(slot)
+        })?;
+        let assigned = self
+            .resource_slots
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, slot)| *slot);
+        Some(assigned.or(inline))
+    }
+}
+
 pub fn acquire_resource_slots(
     existing: &[SlottedWorkReservation],
     candidate: &mut SlottedWorkReservation,
@@ -169,19 +185,9 @@ pub fn acquire_resource_slots(
             if current.reservation.owner == candidate.reservation.owner {
                 continue;
             }
-            let matching_res = current.reservation.resources.iter().find_map(|r| {
-                let (base, slot_opt) = resource_base_and_slot(r);
-                base.eq_ignore_ascii_case(cand_base).then_some(slot_opt)
-            });
-            let Some(inline_slot) = matching_res else {
+            let Some(explicit) = current.resource_claim(cand_base) else {
                 continue;
             };
-            let explicit = current
-                .resource_slots
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(cand_base))
-                .map(|(_, v)| *v)
-                .or(inline_slot);
             if let Some(slot) = explicit {
                 if (1..=slots_total).contains(&slot) && !used.contains_key(&slot) {
                     used.insert(

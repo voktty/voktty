@@ -451,6 +451,93 @@ fn assignments_require_review_and_exclude_competitors() {
 }
 
 #[test]
+fn coordination_ages_follow_the_claims_without_changing_the_delta() {
+    let dir = fixture();
+    let root = dir.path();
+    let kit = root.join(".voktty/kit.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&kit).unwrap()).unwrap();
+    config["policies"]["resources"] = json!([{"name":"build","slots":2}]);
+    fs::write(kit, config.to_string()).unwrap();
+    let locks = root.join(".voktty/locks");
+    fs::create_dir_all(&locks).unwrap();
+    let write = |agent: &str, task: &str, updated: &str| {
+        let claim = json!({"agent":agent,"task":task,"owner":agent,"paths":["src"],
+            "resources":["build"],"resourceSlots":{"build":1},"updatedAt":updated});
+        fs::write(locks.join(format!("{agent}.lock")), claim.to_string()).unwrap();
+    };
+    write("dev", "T-42", "2000-01-01T00:00:00Z");
+    write("peer", "T-43", "1999-12-31T23:59:00Z");
+    let brief = || cli(root, &["brief", "T-42", "--coordination"])["result"].clone();
+    let first = brief();
+    let view = &first["worktree"]["coordination"];
+    let age = view["claims"][0]["ageSeconds"].as_i64().unwrap();
+    assert_eq!(age, view["observedAt"].as_i64().unwrap() / 1000 - 946684800);
+    assert_eq!(view["oldestConflictClaimAgeSeconds"], age + 60);
+    assert_eq!(view["resources"][0]["oldestClaimAgeSeconds"], age + 60);
+    assert_eq!(view["resources"][0]["observedSlots"], json!([1]));
+    assert!(view["resources"][0]["available"].is_null());
+    assert_eq!(view["policySource"], ".voktty/kit.json");
+    assert_eq!(view["source"], ".voktty/locks");
+    let digest = first["digest"].as_str().unwrap();
+    let delta = cli(
+        root,
+        &["delta", "T-42", "--coordination", "--since", digest],
+    );
+    assert_eq!(delta["result"]["changed"], false);
+    for updated in ["2999-01-01T00:00:00Z", "2000-02-31T00:00:00Z"] {
+        write("dev", "T-42", updated);
+        let changed = brief();
+        assert_ne!(changed["digest"], digest);
+        let view = &changed["worktree"]["coordination"];
+        assert_eq!(view["observed"], true);
+        assert_eq!(view["conflictCount"], 1);
+        assert_eq!(view["claims"][0].get("ageSeconds"), Some(&Value::Null));
+        assert_eq!(
+            view.get("oldestConflictClaimAgeSeconds"),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            view["resources"][0].get("oldestClaimAgeSeconds"),
+            Some(&Value::Null)
+        );
+    }
+}
+
+#[test]
+fn coordination_counts_unslotted_and_inline_claims_without_inventing_slots() {
+    let dir = fixture();
+    let root = dir.path();
+    let kit = root.join(".voktty/kit.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&kit).unwrap()).unwrap();
+    config["policies"]["resources"] = json!([{"name":"build","slots":3}]);
+    fs::write(kit, config.to_string()).unwrap();
+    let locks = root.join(".voktty/locks");
+    fs::create_dir_all(&locks).unwrap();
+    for (agent, resource, slots, year) in [
+        ("first", "Build#2", json!({}), 2001),
+        ("second", "build", json!({}), 2000),
+        ("third", "build#3", json!({"BUILD":1}), 2001),
+        ("fourth", "build#7", json!({}), 2001),
+        ("other", "other", json!({"build":3}), 1999),
+    ] {
+        let claim = json!({"agent":agent,"task":agent,"owner":agent,"paths":[],
+            "resources":[resource],"resourceSlots":slots,
+            "updatedAt":format!("{year}-01-01T00:00:00Z")});
+        fs::write(locks.join(format!("{agent}.lock")), claim.to_string()).unwrap();
+    }
+    let brief = cli(root, &["brief", "first", "--coordination"]);
+    let view = &brief["result"]["worktree"]["coordination"];
+    let resource = &view["resources"][0];
+    assert_eq!(resource["observedSlots"], json!([1, 2]));
+    assert_eq!(resource["claimCount"], 4);
+    assert_eq!(resource["available"], Value::Null);
+    assert_eq!(
+        resource["oldestClaimAgeSeconds"],
+        view["observedAt"].as_i64().unwrap() / 1000 - 946684800
+    );
+}
+
+#[test]
 fn coordination_reports_local_contention_and_retires_stale_delta() {
     let dir = fixture();
     let root = dir.path();

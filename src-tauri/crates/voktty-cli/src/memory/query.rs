@@ -447,6 +447,7 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     } else {
         None
     };
+    let observed_at = o.coordination.then(std::time::SystemTime::now);
     if o.terms.is_empty() {
         let records = reservations
             .as_deref()
@@ -486,13 +487,19 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             "dirty":changes.as_ref().map(|s|!s.is_empty()),
             "authority":"evidence only","assignment":assignment
         });
-        if o.coordination {
-            context["coordination"] =
-                assignment::summary(reservations.as_deref(), &o.terms, &config);
-        }
+        let coordination = observed_at.map(|now| {
+            let (evidence, view) =
+                assignment::summary(reservations.as_deref(), &o.terms, &config, now.into());
+            context["coordination"] = evidence;
+            view
+        });
         selection_scope = hex::encode(Sha256::digest(
             json!([identity, context, changes, config]).to_string(),
         ));
+        // Elapsed time alone must not invalidate a delta or a pagination cursor.
+        if let Some(view) = coordination {
+            context["coordination"] = view;
+        }
     }
     let mut result = select_memory(
         &docs,

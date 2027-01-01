@@ -61,10 +61,25 @@ no ownership, authenticates no sender and leaves all reservations in place.
 
 Add `--coordination` to `brief` or `delta` to inspect worktree reservations, overlapping
 paths and observed resource slots. The view shows up to four matching claims, eight
-conflicting paths and eight resource policies with totals. Timestamps come from the
-claims. Availability stays unknown. Busy, linked, malformed or oversized observations
+conflicting paths and eight resource policies with totals. Availability stays
+unknown. Busy, linked, malformed or oversized observations
 return `observed: false`. Resolving an agent without an explicit task requires a usable
 observation. The reader admits at most 256 entries and 1 MiB of reservation data.
+
+On a successful read, `source` identifies the worktree locks and `policySource`
+identifies the kit configuration. `observedAt` is the local clock in Unix
+milliseconds immediately after the reservation read. Each claim's `ageSeconds`
+counts whole seconds since its declared `updatedAt`. The value
+`oldestConflictClaimAgeSeconds` covers both sides of all overlapping paths.
+Each resource's `claimCount` and `oldestClaimAgeSeconds` cover all reservations
+that name it, including those outside the displayed task or claim limit.
+`observedSlots` lists distinct, explicit slots within capacity. An entry in
+`resourceSlots` overrides an inline suffix such as `build#2` only when the
+reservation names that resource. Claims without a slot still count. The view
+does not assign replacement slots to duplicate or out-of-range claims.
+These ages do not establish when a conflict began or when a reservation expires.
+An empty group or any future or unparseable contributing timestamp gives a
+null age. A later observation may show larger ages with `changed: false`.
 
 ### Confirming a handoff between local team sessions
 
