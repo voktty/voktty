@@ -1,40 +1,10 @@
+use super::limits::{Bounds, Budget};
 use super::tests::request;
 use super::*;
+use crate::modules::harness::host::LocalChildFixture;
 use std::sync::{Barrier, Mutex};
 
 const CONSENT_TTL: Duration = Duration::from_secs(30);
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Budget {
-    credits: u64,
-    turns: u32,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct Bounds {
-    credits: Option<u64>,
-    turns: Option<u32>,
-    duration: Option<Duration>,
-    tools: Option<&'static [&'static str]>,
-}
-
-impl Budget {
-    fn charge(self, bounds: Bounds, remaining: Duration, allowed: &[&str]) -> Option<Self> {
-        let duration = bounds.duration?;
-        let turns = bounds.turns?;
-        if turns == 0
-            || duration.is_zero()
-            || duration > remaining
-            || bounds.tools?.iter().any(|tool| !allowed.contains(tool))
-        {
-            return None;
-        }
-        Some(Self {
-            credits: self.credits.checked_sub(bounds.credits?)?,
-            turns: self.turns.checked_sub(turns)?,
-        })
-    }
-}
 
 #[derive(Clone, PartialEq)]
 struct Assignment {
@@ -47,7 +17,7 @@ struct Consent {
     assignment: Assignment,
     issued: Instant,
     review: String,
-    bounds: Bounds,
+    bounds: Bounds<'static>,
     reservation: Option<(&'static str, u64)>,
 }
 
@@ -57,6 +27,7 @@ struct Run {
     started: Instant,
     remaining: Budget,
     stopping: bool,
+    child: Option<LocalChildFixture>,
 }
 
 enum Event {
@@ -72,7 +43,7 @@ struct Project {
     running: Option<Run>,
     partial: HashMap<String, &'static str>,
     budget: Option<Budget>,
-    adapter: Bounds,
+    adapter: Bounds<'static>,
     allowed: &'static [&'static str],
     deadline: Instant,
     reservations: HashMap<&'static str, (&'static str, u64)>,
@@ -155,8 +126,8 @@ impl Project {
         {
             return false;
         }
-        let Some(remaining) = self.budget.and_then(|budget| {
-            budget.charge(
+        let Some((remaining, reserved)) = self.budget.and_then(|budget| {
+            budget.reserve(
                 self.adapter,
                 self.deadline.checked_duration_since(now)?,
                 self.allowed,
@@ -169,11 +140,9 @@ impl Project {
             id: id.into(),
             grant: self.pending.remove(id).unwrap(),
             started: now,
-            remaining: Budget {
-                credits: self.adapter.credits.unwrap(),
-                turns: self.adapter.turns.unwrap(),
-            },
+            remaining: reserved,
             stopping: false,
+            child: None,
         });
         true
     }
@@ -214,15 +183,11 @@ impl Project {
         match event {
             Event::Tick => {}
             Event::Turn { credits, tool } => {
-                if run.remaining.turns == 0
-                    || credits > run.remaining.credits
-                    || !grant.bounds.tools.unwrap().contains(&tool)
-                {
+                let Some(next) = run.remaining.turn(credits, tool, grant.bounds) else {
                     run.stopping = true;
                     return false;
-                }
-                run.remaining.turns -= 1;
-                run.remaining.credits -= credits;
+                };
+                run.remaining = next;
             }
             Event::Partial(result) => {
                 if Some(run.remaining.turns) == grant.bounds.turns {
@@ -235,10 +200,35 @@ impl Project {
     }
 
     fn confirm_exit(&mut self, id: &str) {
-        if self.running.as_ref().is_some_and(|run| run.id == id) {
+        if self.running.as_ref().is_some_and(|run| {
+            run.id == id && run.child.as_ref().is_none_or(LocalChildFixture::reaped)
+        }) {
             self.running = None;
         }
     }
+}
+
+#[test]
+fn local_slot_requires_the_original_wait_even_after_another_child_exits() {
+    let now = Instant::now();
+    let mut project = Project::new(now);
+    let first = assignment("editor");
+    let next = assignment("reader");
+    let active = project.consent(first.clone(), now);
+    let waiting = project.consent(next.clone(), now);
+    assert!(project.admit(&active, &first, now));
+    project.running.as_mut().unwrap().child = Some(LocalChildFixture::start());
+    project.stop(&active);
+    let mut other = LocalChildFixture::start();
+    other.close_input_and_wait();
+    assert!(other.reaped());
+    project.confirm_exit(&active);
+    assert!(!project.admit(&waiting, &next, now));
+    let child = project.running.as_mut().unwrap().child.as_mut().unwrap();
+    assert!(!child.reaped());
+    child.close_input_and_wait();
+    project.confirm_exit(&active);
+    assert!(project.admit(&waiting, &next, now));
 }
 
 #[test]

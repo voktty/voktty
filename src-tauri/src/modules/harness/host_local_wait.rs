@@ -104,7 +104,7 @@ pub(super) fn wait_cohort(
 mod cohort_tests;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::{ChildStdin, Command, Stdio};
@@ -185,6 +185,35 @@ mod tests {
         assert_eq!(receipt.record(Ok(Some(48))), Some(48));
         assert_eq!(first.join().unwrap(), Some(47));
         assert_eq!(observed(&receipt), Some(LocalWaitOutcome::Reaped(Some(47))));
+    }
+
+    pub(crate) struct LocalChildFixture {
+        receipt: Arc<LocalWaitReceipt>,
+        running: RunningWait,
+    }
+
+    impl LocalChildFixture {
+        pub(crate) fn start() -> Self {
+            let receipt = Arc::new(LocalWaitReceipt::new(41));
+            let running = running_wait(Arc::clone(&receipt));
+            Self { receipt, running }
+        }
+
+        pub(crate) fn reaped(&self) -> bool {
+            matches!(
+                self.receipt.wait_until(Instant::now()),
+                Some(LocalWaitOutcome::Reaped(_))
+            )
+        }
+
+        pub(crate) fn close_input_and_wait(&mut self) {
+            self.running.stdin.take();
+            assert_eq!(
+                self.receipt
+                    .wait_until(Instant::now() + Duration::from_secs(5)),
+                Some(LocalWaitOutcome::Reaped(Some(48)))
+            );
+        }
     }
 
     struct RunningWait {

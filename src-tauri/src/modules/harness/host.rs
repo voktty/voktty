@@ -4490,3 +4490,6 @@ mod exit_ownership_tests;
 
 #[path = "host_local_wait.rs"]
 mod local_wait;
+
+#[cfg(test)]
+pub(crate) use local_wait::tests::LocalChildFixture;

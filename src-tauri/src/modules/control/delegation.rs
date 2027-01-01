@@ -5,6 +5,10 @@ use std::path::{Component, Path};
 const VALIDITY: Duration = Duration::from_secs(120);
 
 #[cfg(test)]
+#[path = "delegation_limits.rs"]
+mod limits;
+
+#[cfg(test)]
 #[path = "admission_simulation.rs"]
 mod admission_simulation;
 
