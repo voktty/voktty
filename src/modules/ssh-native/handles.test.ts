@@ -175,6 +175,20 @@ describe("ensureNativeHandle", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it.each([null, "wrong"])("stops key authentication after %s until release", async (answer) => {
+    vi.useFakeTimers();
+    const workspace = env({ connection: { host: "example.com", identityFile: "/keys/test", authType: "key" } });
+    connect.mockRejectedValue({ code: "auth_failed", message: "encrypted key" });
+    requestPrompt.mockResolvedValue(answer);
+    expect((await ensureNativeHandle(workspace)).kind).toBe("unavailable");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await ensureNativeHandle(workspace);
+    expect(requestPrompt).toHaveBeenCalledTimes(1);
+    await releaseNativeHandle(workspace);
+    await ensureNativeHandle(workspace);
+    expect(requestPrompt).toHaveBeenCalledTimes(2);
+  });
+
   it("retries a private key only after its passphrase is supplied", async () => {
     connect.mockRejectedValueOnce({ code: "auth_failed", message: "encrypted key" });
     requestPrompt.mockResolvedValueOnce("typed-passphrase");

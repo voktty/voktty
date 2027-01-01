@@ -55,6 +55,8 @@ export function ensureNativeHandle(
   states.set(key, entry);
   void attempt.then((result) => {
     if (states.get(key) === entry && result.kind === "unavailable") {
+      // Directory refreshes must not reopen an interactive key prompt.
+      if (result.error.code === "auth_failed" && (env.connection.identityFile || env.connection.authType === "key")) return;
       entry.retryAt = Date.now() + RETRY_DELAY_MS;
     }
   });
@@ -88,18 +90,19 @@ async function openHandle(env: RemoteWorkspaceEnv): Promise<NativeHandleState> {
     if (!session) {
       if (connection.identityFile) {
         const passphrase = await requestSshPrompt(t("ssh.prompt.passphraseFor", { path: connection.identityFile }), false);
-        if (passphrase !== null) {
-          credentials = credentials.map((credential) => credential.kind === "privateKey"
-            ? { ...credential, passphrase }
-            : credential);
-          try {
-            session = await sshNativeConnect(target, credentials, approval);
-          } catch (passphraseFailure) {
-            if (toSshNativeError(passphraseFailure).code !== "auth_failed") throw passphraseFailure;
-          }
+        if (passphrase === null) throw authenticationFailure;
+        credentials = credentials.map((credential) => credential.kind === "privateKey"
+          ? { ...credential, passphrase }
+          : credential);
+        try {
+          session = await sshNativeConnect(target, credentials, approval);
+        } catch (passphraseFailure) {
+          if (toSshNativeError(passphraseFailure).code !== "auth_failed") throw passphraseFailure;
+          authenticationFailure = passphraseFailure;
         }
       }
       if (!session) {
+        if (connection.authType === "key") throw authenticationFailure;
         const password = await requestSshPrompt(t("ssh.prompt.passwordFor", { target: connection.user ? `${connection.user}@${connection.host}` : connection.host }), false);
         if (password === null) throw authenticationFailure;
         session = await sshNativeConnect(target, [{ kind: "password", secret: password }], approval);

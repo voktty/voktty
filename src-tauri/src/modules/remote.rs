@@ -291,10 +291,22 @@ struct SshPromptEvent {
     confirm: bool,
 }
 
+#[path = "remote_auth.rs"]
+mod auth;
+
 pub(crate) fn start_ssh_askpass_with_conn(
     app: &AppHandle,
     state: &RemoteState,
     connection: Option<&RemoteSshConnection>,
+) -> Result<Askpass, String> {
+    connection_askpass(app, state, connection, auth::Interaction::Interactive)
+}
+
+fn connection_askpass(
+    app: &AppHandle,
+    state: &RemoteState,
+    connection: Option<&RemoteSshConnection>,
+    interaction: auth::Interaction,
 ) -> Result<Askpass, String> {
     let app = app.clone();
     let prompts = Arc::clone(&state.ssh_prompts);
@@ -317,29 +329,31 @@ pub(crate) fn start_ssh_askpass_with_conn(
                 }
             }
         }
-        let id = uuid::Uuid::new_v4().to_string();
-        let (sender, receiver) = mpsc::sync_channel(1);
-        prompts.lock().ok()?.insert(id.clone(), sender);
-        let emitted = app.emit(
-            "voktty:ssh-prompt",
-            SshPromptEvent {
-                id: id.clone(),
-                message,
-                confirm,
-            },
-        );
-        let answer = if emitted.is_ok() {
-            receiver
-                .recv_timeout(Duration::from_secs(120))
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        if let Ok(mut pending) = prompts.lock() {
-            pending.remove(&id);
-        }
-        answer
+        interaction.answer(&message, confirm, || {
+            let id = uuid::Uuid::new_v4().to_string();
+            let (sender, receiver) = mpsc::sync_channel(1);
+            prompts.lock().ok()?.insert(id.clone(), sender);
+            let emitted = app.emit(
+                "voktty:ssh-prompt",
+                SshPromptEvent {
+                    id: id.clone(),
+                    message: message.clone(),
+                    confirm,
+                },
+            );
+            let answer = if emitted.is_ok() {
+                receiver
+                    .recv_timeout(Duration::from_secs(120))
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            if let Ok(mut pending) = prompts.lock() {
+                pending.remove(&id);
+            }
+            answer
+        })
     })
 }
 
@@ -1940,10 +1954,11 @@ pub async fn ssh_fetch_metrics(
         }
 
         permit.prepare()?;
-        let askpass = Arc::new(start_ssh_askpass_with_conn(
+        let askpass = Arc::new(connection_askpass(
             &app,
             &state,
             Some(&connection),
+            auth::Interaction::Background,
         )?);
         *permit
             .owner
@@ -2862,7 +2877,7 @@ fn probe_remote_helper(
         connection,
         &probe_command(),
         askpass,
-        Duration::from_secs(30),
+        Duration::from_secs(150),
         permit,
     )?)
 }
@@ -3104,10 +3119,12 @@ fn open_remote_session(
     permit: &BootstrapPermit,
 ) -> Result<(Arc<RemoteSession>, RemoteSessionInfo), String> {
     permit.prepare()?;
-    let askpass = Arc::new(start_ssh_askpass_with_conn(
+    let auth = Arc::new(auth::BootstrapAuth::default());
+    let askpass = Arc::new(connection_askpass(
         &app,
         &state,
         Some(&connection),
+        auth::Interaction::Bootstrap(Arc::downgrade(&auth)),
     )?);
     *permit
         .owner
@@ -3118,12 +3135,14 @@ fn open_remote_session(
         .map_err(|error| format!("SSH helper probe: {error}"))?;
     let helper = get_bundled_helper(&app, &probe.architecture)?;
     if probe.digest.as_deref() != Some(helper.digest.as_str()) {
+        auth.next_process();
         install_helper(&connection, &helper, &probe.architecture, &askpass, permit)
             .map_err(|error| format!("SSH helper installation: {error}"))?;
     }
     if install_shell_integration {
         let shell_digest = remote_shell_bundle_digest();
         if probe.shell_digest.as_deref() != Some(shell_digest.as_str()) {
+            auth.next_process();
             let install =
                 install_remote_shell_integration(&connection, &shell_digest, &askpass, permit);
             if shell_install_fallback(install, permit.owner.retired.load(Ordering::Acquire))? {
@@ -3132,6 +3151,7 @@ fn open_remote_session(
         }
     }
 
+    auth.next_process();
     let session = start_helper(&app, &connection, &probe.architecture, askpass, permit)?;
     let workspace_root = workspace_root
         .filter(|r| !r.trim().is_empty() && r != ".")
