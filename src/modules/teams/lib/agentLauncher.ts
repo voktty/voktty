@@ -517,25 +517,29 @@ export async function openAgent(
       };
     }
 
-    const live = listLiveAgents(params.projectPath);
-    const isAlreadyLive = live.some((s) => s.agentName === effectiveAgentName);
     const mode = params.mode ?? "new";
+    const live = listLiveAgents(params.projectPath);
+    const matches = live.filter((s) => s.agentName === effectiveAgentName);
+    const active = matches[0];
+    const state = await readTeamState(params.projectPath);
+    const savedId = mode === "resume" ? state.agents[effectiveAgentName]?.sessionId : undefined;
+    const savedOwner = savedId ? getLiveAgentBySessionId(savedId) : undefined;
 
-    // Duplicate session guard in mode: "new"
-    if (mode === "new" && isAlreadyLive) {
-      const active = live.find((s) => s.agentName === effectiveAgentName);
+    if (matches.length > 1 || active !== savedOwner) {
       return {
         ok: false,
         agent: effectiveAgentName,
         sessionId: active?.sessionId ?? "",
-        mode: "new",
+        mode,
         supervised: true,
         error: "duplicate_session",
-        reason: `Agent '${effectiveAgentName}' already has an active running session (${active?.sessionId})`,
+        reason: active
+          ? `Agent '${effectiveAgentName}' already has an active running session (${active.sessionId})`
+          : "Saved session belongs to another live agent",
       };
     }
 
-    if (!isAlreadyLive && live.length >= MAX_TEAM_AGENTS) {
+    if (!active && live.length >= MAX_TEAM_AGENTS) {
       return {
         ok: false,
         agent: effectiveAgentName,
@@ -548,7 +552,6 @@ export async function openAgent(
     }
 
     const supervised = resolveAgentSupervised(agentDef, roster, params.supervised);
-    const state = await readTeamState(params.projectPath);
     const isOrch = isOrchestratorRole(agentDef.role);
 
     // E6: Resolve host (local vs ssh:<alias>) and check configuration
@@ -670,6 +673,13 @@ export async function openAgent(
       }
 
       const existingLive = getLiveAgentBySessionId(existingSessionId);
+      if (existingLive !== savedOwner) {
+        return {
+          ok: false, agent: effectiveAgentName, sessionId: existingSessionId,
+          mode, supervised, error: "request_failed",
+          reason: "Session registration changed during resume",
+        };
+      }
       const agentToken = existingLive?.agentToken ?? generateAgentToken();
       const isRemote = hostResolution.kind === "ssh";
       const remoteHostStr = isRemote ? `ssh:${hostResolution.alias}` : undefined;

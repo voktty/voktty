@@ -7,9 +7,11 @@ import {
   clearLiveAgentRegistry,
   listLiveAgents,
   registerLiveAgent,
+  removeLiveAgent,
 } from "@/modules/teams/lib/agentRegistry";
 import { dispatchAgentMethod } from "@/modules/teams/lib/agentControlBridge";
 import * as teamFs from "@/modules/teams/lib/teamFs";
+import * as teamHosts from "@/modules/teams/lib/teamHosts";
 import type { TeamState } from "@/modules/teams/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => true) }));
@@ -174,6 +176,70 @@ it.each([true, false])(
     expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
     expect(state.agents.api.status).toBe("idle");
     expect(deps.cacheSession).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([undefined, "other-session", "manager"])(
+  "rejects resume when saved session %s disagrees with the live worker",
+  async (saved) => {
+    const { launch, deps } = fixture();
+    expect((await launch("web")).ok).toBe(true);
+    if (saved) state.agents.web.sessionId = saved;
+    else delete state.agents.web;
+    const before = listLiveAgents(projectPath);
+    vi.clearAllMocks();
+    const result = await openAgent(
+      { projectPath, agentName: "web", mode: "resume" },
+      deps,
+    );
+    expect(result).toMatchObject({ ok: false, error: "duplicate_session" });
+    expect(deps.newSession).not.toHaveBeenCalled();
+    expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
+    expect(deps.sendSessionMessage).not.toHaveBeenCalled();
+    expect(teamFs.writeTeamState).not.toHaveBeenCalled();
+    expect(listLiveAgents(projectPath)).toEqual(before);
+  },
+);
+
+it("rejects a saved session owned by another agent even without a live worker", async () => {
+  const { launch, deps } = fixture();
+  expect((await launch("web")).ok).toBe(true);
+  removeLiveAgent("opencode-model-b");
+  state.agents.web.sessionId = "manager";
+  vi.clearAllMocks();
+  const result = await openAgent(
+    { projectPath, agentName: "web", mode: "resume" },
+    deps,
+  );
+  expect(result).toMatchObject({ ok: false, error: "duplicate_session" });
+  expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
+  expect(teamFs.writeTeamState).not.toHaveBeenCalled();
+});
+
+it.each(["revoke", "replace"])(
+  "refuses resume after %s during host resolution",
+  async (change) => {
+    const { launch, deps } = fixture();
+    expect((await launch("web")).ok).toBe(true);
+    const worker = listLiveAgents(projectPath).find((s) => s.agentName === "web");
+    if (!worker) throw new Error("Missing live worker");
+    vi.spyOn(teamHosts, "resolveHostForAgent").mockImplementationOnce(async () => {
+      if (change === "revoke") removeLiveAgent(worker.sessionId);
+      else registerLiveAgent({ ...worker });
+      return { kind: "local" as const };
+    });
+    vi.clearAllMocks();
+    const result = await openAgent(
+      { projectPath, agentName: "web", mode: "resume" },
+      deps,
+    );
+    expect(result).toMatchObject({ ok: false, error: "request_failed" });
+    expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
+    expect(teamFs.writeTeamState).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "control_register_agent_token",
+      expect.anything(),
+    );
   },
 );
 
