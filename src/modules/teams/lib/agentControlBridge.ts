@@ -1,6 +1,7 @@
 import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
 import { currentVerdict } from "@/modules/teams/lib/currentVerdict";
 import { observeRuntime } from "@/modules/teams/lib/runtimeObservation";
+import { teamSessionSnapshot } from "@/modules/teams/lib/teamSessionObservation";
 import { observeVerdict, recordVerdict } from "@/modules/teams/lib/verdictObservation";
 import {
   getHarnessSessionSnapshot,
@@ -146,9 +147,9 @@ export async function dispatchAgentMethod(
     if (owner?.projectPath !== projectPath || owner.agentName !== agentName) {
       return null;
     }
-    const snapshot = observeApproval
-      ? getHarnessSessionSnapshot(sessionId, approvalScope(callerAgent, owner))
-      : getHarnessSessionSnapshot(sessionId);
+    const scope = observeApproval ? approvalScope(callerAgent, owner) : undefined;
+    const snapshot = teamSessionSnapshot(projectPath, agentName, sessionId, scope) ??
+      (scope ? getHarnessSessionSnapshot(sessionId, scope) : getHarnessSessionSnapshot(sessionId));
     checkReader();
     if (getLiveAgentBySessionId(sessionId) !== owner) return null;
     if (snapshot?.sessionId !== sessionId) return null;
@@ -749,6 +750,10 @@ export async function dispatchAgentMethod(
         checkReader();
         const agentState = teamState.agents[agentName];
         if (agentState?.sessionId) {
+          const observed = teamSessionSnapshot(projectPath, agentName, agentState.sessionId);
+          if (observed?.state === "working" || observed?.pendingApproval) {
+            throw new AgentControlError("stop_failed", "Stop the observed session in its Harness tab");
+          }
           interruptHarnessSession(agentState.sessionId);
           // F3: confirm that session is no longer working
           const deadline = Date.now() + 500;
@@ -792,8 +797,9 @@ export async function dispatchAgentMethod(
         const agentState = teamState.agents[agentName];
 
         if (agentState?.sessionId) {
-          const snap = getHarnessSessionSnapshot(agentState.sessionId);
-          if (snap && snap.state === "working") {
+          const observed = teamSessionSnapshot(projectPath, agentName, agentState.sessionId);
+          const snap = observed ?? getHarnessSessionSnapshot(agentState.sessionId);
+          if (snap?.state === "working" || observed?.pendingApproval) {
             throw new AgentControlError(
               "busy",
               `Agent '${agentName}' is busy working; run agent.stop before closing`,

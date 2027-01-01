@@ -1,4 +1,5 @@
 import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
+import { teamSessionSnapshot } from "@/modules/teams/lib/teamSessionObservation";
 import { isModelForbidden } from "@/modules/teams/lib/rosterValidation";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
@@ -117,7 +118,8 @@ export function TeamBoard({
       const mergedAgents = { ...state.agents };
       for (const [name, agentState] of Object.entries(mergedAgents)) {
         if (agentState.sessionId) {
-          const snap = getHarnessSessionSnapshot(agentState.sessionId);
+          const snap = teamSessionSnapshot(projectPath, name, agentState.sessionId) ??
+            getHarnessSessionSnapshot(agentState.sessionId);
           if (snap) {
             let liveStatus: TeamAgentStatus = agentState.status === "quota_paused" ? "quota_paused" : "idle";
             if (snap.pendingApproval) {

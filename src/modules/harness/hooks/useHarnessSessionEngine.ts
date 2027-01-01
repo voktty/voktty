@@ -1,4 +1,6 @@
 import { t } from "@/modules/i18n";
+import { observeTeamSessions } from "@/modules/teams/lib/teamSessionObservation";
+import { harnessProjectEnvironmentFor, useHarnessProjectEnvStore } from "@/modules/harness/lib/harnessEnvStore";
 import { beginTeamCompaction, captureTeamCompaction, trackTeamWaits } from "@/modules/teams/lib/runtimeObservation";
 
 import { invoke } from "@tauri-apps/api/core";
@@ -166,7 +168,7 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
       contextOwners: new Map(sessions.map((session) => [session.id, {}])),
     };
   });
-  const { sessions } = state;
+  const { sessions, owners: sessionOwners } = state;
   const stateRef = useRef(state);
   stateRef.current = state;
   const sessionsRef = useRef(sessions);
@@ -175,6 +177,26 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
   owners.current = state.owners;
   const contextOwners = useRef(state.contextOwners);
   contextOwners.current = state.contextOwners;
+  useEffect(
+    () => observeTeamSessions(
+      (id) => sessionOwners.get(id) === owners.current.get(id)
+        ? contextOwners.current.get(id)
+        : undefined,
+      (id) => {
+        const inputs = inputsRef.current;
+        if (inputs.isRemoving(id) || inputs.isSwitching(id)) return;
+        const session = sessionsRef.current.find((entry) => entry.id === id);
+        if (!session || inputs.isProjectReserved?.(session.cwd)) return;
+        const target = harnessProjectEnvironmentFor(
+          session.cwd,
+          useHarnessProjectEnvStore.getState().projects,
+        );
+        if (target.env.kind === "local" && !target.connecting && !target.error)
+          return session;
+      },
+    ),
+    [sessionOwners],
+  );
   const memorySessions = useRef<ReturnType<
     typeof createHarnessMemorySessions
   > | null>(null);

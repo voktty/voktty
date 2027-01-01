@@ -9,6 +9,16 @@ import { createHarnessProjectReservations } from "@/modules/harness/lib/harnessP
 import { createPersistenceAdmission } from "@/modules/harness/lib/persistenceAdmission";
 import { clearLiveAgentRegistry, registerLiveAgent } from "@/modules/teams/lib/agentRegistry";
 import { observeRuntime } from "@/modules/teams/lib/runtimeObservation";
+import { teamSessionSnapshot } from "@/modules/teams/lib/teamSessionObservation";
+import { dispatchAgentMethod } from "@/modules/teams/lib/agentControlBridge";
+import * as teamFs from "@/modules/teams/lib/teamFs";
+import {
+  getHarnessSessionResult,
+  getHarnessSessionSnapshot,
+  interruptHarnessSession,
+  listHarnessSessionSnapshots,
+  sendHarnessSessionMessage,
+} from "@/modules/harness/lib/harnessControlBridge";
 
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
@@ -149,15 +159,91 @@ afterEach(() => {
 });
 
 describe("instance-local Harness session execution", () => {
-  function register(id: string) {
+  function register(id: string, isOrchestrator = false) {
     const agent = {
       sessionId: id, agentName: id, projectPath: "/repo", role: "dev",
-      isOrchestrator: false, permissions: { canManageAgents: false },
+      isOrchestrator, permissions: { canManageAgents: isOrchestrator },
       launchedAt: new Date().toISOString(), agentToken: crypto.randomUUID(),
     };
     registerLiveAgent(agent);
     return agent;
   }
+
+  it("limits team observation to the registered project, name and context lifetime", () => {
+    const engine = mount([chat("worker", { busy: true })]);
+    register("worker");
+    const read = () => teamSessionSnapshot("/repo", "worker", "worker");
+    expect(read()).toMatchObject({ state: "working", model: "test" });
+    expect(teamSessionSnapshot("/other", "worker", "worker")).toBeNull();
+    expect(teamSessionSnapshot("/repo", "other", "worker")).toBeNull();
+    act(() => engine().updateSession("worker", (s) => ({ ...s, worktreeCwd: "/other" })));
+    expect(read()).toBeNull();
+    register("worker");
+    expect(read()).toBeNull();
+    clearLiveAgentRegistry();
+    expect(read()).toBeNull();
+  });
+
+  it("withdraws team observation on engine unmount", () => {
+    register("worker");
+    mount([chat("worker")]);
+    const read = () => teamSessionSnapshot("/repo", "worker", "worker");
+    expect(read()?.state).toBe("done");
+    act(() => roots.pop()?.unmount());
+    expect(read()).toBeNull();
+  });
+
+  it("observes live team approvals without exposing a general Harness handle", async () => {
+    const reader = register("reader");
+    register("worker");
+    const pending = chat("worker", {
+      blocks: [{ id: "request", role: "approval", text: "private details", approval: { requestId: 7 } }],
+    });
+    const engine = mount([pending]);
+    const state = vi.spyOn(teamFs, "readTeamState").mockResolvedValue({
+      $schema: "urn:voktty:team-state:1", version: 1, updatedAt: "",
+      agents: { worker: { sessionId: "worker", status: "idle" } },
+    });
+    const poll = () => dispatchAgentMethod("agent.wait", {
+      project: "/repo", agent: "worker", until: "waiting_approval", memoryObservation: true,
+    }, { session_id: reader.sessionId, agent_token: reader.agentToken });
+    try {
+      const first = await poll();
+      expect(first).toMatchObject({ matched: true, approvalRevision: expect.any(String) });
+      expect(await poll()).toEqual(first);
+      expect(JSON.stringify(first)).not.toContain("private details");
+      expect(getHarnessSessionSnapshot("worker")).toBeNull();
+      expect(getHarnessSessionResult("worker")).toBeNull();
+      expect(listHarnessSessionSnapshots()).toEqual([]);
+      expect(interruptHarnessSession("worker")).toBe(false);
+      await expect(sendHarnessSessionMessage("worker", "unexpected")).rejects.toThrow();
+      expect(mocks.send).not.toHaveBeenCalled();
+      const manager = register("manager", true);
+      for (const [method, code] of [["agent.stop", "stop_failed"], ["agent.close", "busy"]]) {
+        await expect(dispatchAgentMethod(method, { agent: "worker" }, {
+          session_id: manager.sessionId, agent_token: manager.agentToken,
+        })).rejects.toMatchObject({ code });
+      }
+      act(() => engine().updateSession("worker", (s) => ({ ...s, blocks: [] })));
+      expect(await poll()).toMatchObject({ matched: false });
+      act(() => engine().updateSession("worker", () => pending));
+      expect(await poll()).not.toEqual(first);
+      act(() => engine().applySessionDeltas([
+        { kind: "remove", id: "worker" },
+        { kind: "admit", session: pending },
+      ], "immediate"));
+      expect(await poll()).toMatchObject({ matched: false });
+      register("worker");
+      expect(await poll()).toMatchObject({ matched: true });
+      act(() => engine().applySessionDeltas([
+        { kind: "update", id: "worker", update: (s) => ({ ...s, providerAccountId: "other" }) },
+        { kind: "update", id: "worker", update: () => pending },
+      ], "immediate"));
+      expect(await poll()).toMatchObject({ matched: false });
+    } finally {
+      state.mockRestore();
+    }
+  });
 
   it("observes structured compaction only until the operation or turn ends", async () => {
     let sink!: (event: HarnessEvent) => void;

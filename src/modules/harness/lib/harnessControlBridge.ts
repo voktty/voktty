@@ -95,25 +95,31 @@ export function getHarnessSessionSnapshot(
   if (!handle) return null;
   const session = handle.getSession();
   const snapshot = snapshotOf(session);
-  if (!approvalScope) return snapshot;
-  if (!snapshot.pendingApproval) {
-    observations.delete(approvalScope);
-    return snapshot;
+  if (approvalScope) {
+    const revision = harnessApprovalRevision(session, approvalScope);
+    if (revision) snapshot.approvalRevision = revision;
   }
+  return snapshot;
+}
+
+export function harnessApprovalRevision(session: Session, approvalScope: object) {
   const requests = session.blocks.flatMap(({ approval }) =>
     approval && !approval.decided ? [approval] : [],
   );
+  if (!requests.length) {
+    observations.delete(approvalScope);
+    return undefined;
+  }
   const previous = observations.get(approvalScope);
   if (
     previous?.requests.length === requests.length &&
     requests.every((request, index) => previous.requests[index] === request)
   ) {
-    snapshot.approvalRevision = previous.revision;
-  } else {
-    snapshot.approvalRevision = crypto.randomUUID();
-    observations.set(approvalScope, { requests, revision: snapshot.approvalRevision });
+    return previous.revision;
   }
-  return snapshot;
+  const revision = crypto.randomUUID();
+  observations.set(approvalScope, { requests, revision });
+  return revision;
 }
 
 export function lastAssistantText(session: Session): string | null {
