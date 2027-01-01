@@ -54,7 +54,8 @@ pub(super) fn report(
             && field("state") == Some("delivered")
             && field("integration") == Some("verified locally")
             && field("risks") == Some("none")
-            && field("skipped") == Some("none");
+            && field("skipped") == Some("none")
+            && has_publication_tail(path, text);
         let (newest, closed) = latest.entry((task, agent)).or_insert((date, complete));
         if date == *newest {
             *closed &= complete;
@@ -105,13 +106,21 @@ mod tests {
     use super::*;
 
     fn candidate(new_date: &str, state: &str, note: &str) -> bool {
+        candidate_with_cut(new_date, state, note, None)
+    }
+
+    fn candidate_with_cut(new_date: &str, state: &str, note: &str, cut: Option<&str>) -> bool {
         let mut docs = BTreeMap::new();
         for (date, digit, status) in [("2001-01-01", "a", "delivered"), (new_date, "b", state)] {
             let id = digit.repeat(64);
             docs.insert(
                 format!(".voktty/continuity/handoffs/{date}-1200-dev-{id}.md"),
-                format!("# Handoff v1 · T-1\n- task: T-1\n- agent: dev\n- id: {id}\n- state: {status}\n- integration: verified locally\n- skipped: none\n- risks: none\n"),
+                format!("# Handoff v1 · T-1\n- task: T-1\n- agent: dev\n- id: {id}\n- state: {status}\n- integration: verified locally\n- skipped: none\n- risks: none\n- integratedAt: unknown\n"),
             );
+            if cut == Some(digit) {
+                let text = docs.last_entry().unwrap().into_mut();
+                text.truncate(text.find("- integratedAt:").unwrap());
+            }
         }
         docs.insert("plans/TRACKING.md".into(), note.into());
         report(&docs, &json!({}), 10, std::path::Path::new("fixture"))["findings"]
@@ -134,13 +143,25 @@ mod tests {
     }
 
     #[test]
+    fn truncated_publications_cannot_support_an_archive_proposal() {
+        for digit in ["a", "b"] {
+            assert!(!candidate_with_cut(
+                "2001-01-02",
+                "delivered",
+                "",
+                Some(digit)
+            ));
+        }
+    }
+
+    #[test]
     fn invalid_successor_cannot_replace_the_last_usable_handoff() {
         let mut docs = BTreeMap::new();
         for (day, digit) in [(1, "a"), (2, "c"), (2, "b")] {
             let id = digit.repeat(64);
             let path = format!(".voktty/continuity/handoffs/2001-01-0{day}-1200-dev-{id}.md");
             let recorded = if digit == "b" { "invalid" } else { &id };
-            docs.insert(path, format!("# Handoff v1 · T-1\n- task: T-1\n- agent: dev\n- id: {recorded}\n- state: delivered\n- integration: verified locally\n- skipped: none\n- risks: none\n"));
+            docs.insert(path, format!("# Handoff v1 · T-1\n- task: T-1\n- agent: dev\n- id: {recorded}\n- state: delivered\n- integration: verified locally\n- skipped: none\n- risks: none\n- integratedAt: unknown\n"));
         }
         for _ in 0..2 {
             let result = report(&docs, &json!({}), 10, std::path::Path::new("fixture"));

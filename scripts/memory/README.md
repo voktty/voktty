@@ -251,6 +251,9 @@ report means the bounded reference scan stopped early. Check preservation after 
    UTC days older than the archive threshold. Use the current commit for both
    base and revision, with `none` for risks and skipped checks. Commit the
    handoffs. With no active references, expect three archive suggestions.
+   Temporarily remove the final `- integratedAt: unknown` line from the
+   newest publication. Expect no archive suggestions for this task and
+   agent. Restore the exact bytes before continuing.
 3. Save the preview digest. Mark the task as waiting in a plan. The old
    digest must fail revalidation and the new preview must omit all three
    suggestions. Restore the plan and verify the original digest returns.
