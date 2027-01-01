@@ -71,6 +71,21 @@ the project: read the file.
 Do not read the whole folder at the start. Read what the task needs, and do
 not reread what you already read in this session unless it changed.
 
+## Assess delegation
+
+At startup, on resume and when scope changes, recover the goal, blockers
+and active assignments first. Check reservations and results before
+suggesting new work. Keep small, sequential or overlapping edits with
+one owner. Ask only for a missing decision that changes the split.
+
+When proactive suggestions are allowed, offer a split for two independent,
+testable outcomes. Name owners, scopes, dependencies, checks and who
+integrates. State capacity and cost limits, including unknowns, and offer
+a solo alternative. In manual mode wait for a request. Do not repeat an
+offer for unchanged scope or after rejection. A proposal assigns no role.
+Require applicable consent before delegating, starting agents or spending
+quota on extra turns.
+
 ## Empty or stale memory
 
 If `PROJECT.md` or `CONTEXT.md` still hold only their seed text, or clearly

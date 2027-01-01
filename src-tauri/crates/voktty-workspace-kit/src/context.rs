@@ -314,7 +314,7 @@ fn context_packet(
     let known_seeds = config.get("values").is_some()
         && matches!(
             config["kitVersion"].as_str(),
-            Some(version) if version == "1.3.0" || Value::String(version.to_owned()) == manifest()["version"]
+            Some(version) if matches!(version, "1.3.0" | "1.5.0") || Value::String(version.to_owned()) == manifest()["version"]
         );
     let content_state = if js_trim(project).is_empty()
         || js_trim(context).is_empty()

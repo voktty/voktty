@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHarnessMemoryDelivery } from "@/modules/harness/lib/harnessMemoryDelivery";
-import type { MemoryContextResult } from "@/modules/workspace-kit/lib/context";
+import corpus from "@/../templates/workspace-kit/conformance/memory-context.json";
+import {
+  buildMemoryContext,
+  instructionFingerprint,
+  type MemoryContextResult,
+} from "@/modules/workspace-kit/lib/context";
+import { loadKitTemplate } from "@/modules/workspace-kit/lib/resources";
+import { renderKitTemplate } from "@/modules/workspace-kit/lib/template";
 import type { MemoryConversation } from "@/modules/workspace-kit/lib/memoryConversation";
 
 const bridge = vi.hoisted(() => ({
@@ -177,6 +184,42 @@ afterEach(async () => {
   await stopCodexSession(base.sessionId);
   __codexTestReset();
   resetHarnessIdlePark();
+});
+
+it("delivers the new kit delegation guidance once on resume", async () => {
+  const snapshot = structuredClone(corpus.baseline);
+  const files = renderKitTemplate(await loadKitTemplate(), {
+    project_name: "Fixture",
+    language: "en",
+    created_at: "2027-01-01",
+  });
+  const init = snapshot.instructions.files.find(
+    (entry) => entry.path === ".voktty/INIT.md",
+  );
+  const rendered = files.find((file) => file.path === init?.path);
+  if (!init || !rendered) throw new Error("Missing INIT");
+  init.fact = { kind: "file", text: rendered.text };
+  const fingerprint = await instructionFingerprint(
+    JSON.stringify(snapshot.instructions),
+  );
+  snapshot.use.instructionDigest = snapshot.use.trust.instructionDigest =
+    fingerprint.digest;
+  const memory = await buildMemoryContext(JSON.stringify(snapshot));
+  expect(memory.packet?.bytes).toBeLessThanOrEqual(24 * 1024);
+  expect(memory.packet?.text.match(/## Assess delegation/g)).toHaveLength(1);
+  const f = fixture();
+  f.read.mockResolvedValue(memory);
+  const input = { ...base, text: "continúa", projectMemory: f.source };
+  const user = { type: "text", text: input.text };
+  const pending = sendCodexTurn(input);
+  expect((await wait("turn/start")).params?.input).toEqual([
+    { type: "text", text: memory.packet?.text },
+    user,
+  ]);
+  await finish(pending);
+  const repeat = sendCodexTurn(input);
+  expect((await wait("turn/start", 2)).params?.input).toEqual([user]);
+  await finish(repeat);
 });
 
 it("preserves the existing RPC input byte for byte when memory is absent", async () => {

@@ -219,7 +219,9 @@ export async function buildMemoryContext(
     );
   const knownSeeds =
     config.values !== undefined &&
-    (config.kitVersion === "1.3.0" || config.kitVersion === manifest.version);
+    (config.kitVersion === "1.3.0" ||
+      config.kitVersion === "1.5.0" ||
+      config.kitVersion === manifest.version);
   const contentState =
     !input.project.text.trim() ||
     !input.context.text.trim() ||
