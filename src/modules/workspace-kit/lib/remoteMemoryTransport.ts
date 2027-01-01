@@ -30,9 +30,10 @@ const openCommands = new Set([
 
 export function createRemoteMemoryTransport(
   target: MemoryPanelTarget,
+  onRetire?: () => void,
 ): MemoryTransport {
   if (owners >= 256) memoryFailure("busy");
-  const source = captureRemoteMemorySource(target);
+  const source = captureRemoteMemorySource(target, onRetire);
   owners += 1;
   let references = 0;
   let opening: Promise<RemoteSessionLease> | null = null;
@@ -40,9 +41,13 @@ export function createRemoteMemoryTransport(
   let lost = false;
   let disposed = false;
   let requests = 0;
-  const unsubscribe = remoteSessions.subscribe(() => {
-    if (lease && !member()) lost = true;
-  });
+  const unsubscribe = remoteSessions.subscribe(checkMembership);
+  function checkMembership() {
+    if (lease && !lost && !member()) {
+      lost = true;
+      onRetire?.();
+    }
+  }
   function member() {
     return (
       lease !== null &&
@@ -60,10 +65,8 @@ export function createRemoteMemoryTransport(
   function checkSource() {
     if (lost || disposed) memoryFailure("cancelled");
     source.check();
-    if (lease && !member()) {
-      lost = true;
-      memoryFailure("cancelled");
-    }
+    checkMembership();
+    if (lost) memoryFailure("cancelled");
   }
   async function acquire() {
     opening ??= remoteSessions

@@ -12,6 +12,73 @@ import { createNativeMemoryPresentation } from "@/modules/workspace-kit/lib/nati
 import { TeamMemoryHistory } from "@/modules/workspace-kit/components/MemoryHistory";
 import { createRemoteMemoryTransport } from "@/modules/workspace-kit/lib/remoteMemoryTransport";
 import { remoteSessions } from "@/modules/remote/sessionManager";
+import { ProjectMemoryButton } from "@/modules/workspace-kit/components/ProjectMemoryButton";
+import { t } from "@/modules/i18n";
+import { remotePath } from "@/modules/connections/model/remoteProjects";
+
+async function waitForPanel(step, find) {
+  stage = step;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const result = find();
+    if (result) return result;
+    await new Promise((resolve) => setTimeout(resolve, 75));
+  }
+  throw new Error("Missing panel state");
+}
+
+async function checkRemotePanel(target, snapshot, disconnect) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const render = (target) =>
+    flushSync(() => view.render(createElement(ProjectMemoryButton, { target })));
+  try {
+    stage = "trigger";
+    render(target);
+    host.querySelector("button").click();
+    const browse = await waitForPanel("browse", () =>
+      [...(dialog()?.querySelectorAll("button") ?? [])].find(
+        (button) => !button.disabled && button.textContent === t("common.browse"),
+      ),
+    );
+    if (dialog().querySelector("dd")?.textContent !== target.path)
+      throw new Error("Wrong memory directory");
+    browse.click();
+    const panel = await waitForPanel("catalog", () =>
+      dialog()?.querySelector("fieldset button") && dialog(),
+    );
+    if (
+      !panel.textContent.includes(t("projectMemory.history.localOnly")) ||
+      panel.textContent.includes(t("projectMemory.recordHandoff"))
+    ) throw new Error("Incorrect SSH actions");
+    const documents = snapshot.files.filter(
+      (file) => file.fact.kind === "file" && file.fact.text,
+    );
+    if (documents.length < 2) throw new Error("Incomplete fixture");
+    for (const file of documents.slice(0, 2)) {
+      stage = "document";
+      const option = [...panel.querySelectorAll("fieldset button")].find(
+        (button) => button.textContent === file.path,
+      );
+      option.click();
+      await waitForPanel("content", () =>
+        option.getAttribute("aria-pressed") === "true" &&
+        panel.querySelector("pre")?.textContent === file.fact.text,
+      );
+    }
+    if (disconnect) {
+      await disconnect();
+      await waitForPanel("disconnected", () =>
+        panel.querySelector("[role=alert]") && !panel.querySelector("pre"),
+      );
+    }
+    render(null);
+    await waitForPanel("withdraw", () => !dialog() && !panel.isConnected);
+  } finally {
+    view.unmount();
+    host.remove();
+  }
+}
 
 async function expectCancelled(operation) {
   try {
@@ -34,11 +101,12 @@ async function checkRemote(path) {
     port: 22,
   };
   const environment = { kind: "ssh", connection, root: path };
-  const transport = createRemoteMemoryTransport({
+  const target = {
     path,
     environment,
     source: "terminal:fixture",
-  });
+  };
+  const transport = createRemoteMemoryTransport(target);
   let disconnect = false;
   let received = false;
   const client = createNativeMemoryPresentation({
@@ -64,9 +132,20 @@ async function checkRemote(path) {
       throw new Error("Missing kit");
     stage = "history";
     await expectCancelled(client.history(selection, path, null));
-    stage = "disconnect";
-    disconnect = true;
-    await expectCancelled(client.documents(selection, path));
+    await checkRemotePanel(target, snapshot);
+    await checkRemotePanel(
+      {
+        ...target,
+        path: remotePath("voktty-ssh-" + connection.id, path),
+        source: "harness:fixture",
+      },
+      snapshot,
+      async () => {
+        stage = "disconnect";
+        disconnect = true;
+        await expectCancelled(client.documents(selection, path));
+      },
+    );
     stage = "retired";
     if (!received) throw new Error("Missing late reply");
     await expectCancelled(client.documents(selection, path));

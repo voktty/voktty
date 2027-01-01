@@ -825,6 +825,50 @@ it("retires namespace receipts after a project removal even if restored immediat
   });
 });
 
+it.each(["disconnect", "profile", "pending", "ready"])(
+  "withdraws the document panel on SSH retirement during %s",
+  async (reason) => {
+    initialized = true;
+    const states: MemoryPanelState[] = [];
+    const panel = createMemoryPanelController(namespace, (state) =>
+      states.push(state),
+    );
+    const gate = deferred<void>();
+    const started = deferred<void>();
+    try {
+      await panel.load();
+      if (reason === "ready") {
+        expect(last(states)?.status).toBe("ready");
+        await pool.closeProfile(profile.id);
+        expect(last(states)).toEqual({ status: "error", code: "cancelled" });
+        return;
+      }
+      io.request.mockImplementation(async (_id: number, request: RemoteRequest) => {
+        if (request.params?.operation === "documents") {
+          started.resolve();
+          if (reason === "pending") await gate.promise;
+        }
+        return response(request, operation(request.params ?? {}));
+      });
+      const read = panel.browseDocuments();
+      await started.promise;
+      if (reason !== "pending") await read;
+      expect(last(states)?.status).toBe(
+        reason === "pending" ? "documentsLoading" : "documentsReady",
+      );
+      if (reason === "profile") usePreferencesStore.setState({ sshConnections: [] });
+      else await pool.closeProfile(profile.id);
+      gate.resolve();
+      await read;
+      expect(last(states)).toEqual({ status: "error", code: "cancelled" });
+      expect(open).toHaveBeenCalledOnce();
+    } finally {
+      gate.resolve();
+      await panel.dispose();
+    }
+  },
+);
+
 it("never reconnects or moves receipts after the original helper is closed", async () => {
   const owner = client();
   const selected = await owner.select(target.path, target.environment);

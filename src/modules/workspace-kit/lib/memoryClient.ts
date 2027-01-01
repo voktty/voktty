@@ -3,7 +3,10 @@ import { createNativeMemoryPresentation } from "@/modules/workspace-kit/lib/nati
 import { createRemoteMemoryTransport } from "@/modules/workspace-kit/lib/remoteMemoryTransport";
 import type { MemoryTransport } from "@/modules/workspace-kit/lib/memoryTransport";
 
-export function createMemoryClient(target: MemoryPanelTarget) {
+export function createMemoryClient(
+  target: MemoryPanelTarget,
+  onRetire?: () => void,
+) {
   const captured = structuredClone(target);
   let remote: MemoryTransport | null = null;
   let failure: unknown;
@@ -11,7 +14,7 @@ export function createMemoryClient(target: MemoryPanelTarget) {
     target.environment.kind === "ssh" || target.path.startsWith("remote://");
   if (usesRemote) {
     try {
-      remote = createRemoteMemoryTransport(captured);
+      remote = createRemoteMemoryTransport(captured, onRetire);
     } catch (error) {
       failure = error;
     }

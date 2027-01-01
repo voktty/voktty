@@ -304,10 +304,13 @@ rejection of a different root and an unsupported history operation, then
 reads the bound context. The client and server share a temporary project.
 The runner then starts the Desktop restart check below with the debug helper.
 On each launch the test view selects a project initialized by the current CLI,
-reads documents over SSH and checks that local history is unavailable. It closes
-the profile after receiving a second reply but before presenting it. The view
-must reject that reply and subsequent reads, then release the retired session.
-This exercises the presentation client without driving the graphical picker.
+reads documents over SSH and checks that local history is unavailable.
+It opens the Memory dialog for both a terminal path and a Harness remote URI,
+selects two documents in Browse and compares their text with the SSH snapshot.
+Removing the target must close the dialog. Disconnecting the profile while
+Browse is open must withdraw the text and show an error. The client must
+discard a reply held across that disconnect and reject subsequent reads.
+The fixture supplies the connection directly and does not drive the SSH editor.
 The separate release test uses a kit created by the bundled helper itself.
 
 To exercise the Desktop part against a freshly built Linux x86_64 release

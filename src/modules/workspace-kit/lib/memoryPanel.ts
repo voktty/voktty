@@ -113,7 +113,7 @@ function closeEntry(entry: Entry): Promise<boolean> {
 export function createMemoryPanelController(
   target: MemoryPanelTarget,
   publish: (state: MemoryPanelState) => void,
-  createClient: () => Client = () => createMemoryClient(target),
+  createClient?: () => Client,
   authorizeDirectory: (path: string) => Promise<string> = (path) => {
     if (target.environment.kind !== "local" || path.startsWith("remote://"))
       return Promise.reject({ code: "unsupported" });
@@ -127,7 +127,9 @@ export function createMemoryPanelController(
     });
   const captured = structuredClone(target);
   const entry: Entry = {
-    client: createClient(),
+    client: createClient
+      ? createClient()
+      : createMemoryClient(target, retireObservation),
     retired: false,
     closing: null,
   };
@@ -148,6 +150,16 @@ export function createMemoryPanelController(
       publish(next);
     }
   };
+  function retireObservation() {
+    if (
+      state.status === "ready" ||
+      state.status === "documentsReady" ||
+      state.status === "documentsLoading" ||
+      state.status === "documentsError"
+    ) {
+      notify({ status: "error", code: "cancelled" });
+    }
+  }
   function run(inspectAncestors = false, authorize = false) {
     if (entry.retired) return Promise.resolve();
     if (pending) return pending;

@@ -204,11 +204,9 @@ try {
   server.listen(5173, "127.0.0.1");
   await once(server, "listening");
   await check(await check());
-  console.log(
-    "Desktop restart, private history and acknowledgement checks passed",
-  );
 } finally {
   server.close();
   server.closeAllConnections();
-  await rm(home, { recursive: true, force: true });
+  await rm(home, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
 }
+console.log("Desktop restart, private history and acknowledgement checks passed");
