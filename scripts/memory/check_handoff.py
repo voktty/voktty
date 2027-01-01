@@ -3,10 +3,59 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shutil
+import signal
 import socket
 from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
+import sys
+from tempfile import TemporaryDirectory, TemporaryFile
+
+
+def check_interruption(cli, root, env, memory, verdict):
+    if sys.platform != "linux" or not shutil.which("prlimit"):
+        print("Skipped interrupted publication (requires Linux prlimit)", file=sys.stderr)
+        return
+    preview = memory("finish", "--preview", verdict=verdict)
+    target = root / preview["path"]
+    body = preview["text"].encode("utf-8")
+    original = set(target.parent.iterdir())
+    args = ["finish", "--accept-review", preview["review"]]
+
+    def interrupt(limit):
+        # A regular stdout file makes the same limit apply to the CLI receipt.
+        with TemporaryFile() as output:
+            process = subprocess.run(
+                ["prlimit", f"--fsize={limit}:{limit}", "--", cli, "memory", *args, "--json"],
+                cwd=root, env=env, input=json.dumps(verdict).encode(), stdout=output,
+                stderr=subprocess.PIPE, timeout=30,
+            )
+            if process.returncode != -signal.SIGXFSZ:
+                raise RuntimeError("Publication did not hit the expected file size limit")
+            return output.tell()
+
+    if interrupt(len(body) - 1) or target.exists():
+        raise RuntimeError("Partial handoff became visible")
+    leftovers = set(target.parent.iterdir()) - original
+    if len(leftovers) != 1:
+        raise RuntimeError("Unexpected interrupted staging inventory")
+    stage = leftovers.pop()
+    if not stage.name.startswith(".voktty-stage-") or stage.read_bytes() != body[:-1]:
+        raise RuntimeError("Expected an incomplete staging file")
+    if memory("brief", verdict["task"]).get("latestHandoff"):
+        raise RuntimeError("Staging supplied a handoff")
+    if memory("finish", "--preview", verdict=verdict) != preview:
+        raise RuntimeError("Interrupted write invalidated the reviewed publication")
+
+    if interrupt(len(body)) != len(body) or target.read_bytes() != body:
+        raise RuntimeError("Lost receipt did not leave the complete reviewed handoff")
+    published = target.stat()
+    retry = memory(*args, verdict=verdict)
+    if (retry != dict(preview, published=True) or not os.path.samestat(published, target.stat())
+            or set(target.parent.iterdir()) != original | {stage, target}
+            or stage.read_bytes() != body[:-1] or target.read_bytes() != body):
+        raise RuntimeError("Retry changed the publication or unrelated staging bytes")
+    print("Interrupted staging, lost receipt and publication retry passed")
 
 
 def verify(cli, root):
@@ -160,6 +209,38 @@ def verify(cli, root):
     verdict.update(deliveredAt="2026-01-01-1220", state="delivered", risks="none", next="review")
     publish("verified locally")
     reject(second, b"stale")
+
+    git("checkout", "-qb", "older-handoff")
+    older = dict(verdict, task="T-83", deliveredAt="2026-01-01-1230")
+    plan = memory("finish", "--preview", verdict=older)
+    previous = memory("finish", "--accept-review", plan["review"], verdict=older)
+    previous_id = memory("brief", older["task"])["latestHandoff"]["digest"]
+    git("add", "-f", previous["path"])
+    git("commit", "-qm", "Record earlier delivery")
+    git("checkout", "-q", "main")
+    if (root / previous["path"]).exists():
+        raise RuntimeError("Earlier handoff remained on the main branch")
+    newer = dict(older, deliveredAt="2026-01-01-1240", state="blocked", risks="pending review")
+    plan = memory("finish", "--preview", verdict=newer)
+    current = memory("finish", "--accept-review", plan["review"], verdict=newer)
+    git("add", "-f", current["path"])
+    git("commit", "-qm", "Record current blocker")
+    git("merge", "-q", "--no-edit", "older-handoff")
+    if (root / previous["path"]).read_bytes() != previous["text"].encode("utf-8"):
+        raise RuntimeError("Merge did not restore the original evidence")
+    latest = memory("brief", newer["task"])["latestHandoff"]
+    if latest["path"] != current["path"] or latest["state"] != "blocked":
+        raise RuntimeError("Merged older branch replaced the current blocker")
+    reject(previous_id, b"stale", task=older["task"])
+
+    unknown = dict(verdict, task="T-84", revision="unknown", base="unknown")
+    check_interruption(cli, root, env, memory, unknown)
+    plan = memory("finish", "--preview", verdict=unknown)
+    memory("finish", "--accept-review", plan["review"], verdict=unknown)
+    latest = memory("brief", unknown["task"])["latestHandoff"]
+    if latest["integration"] != "unverified":
+        raise RuntimeError("A handoff without a revision claimed integration")
+    reject(latest["digest"], b"incompatible", task=unknown["task"])
 
 
 if __name__ == "__main__":

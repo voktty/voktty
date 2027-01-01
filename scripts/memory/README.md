@@ -324,7 +324,17 @@ fields as simulated context to the Codex and Claude delivery layer. Each adapter
 needs its own acknowledgement before it can omit an unchanged prefix.
 This does not establish automatic inclusion of handoffs in context.
 The engine and SSH tests simulate transports. The Python check uses a mock
-Desktop control endpoint for offers. These checks do not exercise a graphical
+Desktop control endpoint for offers. It merges an older delivery into a branch
+with a newer blocker and verifies that the old receipt stays stale. A handoff
+without a revision must remain unverified.
+
+On Linux with `prlimit`, the Python check interrupts `memory finish` twice.
+The first limit stops the staging write one byte short. The second permits
+publication but interrupts the JSON receipt. The retry must return the reviewed
+bytes without replacing the file or deleting the earlier staging remnant.
+Other platforms explicitly skip the interruption check.
+
+These checks do not exercise a graphical
 session, a live SSH host or a real provider.
 
 ## Checking project memory over OpenSSH
