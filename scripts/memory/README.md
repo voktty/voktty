@@ -479,3 +479,42 @@ The benchmark creates disposable installations and compares 12 synthetic retriev
 three sizes. It checks repeatability and exact wrapper parity, compares project file
 hashes and modification times, and measures response bytes and retrieval time. It does not measure provider
 tokens, cache hits, end-to-end agent accuracy or mandatory startup instructions.
+
+### Checking query growth and recovery
+
+Use two disposable projects. For each, copy only the active default
+`.voktty/kit.json` from a fresh installation and create `.voktty/plans`.
+Keep other Markdown files out of the fixture so they cannot affect the totals.
+Run the native CLI by absolute path with an empty directory on PATH.
+
+| Limit under test | Files in plans | Bytes per file | Expected `readBytes` |
+| --- | ---: | ---: | ---: |
+| Document count | 2,048 | 32 | 65,536 |
+| Total text | 512 | 32,768 | 16,777,216 |
+
+1. Use distinct numbered Markdown filenames. Start the first file with
+   `T-42 ` and fill the remaining bytes of every file with ASCII letters.
+   Record file hashes and modification times.
+2. Save the JSON response to `memory query T-42 --json` outside the project.
+   Expect one match and the byte count above.
+3. Add a one-byte `extra.md` and repeat. Expect a nonzero exit with
+   `error.code` equal to `memory_limit` and no partial result.
+4. Remove only the added fixture file and repeat. Compare the entire JSON
+   response, file hashes and modification times with the baseline.
+
+### Synthetic retrieval results
+
+Linux, corpus version 2, CLI 1.0.21, January 1, 2027. Each profile passed
+all 12 cases with identical native and wrapper output across three runs.
+Project contents and modification times were unchanged.
+
+| Profile | Full response bytes | Query response bytes | Document bytes scanned | Median reduction per case |
+| --- | ---: | ---: | ---: | ---: |
+| Solo | 14,160 | 5,537 | 27,468 | 61.02% |
+| Team | 23,172 | 5,537 | 36,252 | 76.18% |
+| Large | 3,626,508 | 5,546 | 3,559,320 | 99.85% |
+
+Byte columns sum one response or scan per case. The median uses
+`1 - sentBytes / baselineBytes` for each case. The full response contains the
+synthetic corpus with filenames. The native scan also visits installed kit
+documents. Small responses can still require reading the entire query scope.
