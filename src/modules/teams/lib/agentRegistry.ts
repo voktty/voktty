@@ -9,6 +9,8 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
+export const subscribeTeamRegistry = subscribe;
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

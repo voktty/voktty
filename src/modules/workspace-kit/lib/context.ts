@@ -221,6 +221,7 @@ export async function buildMemoryContext(
     config.values !== undefined &&
     (config.kitVersion === "1.3.0" ||
       config.kitVersion === "1.5.0" ||
+      config.kitVersion === "1.5.1" ||
       config.kitVersion === manifest.version);
   const contentState =
     !input.project.text.trim() ||

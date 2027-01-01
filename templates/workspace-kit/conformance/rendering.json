@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "templateVersion": "1.5.1",
+  "templateVersion": "1.5.2",
   "values": {
     "project_name": "Conformance fixture",
     "language": "es",
@@ -20,7 +20,7 @@
         {
           "path": ".voktty/INIT.md",
           "kind": "base",
-          "sha256": "f6119075251b934f6792da06e1037706d82efba6a4e9b07e9a814b7e89adc711"
+          "sha256": "4b893b7d50c4ae156da333b959af4804c3b43770ddbe62b585c89a6606fd8de3"
         },
         {
           "path": ".voktty/RULES.md",
@@ -35,7 +35,7 @@
         {
           "path": ".voktty/README.md",
           "kind": "base",
-          "sha256": "d412da6869c1895a0f69551d7a60595d7ed43c4c8bfda69c33e06eb3a032cbc7"
+          "sha256": "849b2cc3603b0633498ef21cb51a19518c4a13b815eff73ba6e2dd443a712a2b"
         },
         {
           "path": ".voktty/PROJECT.md",
@@ -50,7 +50,7 @@
         {
           "path": ".voktty/kit.json",
           "kind": "content",
-          "sha256": "9eb9ea283d422a5e0cda60853246063a4c85c512dc28fbc22ebfc2c62aad3df6"
+          "sha256": "e8d557f5e4ec74adbf96f06bf12b4cbf6b2e511d53fcdb82091294f4eb38a84b"
         },
         {
           "path": ".voktty/kit.schema.json",
@@ -145,7 +145,7 @@
         {
           "path": ".voktty/continuity/CHANGELOG.md",
           "kind": "content",
-          "sha256": "3c07d79fe55a0ee8d891d40d354abe8d6822fab295b59841e9a1a52c97a1ba92"
+          "sha256": "7aab137aa4c5a6284e2d260442e104865973041d59d647acc7c4f6f00aaebb5f"
         },
         {
           "path": ".voktty/continuity/handoffs/README.md",
@@ -227,7 +227,7 @@
         {
           "path": ".voktty/INIT.md",
           "kind": "base",
-          "sha256": "1e7a69f10a935699d97727113a8f579242383458102a9d5b08b779f057cb7702"
+          "sha256": "86147a20318a49af27819502e55e1022503fe10285b6c15334195a90fa0ee517"
         },
         {
           "path": ".voktty/RULES.md",
@@ -242,7 +242,7 @@
         {
           "path": ".voktty/README.md",
           "kind": "base",
-          "sha256": "886ff65fc3bfc7b26de4998c942aa6bd4948029e778d38fb02215ce70df9b9d1"
+          "sha256": "2d97bcd084534003978b9b8bb0ed1757202abee89bbbf6ab88ca8426db8f6673"
         },
         {
           "path": ".voktty/PROJECT.md",
@@ -257,7 +257,7 @@
         {
           "path": ".voktty/kit.json",
           "kind": "content",
-          "sha256": "f696c7e87e4c738f583e4275d4b547844816e8169fb9ac4b0f2ba8db529c439d"
+          "sha256": "e2e15a27a7de4c40b6fec68eb14aaf75601a5693859fc8ff3f7151d2ec0f0c83"
         },
         {
           "path": ".voktty/kit.schema.json",
@@ -352,7 +352,7 @@
         {
           "path": ".voktty/continuity/CHANGELOG.md",
           "kind": "content",
-          "sha256": "3c07d79fe55a0ee8d891d40d354abe8d6822fab295b59841e9a1a52c97a1ba92"
+          "sha256": "7aab137aa4c5a6284e2d260442e104865973041d59d647acc7c4f6f00aaebb5f"
         },
         {
           "path": ".voktty/continuity/handoffs/README.md",

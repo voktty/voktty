@@ -1,5 +1,7 @@
 import { ChevronDown, GripVertical, X } from "../chrome/icons";
 import {
+  lazy,
+  Suspense,
   memo,
   useCallback,
   useEffect,
@@ -50,6 +52,18 @@ import {
 } from "../lib/projectChatBackground";
 import { projectChatBackgroundSrc } from "../lib/chatBackground";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
+
+const DelegationReview = lazy(() => import("@/modules/orchestration/ui/DelegationReview"));
+
+function hasReview(blocks: Block[]) {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index];
+    if (block.role === "user") return false;
+    if (block.role === "assistant")
+      return !block.streaming && block.text.length <= 32768 && block.text.includes("```voktty-proposal");
+  }
+  return false;
+}
 
 export type SessionPaneProps = {
   session: Session;
@@ -515,6 +529,12 @@ export const SessionPane = memo(function SessionPane({
                 onRevealReady={onRevealReady}
                 latestTurnAccessory={
                   session.inboxAsk ? undefined : (
+                    <>
+                    {!session.busy && hasReview(session.blocks) && (
+                      <Suspense fallback={null}>
+                        <DelegationReview session={session} checkout={workCwd} />
+                      </Suspense>
+                    )}
                     <SessionReview
                       sessionId={session.id}
                       cwd={workCwd}
@@ -523,6 +543,7 @@ export const SessionPane = memo(function SessionPane({
                       undoLocked={undoLocked}
                       onOpenDiff={onOpenDiff}
                     />
+                    </>
                   )
                 }
               />

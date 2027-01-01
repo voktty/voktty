@@ -314,7 +314,7 @@ fn k6_fixture_preserves_migrated_context_and_reports_startup_bytes() {
     // Configure multi-slot `browser` resource policy in kit.json (K3/K5).
     let kit_path = root.join(".voktty/kit.json");
     let mut kit_doc: Value = serde_json::from_str(&fs::read_to_string(&kit_path).unwrap()).unwrap();
-    assert_eq!(kit_doc["kitVersion"], "1.5.1");
+    assert_eq!(kit_doc["kitVersion"], "1.5.2");
     assert_eq!(kit_doc["schema"], 2);
     assert_eq!(kit_doc["activation"], "pending");
     kit_doc["policies"]["resources"] = serde_json::json!([

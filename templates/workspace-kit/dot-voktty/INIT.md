@@ -86,6 +86,24 @@ offer for unchanged scope or after rejection. A proposal assigns no role.
 Require applicable consent before delegating, starting agents or spending
 quota on extra turns.
 
+For a concrete offer, finish the reply with one fenced JSON block tagged
+`voktty-proposal`. Use the following fields only. Replace the sample values
+and include two to six assignments. Use project-relative paths and exact
+dependency IDs. Use null for unknown owners, models or work status. Name
+a model only with evidence of availability. Set work to "clear" only after
+checking activity and reservations. Otherwise recover existing work first.
+A review or local edit never launches an agent or authorizes execution.
+
+    {"task":"stable task name","revision":"observed scope revision",
+     "work":"clear","integrate":"who reviews and combines the work",
+     "retain":"what the requester keeps","solo":"individual approach",
+     "tasks":[{"id":"a","goal":"objective","owner":null,"model":null,
+       "reads":[],"files":["src/example"],"dependsOn":[],"output":"artifact",
+       "check":"test","done":"observable acceptance criterion"},
+       {"id":"b","goal":"second objective","owner":null,"model":null,
+       "reads":[],"files":["docs/example"],"dependsOn":[],"output":"artifact",
+       "check":"test","done":"observable acceptance criterion"}]}
+
 ## Empty or stale memory
 
 If `PROJECT.md` or `CONTEXT.md` still hold only their seed text, or clearly
