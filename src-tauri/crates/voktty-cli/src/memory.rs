@@ -25,6 +25,7 @@ mod query;
 #[derive(Debug, PartialEq)]
 pub(super) enum MemoryCommand {
     Help,
+    Watch(query::watch::Options),
     Query(Box<query::Options>),
     Status { project: Option<PathBuf> },
     Activate(activate::ActivateOptions),
@@ -73,6 +74,7 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
             }
             Ok(MemoryCommand::Status { project })
         }
+        "watch" => query::watch::parse(args.collect()),
         "activate" => activate::parse(args.collect()),
         "assignment" | "ack" | "events" | "review" | "finish" | "query" | "brief" | "delta" => query::parse(command,args.collect()),
         "check" => check::parse(args.collect()),
@@ -82,7 +84,7 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<MemoryCommand, CliError> {
         "measure" => measure::parse(args.collect()),
         "recover" => recovery::parse(args.collect()),
         _ => Err(usage_error(
-            "available memory commands: status|init|activate|migrate|recover|run|measure|check|query|brief|delta|assignment|finish|events|ack|review; use memory --help",
+            "available memory commands: status|init|activate|migrate|recover|run|measure|check|query|brief|delta|assignment|finish|events|ack|review|watch; use memory --help",
         )),
     }
 }
@@ -216,7 +218,9 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
         MemoryCommand::Help => {
             println!("Assign: voktty memory assignment (--preview | --accept-review <digest>) < assignment.json");
             println!("Watch: voktty memory ack <consumer> --state-dir <private-directory> --batch <id>");
-            println!("Watch: voktty memory events <consumer> --state-dir <private-directory> [--limit N]");
+            println!("Poll: voktty memory events <consumer> --state-dir <private-directory> [--limit N]");
+            println!("Linux foreground: memory watch [off] | memory watch notice --project <absolute-root> --seconds <1..3600> | memory watch wake --project <absolute-root> --seconds <1..3600> --coordinator local-review --turns <1..32> --cost-micros 0 [--after-seconds <0..3600>]");
+            println!("New handoffs only. Local read-only review, no model calls. Stop with Ctrl+C. Each line is a separate receipt.");
             println!("Reservation age alert: add --resource-ttl-seconds <positive seconds> to events, history and ack. Never releases slots.");
             println!("Workbench: add --test-of <task-id> to events, history and ack");
             println!("Team streams: add one of --approval-of, --verdict-of, --messages-from, --resolved-of or --compaction-of followed by an agent name to events, history and ack");
@@ -240,6 +244,7 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("Usage: voktty memory status [--project <directory>] [--json]\n       voktty memory init [--project <directory>] [--set <name=value>]...\n                          [--push-policy owner|after-release|free]\n                          [--production-policy owner|delegated:<role>]\n                          [--rules-mode full|project-owned] [--plans-dir <dir>]\n                          [--activation pending|active] [--overlaps] [--upgrade-schema]\n                          [--preview | --accept-plan <sha256>] [--json]\n\nStatus reads markers without changing project files. Init creates or repairs the\nproject kit and both AGENTS.md/CLAUDE.md links in the current directory.\nUse --project for another directory or --preview to inspect without writing.\nWith --activation pending, AGENTS.md/CLAUDE.md links are left untouched until\nvoktty memory activate runs. --upgrade-schema updates a schema 1 kit to schema 2\nwith updated kit.lock.json without changing existing behavior.\nInit never opens application memory storage or starts an agent.\nExisting rules and private-ignore replacements require a reviewed --accept-plan\nor interactive acceptance. Unknown conflicts are never overwritten.\nCompatibility: --yes and --link-agents/--link-claude remain accepted; --yes never\nbypasses the reviewed digest for replacements.\n--set names: project_name, project_summary, owner_title, primary_branch, verify_commands,\n             language, created_at (YYYY-MM-DD), default_runtime, default_model.\nDefaults: folder name, current UTC date, English and the shared template defaults.\nProject memory may be committed to Git; review content before sharing it.");
             Ok(ExitCode::SUCCESS)
         }
+        MemoryCommand::Watch(options) => query::watch::run(options, as_json),
         MemoryCommand::Activate(options) => activate::run(options, as_json),
         MemoryCommand::Check(options) => check::run(options, as_json),
         MemoryCommand::Init(options) => init::run(options, as_json),

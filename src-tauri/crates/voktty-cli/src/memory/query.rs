@@ -8,6 +8,8 @@ mod finish;
 mod handoffs;
 #[path = "review.rs"]
 mod review;
+#[path = "watch.rs"]
+pub(super) mod watch;
 use super::*;
 use sha2::{Digest, Sha256};
 use voktty_control_protocol::{HandoffAction, ReservationAction};

@@ -355,9 +355,45 @@ kinds, sequence numbers and first observation times in Unix seconds. It keeps at
 loss. A removed source can still appear in history. Intervening changes between polls
 may be invisible. History does not reconstruct the original text.
 No daemon, mailbox access, model calls or background sends are installed.
+
+### Foreground handoff review on Linux
+
+Run one of these commands from the physical root of an active local kit
+using the default plans directory.
+
+```sh
+voktty memory watch off
+voktty memory watch notice --project "$(pwd -P)" --seconds 60
+voktty memory watch wake --project "$(pwd -P)" --seconds 300 \
+  --coordinator local-review --turns 3 --cost-micros 0 --json
+```
+
+The default is off. Each invocation authorizes only its own foreground
+process. Stop that process with Ctrl+C. Running `off` separately has no
+effect on other processes. Both active modes accept a window of 1 to 3600
+seconds and an optional `--after-seconds` delay of 0 to 3600 seconds.
+Wait for the `ready` line. The first snapshot establishes the baseline.
+Every two seconds after a scan, the CLI checks for new or changed handoff
+documents. Changes between scans can be missed. Restarting establishes a
+new baseline. Use `memory events` separately for durable delivery and ack.
+
+Notice emits only a revision receipt. Wake requires the exact coordinator
+and zero provider cost shown above. The single local worker runs the
+read-only review on the observed snapshot once per distinct handoff
+revision, up to 1 to 32 turns per invocation. It reports the finding count
+and incomplete flag. Use `memory review --preview` for current details.
+The CLI never forwards the document to a model or another session.
+Receipts go to stdout as one JSON object per line. With `--json`, each
+line has the standard success envelope. The coordinator holds an exclusive
+directory lock and stops on observed project, kit or configuration
+replacement, clock rollback, read failure or more than 4096 revisions.
+Expiry prevents new reviews. A review already started can finish.
+
+### Testing other event routes
+
 `watch.py` provides optional off, notice and wake routing for an embedding runtime. Wake is
 disabled without a trusted adapter that atomically enforces the grant. The test adapter is
-simulated. The CLI has no live wake adapter.
+simulated. The native local coordinator accepts handoffs only.
 
 The embedding runtime must capture the immutable grant before polling and
 pass it separately as `observed_grant` along with the current `grant`.
