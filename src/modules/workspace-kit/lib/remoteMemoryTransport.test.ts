@@ -825,6 +825,26 @@ it("retires namespace receipts after a project removal even if restored immediat
   });
 });
 
+it("reports a native documents deadline and retries only on request", async () => {
+  initialized = true;
+  const states: MemoryPanelState[] = [];
+  const panel = createMemoryPanelController(target, (state) => states.push(state));
+  try {
+    await panel.load();
+    io.request.mockRejectedValueOnce("remote helper did not reply within 60 seconds");
+    await panel.browseDocuments();
+    expect(last(states)).toEqual({ status: "documentsError", code: "timeout" });
+    await panel.browseDocuments();
+    expect(last(states)?.status).toBe("documentsReady");
+    expect(open).toHaveBeenCalledOnce();
+    expect(io.request.mock.calls.filter(
+      ([, request]) => request.params.operation === "documents",
+    )).toHaveLength(2);
+  } finally {
+    await panel.dispose();
+  }
+});
+
 it.each(["disconnect", "profile", "pending", "ready"])(
   "withdraws the document panel on SSH retirement during %s",
   async (reason) => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,6 +14,7 @@ const desktop = join(root, "src-tauri/target/debug/voktty");
 const cli = desktop + "-cli";
 const execute = promisify(execFile);
 const origin = "http://127.0.0.1:5173";
+const sshFixture = process.env.VOKTTY_MEMORY_DESKTOP_SSH === "1";
 const bundle = await build({
   configFile: false,
   publicDir: false,
@@ -68,7 +69,7 @@ const server = createServer((req, res) => {
     }
     if (req.url === "/project") return res.end(project);
     if (req.url === "/ssh")
-      return res.end(process.env.VOKTTY_MEMORY_DESKTOP_SSH === "1" ? "yes" : "");
+      return res.end(sshFixture ? "yes" : "");
     if (req.url === "/prior") return res.end(expectedId ?? "");
     if (chunks.has(req.url)) {
       res.setHeader("Content-Type", "text/javascript");
@@ -77,6 +78,21 @@ const server = createServer((req, res) => {
   }
   if (req.method === "POST" && req.headers.origin === origin && registration) {
     const current = registration;
+    if (sshFixture && /^\/elapsed\/\d{1,6}$/.test(req.url)) {
+      console.log(expectedId ? "Document timeout" : "Channel loss", req.url.slice(9), "ms");
+      return res.end();
+    }
+    if (sshFixture && req.url === "/fault") {
+      const mode = expectedId ? "delay" : "drop";
+      void writeFile("/tmp/fixture/response-fault", mode, { flag: "wx" }).then(
+        () => res.end(mode),
+        (error) => {
+          current.reject(error);
+          res.writeHead(500).end();
+        },
+      );
+      return;
+    }
     if (/^\/failed\/[a-z]+$/.test(req.url)) {
       current.reject(new Error("Desktop check failed during " + req.url.slice(8)));
       return res.end();
@@ -107,7 +123,7 @@ async function check(previous) {
   const exited = once(child, "exit");
   const timer = setTimeout(
     () => registration.reject(new Error("Desktop startup timeout")),
-    45000,
+    sshFixture && previous ? 115000 : 45000,
   );
   try {
     const token = await Promise.race([

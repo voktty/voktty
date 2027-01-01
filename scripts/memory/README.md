@@ -287,7 +287,7 @@ session, a live SSH host or a real provider.
 ## Checking project memory over OpenSSH
 
 On Linux x86_64 with OpenSSH client and server, iproute2, util-linux,
-Xvfb, xauth, D-Bus and the Desktop development dependencies,
+Xvfb, xauth, D-Bus, Python 3.8 or newer and the Desktop development dependencies,
 run the following from the repository root in a trusted checkout. The runner
 needs root to create private mount, PID and network namespaces.
 
@@ -312,6 +312,16 @@ Browse is open must withdraw the text and show an error. The client must
 discard a reply held across that disconnect and reject subsequent reads.
 The fixture supplies the connection directly and does not drive the SSH editor.
 The separate release test uses a kit created by the bundled helper itself.
+
+Allow at least one additional minute for two transport checks. A Python
+adapter in the isolated SSH server intercepts one document reply per launch.
+On the first launch it ends the channel before sending the reply. The test
+view listens for the native loss event and checks that the session and text
+disappear. On the second launch the adapter holds a marked reply for 62
+seconds. Browse must report the native 60-second timeout and a manual refresh
+must show the original document on the same connection. Reported milliseconds
+include UI polling and, for channel loss, session cleanup. The adapter only
+runs in this test.
 
 To exercise the Desktop part against a freshly built Linux x86_64 release
 helper without replacing the checked-in resource, run both commands below

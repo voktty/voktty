@@ -15,10 +15,12 @@ import { remoteSessions } from "@/modules/remote/sessionManager";
 import { ProjectMemoryButton } from "@/modules/workspace-kit/components/ProjectMemoryButton";
 import { t } from "@/modules/i18n";
 import { remotePath } from "@/modules/connections/model/remoteProjects";
+import { listen } from "@tauri-apps/api/event";
 
-async function waitForPanel(step, find) {
+async function waitForPanel(step, find, timeout = 9000) {
   stage = step;
-  for (let attempt = 0; attempt < 120; attempt++) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
     const result = find();
     if (result) return result;
     await new Promise((resolve) => setTimeout(resolve, 75));
@@ -26,7 +28,7 @@ async function waitForPanel(step, find) {
   throw new Error("Missing panel state");
 }
 
-async function checkRemotePanel(target, snapshot, disconnect) {
+async function checkRemotePanel(target, snapshot, afterRead) {
   const host = document.body.appendChild(document.createElement("div"));
   const view = createRoot(host);
   const dialog = () => document.querySelector('[role="dialog"]');
@@ -66,17 +68,60 @@ async function checkRemotePanel(target, snapshot, disconnect) {
         panel.querySelector("pre")?.textContent === file.fact.text,
       );
     }
-    if (disconnect) {
-      await disconnect();
-      await waitForPanel("disconnected", () =>
-        panel.querySelector("[role=alert]") && !panel.querySelector("pre"),
-      );
-    }
+    await afterRead?.(panel);
     render(null);
     await waitForPanel("withdraw", () => !dialog() && !panel.isConnected);
   } finally {
     view.unmount();
     host.remove();
+  }
+}
+
+async function checkReadFault(panel, target) {
+  stage = "fault";
+  const session = () => remoteSessions.snapshot().find(
+    (entry) => entry.key.profileId === target.environment.connection.id,
+  );
+  const id = session().sessionId;
+  const expected = panel.querySelector("pre").textContent;
+  let lost = false;
+  const stop = await listen("voktty:ssh-channel-lost", ({ payload }) => {
+    if (payload !== id) return;
+    lost = true;
+    remoteSessions.channelLost(payload);
+  });
+  const refresh = () => [...panel.querySelectorAll("button")].find(
+    (button) => button.textContent === t("common.refresh"),
+  ).click();
+  try {
+    const mode = await (await fetch("/fault", { method: "POST" })).text();
+    if (mode !== "delay" && mode !== "drop") throw new Error("Missing fault");
+    const started = performance.now();
+    refresh();
+    if (mode === "delay") {
+      await waitForPanel("pending", () => panel.querySelector('[aria-busy="true"]'));
+      await waitForPanel("timeout", () =>
+        panel.querySelector("[role=alert] code")?.textContent === "timeout",
+        68000,
+      );
+      if (performance.now() - started < 59500 || lost || panel.querySelector("pre"))
+        throw new Error("Incorrect deadline");
+      await reportLatency();
+      refresh();
+      await waitForPanel("retry", () => panel.querySelector("pre")?.textContent === expected);
+      if (session()?.sessionId !== id) throw new Error("Unexpected reconnect");
+    } else {
+      await waitForPanel("loss", () =>
+        lost && !session() && panel.querySelector("[role=alert]") && !panel.querySelector("pre"),
+      );
+      await reportLatency();
+    }
+    async function reportLatency() {
+      const elapsed = Math.round(performance.now() - started);
+      await fetch("/elapsed/" + elapsed, { method: "POST" });
+    }
+  } finally {
+    stop();
   }
 }
 
@@ -109,6 +154,7 @@ async function checkRemote(path) {
   const transport = createRemoteMemoryTransport(target);
   let disconnect = false;
   let received = false;
+  let snapshot;
   const client = createNativeMemoryPresentation({
     ...transport,
     async invoke(command, args) {
@@ -127,7 +173,7 @@ async function checkRemote(path) {
     });
     await client.inspect(selection);
     stage = "documents";
-    const snapshot = await client.documents(selection, path);
+    snapshot = await client.documents(selection, path);
     if (!snapshot.filesRead || snapshot.root !== path)
       throw new Error("Missing kit");
     stage = "history";
@@ -140,10 +186,13 @@ async function checkRemote(path) {
         source: "harness:fixture",
       },
       snapshot,
-      async () => {
+      async (panel) => {
         stage = "disconnect";
         disconnect = true;
         await expectCancelled(client.documents(selection, path));
+        await waitForPanel("disconnected", () =>
+          panel.querySelector("[role=alert]") && !panel.querySelector("pre"),
+        );
       },
     );
     stage = "retired";
@@ -155,6 +204,7 @@ async function checkRemote(path) {
   }
   if (remoteSessions.snapshot().some((entry) => entry.key.profileId === connection.id))
     throw new Error("SSH session reopened");
+  await checkRemotePanel(target, snapshot, (panel) => checkReadFault(panel, target));
   stage = "registration";
 }
 

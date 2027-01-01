@@ -144,6 +144,14 @@ export function createRemoteMemoryTransport(
               params: mapped,
             });
           } catch (error) {
+            if (
+              command === "project_memory_documents" &&
+              typeof error === "string" &&
+              /^remote helper did not reply within \d+ seconds$/.test(error)
+            ) {
+              check();
+              memoryFailure("timeout");
+            }
             // A disconnected helper has already retired all of its handles.
             if (cleanup && lost && error === "remote session not found")
               memoryFailure("cancelled");

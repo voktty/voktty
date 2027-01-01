@@ -31,6 +31,50 @@ GlobalKnownHostsFile /dev/null
 BatchMode yes
 ConnectTimeout 3
 EOF
+cat > /run/helper-response.py <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+command = os.environ["SSH_ORIGINAL_COMMAND"]
+if not command.endswith(" --stdio"):
+    os.execl("/bin/sh", "sh", "-c", command)
+
+fault = Path("/tmp/fixture/response-fault")
+with subprocess.Popen(["/bin/sh", "-c", command], stdout=subprocess.PIPE) as helper:
+    try:
+        while header := helper.stdout.read(4):
+            size = int.from_bytes(header, "big")
+            if len(header) != 4 or not 0 < size <= 8 * 1024 * 1024:
+                raise ValueError("Invalid fixture frame")
+            body = helper.stdout.read(size)
+            if len(body) != size:
+                raise ValueError("Incomplete fixture frame")
+            if body[0] == 2 and fault.exists():
+                envelope = json.loads(body[1:])
+                reply = envelope["result"]["result"]
+                if isinstance(reply, dict) and "files" in reply:
+                    mode = fault.read_text()
+                    fault.unlink()
+                    if mode == "drop":
+                        break
+                    if mode == "delay":
+                        # A stale reply must never satisfy the next request.
+                        for item in reply["files"]:
+                            if item["fact"]["kind"] == "file":
+                                item["fact"]["text"] = "Delayed fixture"
+                        body = body[:1] + json.dumps(envelope).encode()
+                        header = len(body).to_bytes(4, "big")
+                        time.sleep(62)
+            sys.stdout.buffer.write(header + body)
+            sys.stdout.buffer.flush()
+    finally:
+        if helper.poll() is None:
+            helper.kill()
+PY
 cat > /run/server.conf <<'EOF'
 ListenAddress 127.0.0.1
 HostKey /run/host
@@ -39,6 +83,7 @@ AuthenticationMethods publickey
 AuthorizedKeysFile /tmp/fixture/client.pub
 DisableForwarding yes
 PermitTTY no
+ForceCommand /usr/bin/python3 -I /run/helper-response.py
 EOF
 /usr/sbin/sshd -f /run/server.conf -e
 runuser -u memoryfixture -- env -i PATH=/usr/bin:/bin HOME=/tmp/fixture \
