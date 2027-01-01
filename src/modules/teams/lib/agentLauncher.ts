@@ -29,7 +29,7 @@ import { resolveHostForAgent } from "./teamHosts";
 import { writeRemoteMailboxMessage } from "./remoteMailbox";
 import { prepareTeamProject } from "@/modules/teams/lib/teamProject";
 import { assertRemoteAgentSupported } from "@/modules/harness/lib/harness/remoteAgents";
-import type { OpenAgentParams, OpenAgentResult, TeamAgentStatus } from "../types";
+import type { LiveAgentSession, OpenAgentParams, OpenAgentResult, TeamAgentStatus } from "../types";
 
 export const MAX_TEAM_AGENTS = 6;
 
@@ -355,6 +355,7 @@ export function resolveAgentSupervised(
 }
 
 export type LauncherDependencies = {
+  requesterCurrent?: () => boolean;
   onNewHarnessTab?: (spaceId?: string, cwd?: string, sessionId?: string) => number;
   newSession: (
     harnessId?: any,
@@ -372,17 +373,18 @@ export type LauncherDependencies = {
 async function openRegisteredTab(
   open: () => number,
   sessionId: string,
-  token: string,
+  registration: LiveAgentSession,
   kind: "new" | "resume" | "live",
+  requesterCurrent: () => boolean,
 ): Promise<number | undefined> {
-  if (getLiveAgentBySessionId(sessionId)?.agentToken !== token) return undefined;
+  if (getLiveAgentBySessionId(sessionId) !== registration) return undefined;
   try {
-    const tabId = open();
+    const tabId = requesterCurrent() ? open() : -1;
     if (Number.isSafeInteger(tabId) && tabId >= 0) return tabId;
   } catch {
     // A throwing opener and an invalid tab ID both leave admission incomplete.
   }
-  if (kind !== "live" && getLiveAgentBySessionId(sessionId)?.agentToken === token) {
+  if (kind !== "live" && getLiveAgentBySessionId(sessionId) === registration) {
     await revokeLiveAgent(sessionId);
     if (kind === "new") {
       const { evictCachedSession } = await import("@/modules/harness/lib/sessionStore");
@@ -396,8 +398,17 @@ export async function openAgent(
   params: OpenAgentParams,
   deps: LauncherDependencies,
 ): Promise<OpenAgentResult> {
-  type Admission = OpenAgentResult & { initialTurn?: () => Promise<boolean> };
-  const { initialTurn, ...result } = await runProjectExclusive<Admission>(params.projectPath, async () => {
+  type Admission = OpenAgentResult & {
+    initialTurn?: () => Promise<boolean>;
+    deliveryCurrent?: () => boolean;
+  };
+  const requesterCurrent = deps.requesterCurrent ?? (() => true);
+  const retired: OpenAgentResult = {
+    ok: false, agent: params.agentName, sessionId: "", mode: params.mode ?? "new",
+    supervised: true, error: "request_failed", reason: "Requesting session retired",
+  };
+  const { initialTurn, deliveryCurrent, ...result } = await runProjectExclusive<Admission>(params.projectPath, async () => {
+    if (!requesterCurrent()) return retired;
     const openTab = deps.onNewHarnessTab;
     if (typeof openTab !== "function") {
       return {
@@ -439,6 +450,13 @@ export async function openAgent(
     }
 
     const { effectiveAgentName, isCopy, agentDef } = identity;
+    if (deps.requesterCurrent && isOrchestratorRole(agentDef.role)) {
+      return {
+        ok: false, agent: effectiveAgentName, sessionId: "",
+        mode: params.mode ?? "new", supervised: true, error: "forbidden",
+        reason: "Only the owner can launch an orchestrator",
+      };
+    }
 
     if (isCopy && params.projectPath.startsWith("remote://")) {
       return {
@@ -602,6 +620,7 @@ export async function openAgent(
     // The path returned by ensure_agent_worktree is used as session cwd, as the value
     // persisted in team state, and for resume validation (R2).
     let copyWorktreePath: string | undefined;
+    if (!requesterCurrent()) return retired;
     if (isCopy) {
       try {
         if (typeof deps.ensureWorktree === "function") {
@@ -611,6 +630,7 @@ export async function openAgent(
           );
         } else {
           const { invoke } = await import("@tauri-apps/api/core");
+          if (!requesterCurrent()) return retired;
           const res = await invoke<string>("ensure_agent_worktree", {
             projectPath: params.projectPath,
             copyName: effectiveAgentName,
@@ -644,6 +664,7 @@ export async function openAgent(
 
     try {
       assertRemoteAgentSupported(resolveAgentAdapter(agentDef, roster), sessionCwd);
+      if (!requesterCurrent()) return retired;
       await prepareTeamProject(sessionCwd);
     } catch (error) {
       return {
@@ -653,6 +674,7 @@ export async function openAgent(
       };
     }
 
+    if (!requesterCurrent()) return retired;
     if (mode === "resume" && state.agents[effectiveAgentName]?.sessionId) {
       const existingSessionId = state.agents[effectiveAgentName].sessionId!;
 
@@ -685,7 +707,7 @@ export async function openAgent(
       const remoteHostStr = isRemote ? `ssh:${hostResolution.alias}` : undefined;
       const remoteConnId = isRemote ? hostResolution.connectionId : undefined;
 
-      const registered = await registerLiveAgentWithControl({
+      const registration = {
         sessionId: existingSessionId,
         agentName: effectiveAgentName,
         projectPath: params.projectPath,
@@ -703,9 +725,9 @@ export async function openAgent(
               remoteConnectionId: remoteConnId,
             }
           : {}),
-      });
+      };
 
-      if (!registered) {
+      if (!(await registerLiveAgentWithControl(registration))) {
         return {
           ok: false,
           agent: effectiveAgentName,
@@ -720,8 +742,9 @@ export async function openAgent(
       const tabId = await openRegisteredTab(
         () => openTab(params.spaceId, sessionCwd, existingSessionId),
         existingSessionId,
-        agentToken,
+        registration,
         existingLive ? "live" : "resume",
+        requesterCurrent,
       );
 
       if (typeof tabId !== "number") {
@@ -753,7 +776,7 @@ export async function openAgent(
       };
       await writeTeamState(params.projectPath, state);
 
-      if (isRemote && params.task) {
+      if (isRemote && params.task && requesterCurrent()) {
         try {
           await writeRemoteMailboxMessage(sessionCwd, effectiveAgentName, {
             from: "owner",
@@ -780,11 +803,14 @@ export async function openAgent(
         tabId,
         mode: "resume",
         supervised,
+        deliveryCurrent: () => requesterCurrent() &&
+          getLiveAgentBySessionId(existingSessionId) === registration,
       };
     }
 
     // Mode: "new"
     const roleContent = await readRole(params.projectPath, agentDef.role);
+    if (!requesterCurrent()) return retired;
     const promptSeed = roleContent
       ? `Role (${agentDef.role}):\n${roleContent}\n\nTask:\n${params.task || "Await instructions from orchestrator or owner."}`
       : params.task || "Await instructions from orchestrator or owner.";
@@ -840,7 +866,7 @@ export async function openAgent(
     const remoteConnId = isRemote ? hostResolution.connectionId : undefined;
 
     // 1. Register token with native control plane
-    const registered = await registerLiveAgentWithControl({
+    const registration = {
       sessionId: session.id,
       agentName: effectiveAgentName,
       projectPath: params.projectPath,
@@ -858,9 +884,9 @@ export async function openAgent(
             remoteConnectionId: remoteConnId,
           }
         : {}),
-    });
+    };
 
-    if (!registered) {
+    if (!(await registerLiveAgentWithControl(registration))) {
       return {
         ok: false,
         agent: effectiveAgentName,
@@ -872,6 +898,12 @@ export async function openAgent(
       };
     }
 
+    if (!requesterCurrent()) {
+      if (getLiveAgentBySessionId(session.id) === registration) {
+        await revokeLiveAgent(session.id);
+      }
+      return retired;
+    }
     const now = new Date().toISOString();
     const previous = state.agents[effectiveAgentName];
     state.agents[effectiveAgentName] = {
@@ -889,7 +921,7 @@ export async function openAgent(
     try {
       await writeTeamState(params.projectPath, state);
     } catch {
-      if (getLiveAgentBySessionId(session.id)?.agentToken === agentToken) {
+      if (getLiveAgentBySessionId(session.id) === registration) {
         await revokeLiveAgent(session.id);
       }
       return {
@@ -905,8 +937,9 @@ export async function openAgent(
         return openTab(params.spaceId, sessionCwd, session.id);
       },
       session.id,
-      agentToken,
+      registration,
       "new",
+      requesterCurrent,
     );
 
     if (typeof tabId !== "number") {
@@ -924,7 +957,7 @@ export async function openAgent(
       };
     }
 
-    if (isRemote && params.task) {
+    if (isRemote && params.task && requesterCurrent()) {
       try {
         await writeRemoteMailboxMessage(sessionCwd, effectiveAgentName, {
           from: "owner",
@@ -944,18 +977,18 @@ export async function openAgent(
       }
     }
 
-    const registration = getLiveAgentBySessionId(session.id);
-    const current = () => registration?.agentToken === agentToken &&
-      getLiveAgentBySessionId(session.id) === registration;
+    const current = () => getLiveAgentBySessionId(session.id) === registration;
     const initialTurn = async () => {
       if (!current()) return false;
       let sendSucceeded = false;
       try {
-        if (typeof deps.sendSessionMessage === "function") {
-          sendSucceeded = await deps.sendSessionMessage(session.id, promptSeed);
-        } else {
-          await sendHarnessSessionMessage(session.id, promptSeed);
-          sendSucceeded = true;
+        if (requesterCurrent()) {
+          if (deps.sendSessionMessage) {
+            sendSucceeded = await deps.sendSessionMessage(session.id, promptSeed);
+          } else {
+            await sendHarnessSessionMessage(session.id, promptSeed);
+            sendSucceeded = true;
+          }
         }
       } catch {
         sendSucceeded = false;
@@ -968,8 +1001,10 @@ export async function openAgent(
         const agent = latest.agents[effectiveAgentName];
         if (!current() || agent?.sessionId !== session.id || agent.status !== "working" ||
             agent.currentTaskStartedAt !== now || agent.lastVerdict) return;
-        session.composerSeed = promptSeed;
-        deps.cacheSession(session);
+        if (requesterCurrent()) {
+          session.composerSeed = promptSeed;
+          deps.cacheSession(session);
+        }
         agent.status = "awaiting_owner";
         await writeTeamState(params.projectPath, latest);
       });
@@ -985,6 +1020,7 @@ export async function openAgent(
       supervised,
       ...(effortResolution.warning ? { warning: effortResolution.warning } : {}),
       initialTurn: supervised ? undefined : initialTurn,
+      deliveryCurrent: () => requesterCurrent() && current(),
     };
   });
 
@@ -995,9 +1031,11 @@ export async function openAgent(
   if (result.ok && (!result.supervised || result.mode === "resume")) {
     try {
       const { deliverPendingMessages } = await import("./teamBus");
+      if (!deliveryCurrent?.()) return result;
       await deliverPendingMessages(params.projectPath, result.agent, {
         sessionId: result.sessionId,
         mode: result.mode,
+        current: deliveryCurrent,
       });
     } catch {
       // Non-blocking

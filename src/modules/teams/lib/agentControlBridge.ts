@@ -358,6 +358,7 @@ export async function dispatchAgentMethod(
         },
         {
           onNewHarnessTab: context.onNewHarnessTab,
+          requesterCurrent: () => getLiveAgentByToken(token) === callerAgent,
           newSession,
           cacheSession,
           sshConnections: context.sshConnections,
@@ -365,6 +366,10 @@ export async function dispatchAgentMethod(
       );
 
       if (!result.ok) {
+        checkReader();
+        if (result.error === "forbidden") {
+          throw new AgentControlError("forbidden", result.reason ?? "Launch forbidden");
+        }
         const errCode =
           result.error === "host_unconfigured"
             ? "host_unconfigured"

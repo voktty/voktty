@@ -243,6 +243,85 @@ it.each(["revoke", "replace"])(
   },
 );
 
+it.each(["revoke", "replace"])(
+  "rejects a queued start after requester %s even with identical credentials",
+  async (change) => {
+    const { deps } = fixture();
+    const exclusive = teamFs.runProjectExclusive;
+    vi.spyOn(teamFs, "runProjectExclusive").mockImplementationOnce((path, operation) => {
+      if (change === "revoke") removeLiveAgent("manager");
+      else register("manager");
+      return exclusive(path, operation);
+    });
+    await expect(
+      dispatchAgentMethod("agent.start", { agent: "web" }, caller, deps),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
+    expect(teamFs.writeTeamState).not.toHaveBeenCalled();
+    expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  },
+);
+
+it("rolls back a new agent when the requester retires during persistence", async () => {
+  const { deps } = fixture();
+  vi.mocked(teamFs.writeTeamState).mockImplementationOnce(async (_, next) => {
+    state = structuredClone(next);
+    removeLiveAgent("manager");
+  });
+  await expect(
+    dispatchAgentMethod("agent.start", { agent: "web" }, caller, deps),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  expect(state.agents).toEqual({});
+  expect(listLiveAgents(projectPath)).toEqual([]);
+  expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+});
+
+it.each(["manager", "web"])(
+  "preserves only delivered messages when %s retires between submissions",
+  async (name) => {
+    const { deps } = fixture();
+    const messages = ["one", "two"].map((id) => ({
+      id, to: "web", from: "manager", kind: "task", text: id, delivered: false,
+    }));
+    vi.mocked(readTextFile).mockResolvedValue(JSON.stringify({ messages }));
+    vi.mocked(sendHarnessSessionMessage)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async () => {
+        const owner = listLiveAgents(projectPath).find((s) => s.agentName === name);
+        if (!owner) throw new Error("Missing participant");
+        registerLiveAgent({ ...owner });
+      });
+    await dispatchAgentMethod("agent.start", { agent: "web" }, caller, deps);
+    expect(sendHarnessSessionMessage).toHaveBeenCalledTimes(2);
+    const writes = vi.mocked(writeTextFile).mock.calls;
+    const saved = writes[writes.length - 1]?.[1];
+    expect(JSON.parse(saved ?? "{}").messages).toMatchObject([
+      { id: "one", delivered: true },
+      { id: "two", delivered: false },
+    ]);
+  },
+);
+
+it("blocks recursive orchestration if the role changes while waiting for admission", async () => {
+  const { deps } = fixture();
+  const { roster } = await teamFs.readRoster(projectPath);
+  if (!roster) throw new Error("Missing team roster");
+  vi.mocked(teamFs.readRoster)
+    .mockResolvedValueOnce({ roster })
+    .mockResolvedValueOnce({
+      roster: {
+        ...roster,
+        agents: [{ name: "web", role: "roles/orchestrator.md", start: "always" }],
+      },
+    });
+  await expect(
+    dispatchAgentMethod("agent.start", { agent: "web" }, caller, deps),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
+  expect(teamFs.writeTeamState).not.toHaveBeenCalled();
+});
+
 it("keeps the last team slot exclusive while a turn is pending", async () => {
   for (let i = 0; i < MAX_TEAM_AGENTS - 2; i++) register(`member-${i}`);
   const { launch, started, finish } = fixture();

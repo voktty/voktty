@@ -418,7 +418,7 @@ export async function sendMessage(
 export async function deliverPendingMessages(
   projectPath: string,
   agentName: string,
-  launch?: { sessionId: string; mode: "new" | "resume" },
+  launch?: { sessionId: string; mode: "new" | "resume"; current?: () => boolean },
 ): Promise<number> {
   return runProjectExclusive(projectPath, async () => {
     const busState = await readBus(projectPath);
@@ -445,6 +445,7 @@ export async function deliverPendingMessages(
     let count = 0;
     for (const msg of busState.messages) {
       if (msg.to === agentName && !msg.delivered) {
+        if (launch?.current && !launch.current()) break;
         try {
           const formatted = formatBusMessageForHarness(msg);
           await sendHarnessSessionMessage(sessionId, formatted);
