@@ -77,6 +77,27 @@ it("ignores responses for other sessions and cancels on close", async () => {
   await forgetApiSession(sessionId);
 });
 
+it("does not transfer full access to a changed API steering target", async () => {
+  const sessionId = "approval-switch";
+  const input = { sessionId, cwd: ROOT, model: "fixture", text: "Write" };
+  fixture.model = model();
+  await sendApiTurn({ ...input, runtimeMode: "full-access", onEvent: () => {} });
+  fixture.writeFile.mockClear();
+  for (const change of [
+    { model: "second" },
+    { cwd: `${ROOT}/other` },
+    { providerAccountId: "another" },
+  ]) {
+    fixture.model = model();
+    await expect(steerApiTurn({ ...input, ...change })).rejects.toMatchObject({
+      name: "HarnessSteerRejectedError",
+    });
+  }
+  expect(fixture.writeFile).not.toHaveBeenCalled();
+  await forgetApiSession(sessionId);
+  await expect(steerApiTurn(input)).rejects.toMatchObject({ name: "HarnessSteerRejectedError" });
+});
+
 it("keeps supervised mode when steering", async () => {
   fixture.writeFile.mockClear();
   fixture.model = model();

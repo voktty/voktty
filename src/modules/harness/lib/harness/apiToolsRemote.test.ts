@@ -2,6 +2,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { WorkspaceEnv } from "@/modules/workspace";
 import { runApiAgentLoop } from "./apiAgentLoop";
+import { fileToolCallsFor } from "@/modules/ai/lib/fileToolCalls";
 
 // Paths on the SSH host. The connection's authenticated root is wider than
 // the project, so only the project boundary can refuse `/srv/other`.
@@ -89,6 +90,23 @@ async function call(name: string, value: Record<string, unknown>, approve = true
     onApproval: async () => approve,
   });
 }
+
+it("retires SSH file calls on model changes and loss of the tool target", async () => {
+  const session = "ssh-owner";
+  const cwd = `remote://env-box${PROJECT}`;
+  const first = apiToolContext(session, cwd, "first", TARGET);
+  const second = apiToolContext(session, cwd, "second", TARGET);
+  if (!first || !second) throw new Error("Missing context");
+  expect(fileToolCallsFor(first).isCurrent()).toBe(false);
+  expect(first.getModelId?.()).toBe("first");
+  expect(second).not.toBe(first);
+  expect(apiToolContext(session, cwd, "second", null)).toBeNull();
+  expect(fileToolCallsFor(second).isCurrent()).toBe(false);
+  const restored = apiToolContext(session, cwd, "second", TARGET);
+  expect(restored).not.toBe(second);
+  expect(apiToolContext(session, cwd, "second", TARGET, "other")).not.toBe(restored);
+  await forgetApiTools(session);
+});
 
 it("runs an approved SSH command and rejects a denied command", async () => {
   await call("bash_run", { command: "git status" }, false, true);

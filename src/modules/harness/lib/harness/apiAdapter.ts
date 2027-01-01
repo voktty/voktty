@@ -22,22 +22,28 @@ import {
   syncKeyedProvidersToHarness,
 } from "../models";
 import { registerHarness, type HarnessAdapter } from "./registry";
+import { HarnessSteerRejectedError } from "./types";
 import type {
   ApprovalDecision,
   SendTurnInput,
   SteerTurnInput,
 } from "./types";
 import type { LanguageModel, ModelMessage } from "ai";
-import type { RuntimeMode } from "../session";
 
 const localProxyFetch = createProxyFetch({ allowPrivateNetwork: true });
 
 const activeControllers = new Map<string, AbortController>();
-const historyBySession = new Map<string, { cwd: string; model: string; messages: ModelMessage[] }>();
-const sessionSettings = new Map<string, { mode: RuntimeMode; onEvent: SendTurnInput["onEvent"] }>();
+type ApiTarget = Pick<SendTurnInput, "cwd" | "model" | "providerAccountId">;
+type SessionSettings = ApiTarget & Pick<SendTurnInput, "runtimeMode" | "onEvent">;
+const historyBySession = new Map<string, ApiTarget & { messages: ModelMessage[] }>();
+const sessionSettings = new Map<string, SessionSettings>();
 const pendingApprovals = new Map<string, Map<number, (allowed: boolean) => void>>();
 let apiToolsModule: typeof import("./apiTools") | undefined;
 const MAX_HISTORY_CHARS = 1024 * 1024;
+
+function sameTarget(a: ApiTarget, b: ApiTarget): boolean {
+  return a.cwd === b.cwd && a.model === b.model && a.providerAccountId === b.providerAccountId;
+}
 
 export function boundedApiHistory(messages: ModelMessage[]): ModelMessage[] {
   const sizes = messages.map((message) => JSON.stringify(message).length + 1);
@@ -140,7 +146,7 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
 
   const controller = new AbortController();
   activeControllers.set(input.sessionId, controller);
-  sessionSettings.set(input.sessionId, { mode: input.runtimeMode, onEvent: input.onEvent });
+  sessionSettings.delete(input.sessionId);
 
   input.onEvent({ type: "session.started" });
   input.onAccepted?.();
@@ -161,7 +167,7 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
     }
     const previous = historyBySession.get(input.sessionId);
     const history: ModelMessage[] = [
-      ...(previous?.cwd === input.cwd && previous.model === input.model ? previous.messages : []),
+      ...(previous && sameTarget(previous, input) ? previous.messages : []),
       { role: "user", content: input.text },
     ];
 
@@ -194,6 +200,7 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
       input.cwd,
       input.model,
       target,
+      input.providerAccountId,
     );
     const tools = context
       ? apiTools.buildApiTools(context, { shell: target?.shell })
@@ -218,8 +225,15 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
           { type: "text", text: memory.packet.text },
           { type: "text", text: input.text },
         ] }];
-        check();
       }
+      check();
+      sessionSettings.set(input.sessionId, {
+        cwd: input.cwd,
+        model: input.model,
+        providerAccountId: input.providerAccountId,
+        runtimeMode: input.runtimeMode,
+        onEvent: input.onEvent,
+      });
       response = await runApiAgentLoop({
         model,
         messages,
@@ -264,7 +278,12 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
     }
 
     if (response.length && activeControllers.get(input.sessionId) === controller) {
-      historyBySession.set(input.sessionId, { cwd: input.cwd, model: input.model, messages: boundedApiHistory([...history, ...response]) });
+      historyBySession.set(input.sessionId, {
+        cwd: input.cwd,
+        model: input.model,
+        providerAccountId: input.providerAccountId,
+        messages: boundedApiHistory([...history, ...response]),
+      });
     }
 
     input.onEvent({ type: "message.completed" });
@@ -296,10 +315,13 @@ export async function cancelApiTurn(sessionId: string): Promise<void> {
 
 export async function steerApiTurn(input: SteerTurnInput): Promise<void> {
   const settings = sessionSettings.get(input.sessionId);
+  if (!settings || !sameTarget(settings, input)) {
+    throw new HarnessSteerRejectedError("Start a new API turn for this session and target.");
+  }
   return sendApiTurn({
     ...input,
-    runtimeMode: settings?.mode ?? "supervised",
-    onEvent: settings?.onEvent ?? (() => undefined),
+    runtimeMode: settings.runtimeMode,
+    onEvent: settings.onEvent,
   });
 }
 

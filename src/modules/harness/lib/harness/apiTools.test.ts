@@ -21,8 +21,8 @@ it("does not resolve an SSH project URI as a local tool context", () => {
   expect(apiToolContext("remote", "remote://ssh-host/srv/project", "fixture")).toBeNull();
 });
 
-async function call(name: string, value: Record<string, unknown>) {
-  const context = apiToolContext("api-tools-fixture", ROOT, "fixture");
+async function call(name: string, value: Record<string, unknown>, modelId = "fixture") {
+  const context = apiToolContext("api-tools-fixture", ROOT, modelId);
   if (!context) throw new Error("Missing context");
   let step = 0;
   const callId = crypto.randomUUID();
@@ -39,6 +39,18 @@ async function call(name: string, value: Record<string, unknown>) {
   }) }) });
   return runApiAgentLoop({ model, messages: [{ role: "user", content: "Work" }], tools: buildApiTools(context), signal: new AbortController().signal, onEvent: () => {}, onApproval: async () => true });
 }
+
+it("requires a fresh read when another API model takes over the same session", async () => {
+  const edit = { path: "file.ts", old_string: "original", new_string: "changed" };
+  await call("read_file", { path: "file.ts" });
+  const denied = await call("edit", edit, "second");
+  expect(io.writeFile).not.toHaveBeenCalled();
+  expect(JSON.stringify(denied)).toContain("read-before-edit");
+  await call("read_file", { path: "file.ts" }, "second");
+  await call("edit", edit, "second");
+  expect(io.writeFile).toHaveBeenCalledOnce();
+  await forgetApiTools("api-tools-fixture");
+});
 
 it("reads and edits within the original project", async () => {
   await call("read_file", { path: "file.ts" });

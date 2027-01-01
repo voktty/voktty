@@ -25,7 +25,7 @@ vi.mock("@/modules/harness/lib/harness/apiAgentLoop", () => ({
     fixture.histories.push(input.messages);
     fixture.tools.push(input.tools);
     if (fixture.fail) throw new Error("provider down");
-    if (fixture.histories.length === 2) {
+    if (input.messages[input.messages.length - 1]?.content === "cancelled") {
       await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
       return [];
     }
@@ -38,6 +38,7 @@ import { sendHarnessTurn } from "./registry";
 import type { HarnessEvent } from "./types";
 
 it("does not keep a cancelled user turn in the next request", async () => {
+  fixture.histories.length = 0;
   const input = { sessionId: "history-cancel", cwd: "/project", model: "fixture", runtimeMode: "supervised" as const, onEvent: () => {} };
   await sendApiTurn({ ...input, text: "first" });
   const pending = sendApiTurn({ ...input, text: "cancelled" });
@@ -50,6 +51,20 @@ it("does not keep a cancelled user turn in the next request", async () => {
     { role: "assistant", content: "answer" },
     { role: "user", content: "next" },
   ]);
+  await forgetApiSession(input.sessionId);
+});
+
+it("keeps previous API history out of a replacement provider account", async () => {
+  const input = {
+    sessionId: "account-history",
+    cwd: "/project",
+    model: "fixture",
+    runtimeMode: "supervised" as const,
+    onEvent: () => {},
+  };
+  await sendApiTurn({ ...input, providerAccountId: "first", text: "original" });
+  await sendApiTurn({ ...input, providerAccountId: "second", text: "next" });
+  expect(fixture.histories[fixture.histories.length - 1]).toEqual([{ role: "user", content: "next" }]);
   await forgetApiSession(input.sessionId);
 });
 

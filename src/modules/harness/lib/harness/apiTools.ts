@@ -28,6 +28,7 @@ export type ApiToolTarget = Readonly<{
 type Owner = {
   cwd: string;
   model: string;
+  providerAccountId?: string;
   target: ApiToolTarget;
   context: ToolContext;
 };
@@ -87,28 +88,25 @@ export async function acquireRemoteApiTools(
 }
 
 /**
- * The chat tool context of one Harness session. It stays the same across
- * turns so read-before-edit state survives, and follows the target of the
- * current turn (a remote turn brings a fresh helper session).
+ * A model can reuse its own reads across turns, including fresh SSH leases.
+ * A replacement model must establish its own file and shell state.
  */
 export function apiToolContext(
   sessionId: string,
   cwd: string,
   model: string,
   target: ApiToolTarget | null = localApiToolTarget(cwd),
+  providerAccountId?: string,
 ): ToolContext | null {
-  if (!target) return null;
   const previous = owners.get(sessionId);
-  if (previous?.cwd === cwd) {
-    previous.model = model;
+  if (target && previous?.cwd === cwd && previous.model === model &&
+      previous.providerAccountId === providerAccountId) {
     previous.target = target;
     return previous.context;
   }
-  if (previous) {
-    fileToolCallsFor(previous.context).forget();
-    void agentShellSessions.retire(previous.context).catch(() => {});
-  }
-  const owner = { cwd, model, target, context: undefined as unknown as ToolContext };
+  if (previous) void forgetApiTools(sessionId).catch(() => {});
+  if (!target) return null;
+  const owner = { cwd, model, providerAccountId, target, context: undefined as unknown as ToolContext };
   const context: ToolContext = {
     getCwd: () => owner.target.root,
     getWorkspaceRoot: () => owner.target.root,
