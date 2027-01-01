@@ -435,7 +435,21 @@ Check preservation after manual moves.
 ### Checking a schema upgrade in a disposable checkout
 
 On Linux, build two trusted CLI binaries with kit 1.5.0 and a newer kit.
-Run the check from the repository root.
+To reproduce the 1.5.0 to 1.5.2 check, use a checkout of `bd0fe314`
+for the candidate. From the repository root, extract the baseline into
+a temporary directory. The CLI build also needs the shared path safety rules.
+
+```bash
+baseline_dir=$(mktemp -d)
+git archive cd95eb40 src-tauri templates/workspace-kit src/lib/pathSafetyRules.json |
+  tar -x -C "$baseline_dir"
+(cd "$baseline_dir/src-tauri" && cargo build --locked -p voktty-cli --target-dir target)
+(cd src-tauri && cargo build --locked -p voktty-cli --target-dir target)
+BASELINE_CLI="$baseline_dir/src-tauri/target/debug/voktty-cli"
+CANDIDATE_CLI="$PWD/src-tauri/target/debug/voktty-cli"
+```
+
+Run the check from the repository root with these paths or your own binaries.
 
 ```sh
 python3 -B scripts/memory/check_upgrade.py --baseline "$BASELINE_CLI" --candidate "$CANDIDATE_CLI"
@@ -444,9 +458,10 @@ python3 -B scripts/memory/check_upgrade.py --baseline "$BASELINE_CLI" --candidat
 The script creates a temporary repository, gives the CLI only Git on PATH,
 compares the published bytes with the reviewed plan and checks the lock
 against the installed files. It restores the four reviewed targets from the
-fixture snapshot and checks the original tree and Git status. A synthetic
-version bump exercises this procedure before the next release. Repeat with
-the release candidate to check its actual template changes.
+fixture snapshot and checks the original tree and Git status. For 1.5.2,
+the updated template includes changes to `INIT.md`. The schema upgrade
+preserves the installed 1.5.0 guide and its lock entry. Remove the temporary
+baseline directory after the check.
 
 Install the baseline kit with `memory init --activation pending --rules-mode project-owned`.
 Add a local role under `.voktty/team/roles/`, project rules in `.voktty/PROJECT.md`
