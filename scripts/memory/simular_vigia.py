@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -23,10 +24,16 @@ def simulate(cli, root):
     state = root / "state"
     project.mkdir()
     state.mkdir(mode=0o700)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "VOKTTY_"))}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=project, env=env, capture_output=True,
+                       check=True, timeout=30)
 
     def run(*args, reject=False):
         result = subprocess.run([cli, "memory", *args, "--json"], cwd=project,
-                                capture_output=True, timeout=30)
+                                env=env, capture_output=True, timeout=30)
         if reject:
             require(result.returncode != 0, "unexpected acceptance")
             return
@@ -39,6 +46,7 @@ def simulate(cli, root):
     def ack(name, batch, reject=False):
         return run("ack", name, "--state-dir", state, "--batch", batch, reject=reject)
 
+    git("init", "-q", "-b", "main")
     run("init")
     consumers = ("reviewer", "planner")
     for name in consumers:
@@ -58,7 +66,7 @@ def simulate(cli, root):
         interrupted = subprocess.run(
             ["prlimit", "--fsize=32:32", "--", cli, "memory", "ack", consumers[0],
              "--state-dir", state, "--batch", first["batch"], "--json"],
-            cwd=project, capture_output=True, timeout=30)
+            cwd=project, env=env, capture_output=True, timeout=30)
         require(interrupted.returncode == -signal.SIGXFSZ, "expected interrupted write")
         require(page(consumers[0]) == first, "interrupted ack changed the delivery")
     else:
@@ -94,6 +102,32 @@ def simulate(cli, root):
     (root / "offline").rename(project)
     require(not page(consumers[0])["items"], "cursor lost after outage")
 
+    def branch_page(name):
+        delivery = page(name)
+        require(len(delivery["items"]) == 1, "expected one branch change")
+        event = delivery["items"][0]
+        require(event["kind"] == "branch" and event["source"] == "HEAD",
+                "unexpected branch event")
+        return delivery
+
+    git("symbolic-ref", "HEAD", "refs/heads/review")
+    review = branch_page(consumers[0])
+    require(review == page(consumers[0]), "branch receipt lost after restart")
+    git("symbolic-ref", "HEAD", "refs/heads/delivery")
+    ack(consumers[0], review["batch"])
+    delivery = branch_page(consumers[0])
+    require(delivery["items"] != review["items"], "branch change lost during ack")
+    ack(consumers[0], delivery["batch"])
+    require(not page(consumers[0])["items"], "duplicate branch delivery")
+    other = branch_page(consumers[1])
+    require(other["items"] == delivery["items"], "inconsistent observed branch")
+    ack(consumers[1], other["batch"])
+    git("symbolic-ref", "HEAD", "refs/heads/review")
+    for name in consumers:
+        returned = branch_page(name)
+        require(returned["items"] == review["items"], "unstable branch identity")
+        ack(name, returned["batch"])
+
     now = 15
     target = Target("fixture", "ssh:fixture", "one", "leader")
     grant = Grant(target, "period", 10, 20, 2, 100)
@@ -124,4 +158,4 @@ if __name__ == "__main__":
     parser.add_argument("--cli", required=True, type=Path)
     with TemporaryDirectory() as directory:
         simulate(parser.parse_args().cli.resolve(strict=True), Path(directory))
-    print("100 handoffs, 2 consumers, recovery and simulated wake checks passed")
+    print("100 handoffs, 2 consumers, branch changes, recovery and simulated wake checks passed")
