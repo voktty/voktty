@@ -379,6 +379,12 @@ fn route_request(
     }
 
     match request.method.as_str() {
+        voktty_control_protocol::METHOD_AGENT_START => {
+            match app.try_state::<workspace::WorkspaceRegistry>() {
+                Some(registry) => handoff::delegation::start(request, state, &registry),
+                None => ControlResponse::failure(request.id, "forbidden", "Workspace unavailable"),
+            }
+        }
         voktty_control_protocol::METHOD_AGENT_WAIT
             if request.params["memoryObservation"] == true =>
         {

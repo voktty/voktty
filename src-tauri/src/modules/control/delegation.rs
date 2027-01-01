@@ -4,6 +4,47 @@ use std::path::{Component, Path};
 
 const VALIDITY: Duration = Duration::from_secs(120);
 
+pub(in crate::modules::control) fn start(
+    request: ControlRequest,
+    state: &ControlState,
+    workspace: &WorkspaceRegistry,
+) -> ControlResponse {
+    let Ok(params) =
+        serde_json::from_value::<voktty_control_protocol::AgentStartParams>(request.params)
+    else {
+        return ControlResponse::failure(request.id, "invalid_params", "Invalid team start");
+    };
+    let project = params.project.as_deref().unwrap_or_default();
+    let path = Path::new(project);
+    let denied = || {
+        ControlResponse::failure(
+            request.id.clone(),
+            "forbidden",
+            "Team start requires a unique registered caller and an explicit authorized project",
+        )
+    };
+    if !path.is_absolute()
+        || path.components().any(|part| part == Component::ParentDir)
+        || !workspace.is_authorized(path)
+    {
+        return denied();
+    }
+    let Ok(registry) = state.0.agent_tokens.lock() else {
+        return denied();
+    };
+    if state.0.shutting_down.load(Ordering::Acquire)
+        || registry.unique_agent(&request.caller, project).is_none()
+    {
+        return denied();
+    }
+    // Review receipts carry no execution authority. No adapter enforces all limits yet.
+    ControlResponse::failure(
+        request.id,
+        "forbidden",
+        "Desktop cannot enforce delegation limits. Review the split manually in Team Board.",
+    )
+}
+
 pub(super) struct Split {
     digest: String,
     id: String,
@@ -153,6 +194,54 @@ mod tests {
     }
 
     #[test]
+    fn start_never_converts_review_or_caller_claims_into_execution() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = WorkspaceRegistry::default();
+        let project = workspace.authorize(dir.path()).unwrap();
+        let state = ControlState::default();
+        let mut registry = state.0.agent_tokens.lock().unwrap();
+        let mut review = request(Action::Accept);
+        review.project = project.to_str().unwrap().into();
+        assert!(registry.register_agent(
+            review.session_id.clone(),
+            review.agent_token.clone(),
+            Some(review.project.clone()),
+            Some("lead".into()),
+        ));
+        let mut input = ControlRequest {
+            protocol: voktty_control_protocol::PROTOCOL_VERSION,
+            method: voktty_control_protocol::METHOD_AGENT_START.into(),
+            token: String::new(),
+            id: "start".into(),
+            caller: CallerContext {
+                session_id: Some(review.session_id.clone()),
+                agent_token: Some(review.agent_token.clone()),
+                pane_id: None,
+            },
+            params: serde_json::json!({"project":project,"agent":"worker","approved":true}),
+        };
+        let id = registry.review_split(review, Instant::now()).unwrap();
+        drop(registry);
+        input.params["receipt"] = id.clone().into();
+        let rejection = |query, roots: &WorkspaceRegistry| {
+            let error = start(query, &state, roots).error.unwrap();
+            assert_eq!(error.code, "forbidden");
+            error.message
+        };
+        for mode in ["new", "resume"] {
+            input.params["mode"] = mode.into();
+            assert!(rejection(input.clone(), &workspace).contains("limits"));
+        }
+        assert!(rejection(input.clone(), &WorkspaceRegistry::default()).contains("registered"));
+        let mut missing = input.clone();
+        missing.params["project"] = serde_json::Value::Null;
+        assert!(rejection(missing, &workspace).contains("registered"));
+        input.caller.agent_token = Some("c".repeat(32));
+        assert!(rejection(input, &workspace).contains("registered"));
+        assert_eq!(state.0.agent_tokens.lock().unwrap().splits["lead"].id, id);
+    }
+
+    #[test]
     fn requires_exact_scope_and_unique_live_identity() {
         let mut registry = Registry::default();
         let now = Instant::now();
@@ -184,8 +273,7 @@ mod tests {
         assert!(registry
             .review_split(request(Action::Accept), now)
             .is_none());
-        assert!(registry
-            .review_split(request(Action::Revoke(id)), now)
-            .is_some());
+        registry.revoke("copy");
+        assert!(registry.review_split(inspect(), now).is_none());
     }
 }

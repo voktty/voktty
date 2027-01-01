@@ -121,7 +121,7 @@ After a disconnect, restart or quota interruption, check the existing task, sess
 
 ## CLI Control Plane (`voktty agent *`)
 
-**Availability.** The examples below describe the CLI protocol. The Desktop router currently forwards passive memory observations through `agent.wait` with `memoryObservation`. Ordinary `agent.*` commands, including `agent.start`, lack a native route. Use the Team Board for manual review. A CLI command appearing in the capabilities list does not guarantee delivery.
+**Availability.** The examples below describe the CLI protocol. Desktop forwards passive memory observations through `agent.wait` with `memoryObservation`. Desktop checks the explicit project and caller for `agent.start` and returns `forbidden` for every launch, including resumes and copies. A split review grants no execution permission. Use the Team Board for manual review. Other ordinary `agent.*` commands lack a native route.
 
 The bundled CLI connects to a running Desktop instance. Team commands require a registered live team session. Starting, stopping and closing agents also require management permission. The Team Board and CLI use the same Harness launcher. An agent's configured adapter and model take precedence over roster defaults. An explicit model override takes precedence at launch. Both roster-level and policy-level model restrictions apply.
 

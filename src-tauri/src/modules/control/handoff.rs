@@ -49,6 +49,23 @@ pub(super) struct Registry {
 }
 
 impl Registry {
+    fn unique_agent(&self, caller: &CallerContext, project: &str) -> Option<&Arc<Registration>> {
+        let entry = self.sessions.get(caller.session_id.as_ref()?)?;
+        let token = caller.agent_token.as_ref()?;
+        entry.agent_name.as_ref()?;
+        if entry.project.as_deref() != Some(project)
+            || !constant_time_eq(entry.token.as_bytes(), token.as_bytes())
+            || self.sessions.values().any(|other| {
+                !Arc::ptr_eq(entry, other)
+                    && other.project == entry.project
+                    && other.agent_name == entry.agent_name
+            })
+        {
+            return None;
+        }
+        Some(entry)
+    }
+
     pub(super) fn token(&self, session: &str) -> Option<String> {
         self.sessions.get(session).map(|entry| entry.token.clone())
     }
@@ -92,6 +109,13 @@ impl Registry {
             return false;
         }
         self.revoke(&session);
+        if agent_name.is_some() {
+            self.splits.retain(|id, _| {
+                self.sessions
+                    .get(id)
+                    .is_some_and(|owner| owner.project != project || owner.agent_name != agent_name)
+            });
+        }
         self.sessions.insert(
             session,
             Arc::new(Registration {

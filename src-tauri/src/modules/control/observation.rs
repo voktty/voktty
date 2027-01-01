@@ -110,8 +110,6 @@ impl Observation {
         state: &ControlState,
         workspace: &WorkspaceRegistry,
     ) -> Option<Arc<Registration>> {
-        let session = caller.session_id.as_ref()?;
-        let token = caller.agent_token.as_ref()?;
         let root = Path::new(&self.project);
         if !root.is_absolute()
             || root.components().any(|c| c == Component::ParentDir)
@@ -120,20 +118,10 @@ impl Observation {
             return None;
         }
         let registry = state.0.agent_tokens.lock().ok()?;
-        let entry = registry.sessions.get(session)?;
-        entry.agent_name.as_ref()?;
-        if state.0.shutting_down.load(Ordering::Acquire)
-            || entry.project.as_ref() != Some(&self.project)
-            || !constant_time_eq(entry.token.as_bytes(), token.as_bytes())
-            || registry.sessions.values().any(|other| {
-                !Arc::ptr_eq(entry, other)
-                    && other.project == entry.project
-                    && other.agent_name == entry.agent_name
-            })
-        {
+        if state.0.shutting_down.load(Ordering::Acquire) {
             return None;
         }
-        Some(entry.clone())
+        registry.unique_agent(caller, &self.project).cloned()
     }
 
     fn receipt(&self, reader: &str, field: &str, reply: Value) -> Option<Value> {
