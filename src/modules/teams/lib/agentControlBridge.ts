@@ -245,14 +245,14 @@ export async function dispatchAgentMethod(
                 pendingApprovals = 1;
               } else if (snap.state === "working") {
                 status = "working";
-              } else if (state?.status === "awaiting_owner") {
-                status = "awaiting_owner";
+              } else if (state?.status === "awaiting_owner" || state?.status === "quota_paused") {
+                status = state.status;
               } else if (snap.state === "done" || snap.state === "idle") {
                 status = "idle";
               }
             } else {
               // If session is no longer active in memory, mark copies as unopened
-              if (!rosterNames.has(entry.name)) {
+              if (!rosterNames.has(entry.name) && status !== "quota_paused") {
                 status = "unopened";
               }
             }
@@ -367,6 +367,9 @@ export async function dispatchAgentMethod(
 
       if (!result.ok) {
         checkReader();
+        if (result.error === "needs_input") {
+          throw new AgentControlError("needs_input", result.reason ?? "Review the previous assignment");
+        }
         if (result.error === "forbidden") {
           throw new AgentControlError("forbidden", result.reason ?? "Launch forbidden");
         }
@@ -433,6 +436,7 @@ export async function dispatchAgentMethod(
           kind: kind as TeamMessageKind,
           text,
           replyTo,
+          checkSender: checkReader,
           onQueued: (message) => {
             if (caller.session_id && !projectPath.startsWith("remote://") &&
                 getLiveAgentByToken(token) === callerAgent) {
@@ -476,6 +480,9 @@ export async function dispatchAgentMethod(
         };
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
+        if (msg.startsWith("needs_input:")) {
+          throw new AgentControlError("needs_input", msg);
+        }
         if (msg.startsWith("invalid_params")) {
           throw new AgentControlError("invalid_params", msg);
         }
@@ -516,8 +523,8 @@ export async function dispatchAgentMethod(
             pendingApprovals = 1;
           } else if (snap.state === "working") {
             status = "working";
-          } else if (agentState?.status === "awaiting_owner") {
-            status = "awaiting_owner";
+          } else if (agentState?.status === "awaiting_owner" || agentState?.status === "quota_paused") {
+            status = agentState.status;
           } else if (snap.state === "done" || snap.state === "idle") {
             status = "idle";
           }
@@ -631,8 +638,8 @@ export async function dispatchAgentMethod(
             approvalRevision = snap.approvalRevision;
           } else if (snap.state === "working") {
             currentStatus = "working";
-          } else if (agentState?.status === "awaiting_owner") {
-            currentStatus = "awaiting_owner";
+          } else if (agentState?.status === "awaiting_owner" || agentState?.status === "quota_paused") {
+            currentStatus = agentState.status;
           } else if (snap.state === "done" || snap.state === "idle") {
             currentStatus = "idle";
           }
@@ -739,6 +746,7 @@ export async function dispatchAgentMethod(
 
       return runProjectExclusive(projectPath, async () => {
         const teamState = await readTeamState(projectPath);
+        checkReader();
         const agentState = teamState.agents[agentName];
         if (agentState?.sessionId) {
           interruptHarnessSession(agentState.sessionId);
@@ -758,8 +766,10 @@ export async function dispatchAgentMethod(
               `Could not stop busy agent '${agentName}'`,
             );
           }
-          agentState.status = "idle";
-          await writeTeamState(projectPath, teamState);
+          if (agentState.status !== "quota_paused") {
+            agentState.status = "idle";
+            await writeTeamState(projectPath, teamState);
+          }
         }
 
         return {
@@ -778,6 +788,7 @@ export async function dispatchAgentMethod(
 
       return runProjectExclusive(projectPath, async () => {
         const teamState = await readTeamState(projectPath);
+        checkReader();
         const agentState = teamState.agents[agentName];
 
         if (agentState?.sessionId) {
@@ -806,8 +817,10 @@ export async function dispatchAgentMethod(
             await revokeLiveAgent(agentState.sessionId);
           }
 
-          agentState.status = "unopened";
-          agentState.sessionId = undefined;
+          if (agentState.status !== "quota_paused") {
+            agentState.status = "unopened";
+            agentState.sessionId = undefined;
+          }
           await writeTeamState(projectPath, teamState);
         }
 

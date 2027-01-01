@@ -119,7 +119,7 @@ export function TeamBoard({
         if (agentState.sessionId) {
           const snap = getHarnessSessionSnapshot(agentState.sessionId);
           if (snap) {
-            let liveStatus: TeamAgentStatus = "idle";
+            let liveStatus: TeamAgentStatus = agentState.status === "quota_paused" ? "quota_paused" : "idle";
             if (snap.pendingApproval) {
               liveStatus = "waiting_approval";
             } else if (snap.state === "working") {
@@ -488,6 +488,11 @@ export function TeamBoard({
                           className="bg-amber-600 text-xs"
                         >
                           {t("teams.working")}
+                        </Badge>
+                      )}
+                      {status === "quota_paused" && (
+                        <Badge variant="outline" className="text-xs">
+                          {t("teams.quotaPaused")}
                         </Badge>
                       )}
                       {status === "idle" && (

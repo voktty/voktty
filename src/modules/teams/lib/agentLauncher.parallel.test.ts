@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { sendHarnessSessionMessage } from "@/modules/harness/lib/harnessControlBridge";
+import { getHarnessSessionSnapshot, sendHarnessSessionMessage } from "@/modules/harness/lib/harnessControlBridge";
+import { deliverPendingMessages } from "@/modules/teams/lib/teamBus";
 import { readTextFile, writeTextFile } from "@/modules/teams/lib/teamFileIo";
 import { openAgent, MAX_TEAM_AGENTS } from "@/modules/teams/lib/agentLauncher";
 import {
@@ -86,6 +87,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.mocked(getHarnessSessionSnapshot).mockReset();
   teamFs.resetProjectLocks();
   clearLiveAgentRegistry();
   vi.restoreAllMocks();
@@ -321,6 +323,103 @@ it("blocks recursive orchestration if the role changes while waiting for admissi
   expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
   expect(teamFs.writeTeamState).not.toHaveBeenCalled();
 });
+
+it("isolates a structured quota rejection and recovers the other result without replay", async () => {
+  const { launch, deps } = fixture();
+  deps.sendSessionMessage.mockRejectedValueOnce({
+    code: "insufficient_quota",
+    message: "private diagnostic",
+  });
+  const [first, second] = await Promise.all([launch("api"), launch("web")]);
+  expect(first.ok && second.ok).toBe(true);
+  expect(state.agents.api.status).toBe("quota_paused");
+  expect(state.agents.web.status).toBe("working");
+  expect(JSON.stringify(state)).not.toContain("private diagnostic");
+  expect(deps.cacheSession).toHaveBeenCalledTimes(2);
+  state.agents.web.lastVerdict = {
+    text: "web complete",
+    timestamp: new Date().toISOString(),
+  };
+  clearLiveAgentRegistry();
+  register("manager");
+  await expect(dispatchAgentMethod("agent.result", { agent: "web" }, caller))
+    .resolves.toMatchObject({ verdict: "web complete" });
+  await expect(dispatchAgentMethod("agent.start", { agent: "api" }, caller, deps))
+    .rejects.toMatchObject({ code: "needs_input" });
+  expect(deps.sendSessionMessage).toHaveBeenCalledTimes(2);
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+});
+
+it("rejects a request retired while waiting to send a task", async () => {
+  const { launch } = fixture();
+  await launch("web");
+  vi.mocked(teamFs.readTeamState).mockImplementationOnce(async () => {
+    register("manager");
+    return structuredClone(state);
+  });
+  await expect(dispatchAgentMethod("agent.send", {
+    to: "web", kind: "task", text: "replacement",
+  }, caller)).rejects.toMatchObject({ code: "forbidden" });
+  expect(state.agents.web.task).toBe("task-web");
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+});
+
+it("keeps a quota pause across idle snapshots, stop and owner inspection", async () => {
+  const { launch, deps } = fixture();
+  await launch("web");
+  state.agents.web.status = "quota_paused";
+  vi.mocked(getHarnessSessionSnapshot).mockReturnValue({
+    sessionId: "opencode-model-b", state: "idle", harness: "opencode",
+    cwd: projectPath, title: "Worker",
+  });
+  vi.mocked(readTextFile).mockResolvedValue(JSON.stringify({
+    messages: [{ to: "web", text: "pending", delivered: false }],
+  }));
+  vi.clearAllMocks();
+  const agent = { agent: "web" };
+  await expect(dispatchAgentMethod("agent.status", agent, caller)).resolves.toMatchObject({
+    status: "quota_paused",
+  });
+  await expect(dispatchAgentMethod("agent.wait", { ...agent, until: "idle" }, caller))
+    .resolves.toMatchObject({ status: "quota_paused", matched: false });
+  await expect(dispatchAgentMethod("agent.list", {}, caller)).resolves.toMatchObject({
+    agents: expect.arrayContaining([expect.objectContaining({ name: "web", status: "quota_paused" })]),
+  });
+  await dispatchAgentMethod("agent.stop", agent, caller);
+  expect(state.agents.web.status).toBe("quota_paused");
+  await expect(dispatchAgentMethod("agent.send", {
+    to: "web", kind: "task", text: "retry",
+  }, caller)).rejects.toMatchObject({ code: "needs_input" });
+  expect(await deliverPendingMessages(projectPath, "web")).toBe(0);
+  await expect(openAgent({ projectPath, agentName: "web", mode: "resume" }, deps))
+    .resolves.toMatchObject({ ok: true, mode: "resume" });
+  expect(state.agents.web.task).toBe("task-web");
+  expect(deps.sendSessionMessage).not.toHaveBeenCalled();
+  expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+});
+
+it.each(["working", "quota_paused", "awaiting_owner", "waiting_approval"] as const)(
+  "does not replay a %s assignment after losing the worker registration",
+  async (status) => {
+    const { launch, deps } = fixture();
+    await launch("web");
+    state.agents.web.status = status;
+    clearLiveAgentRegistry();
+    register("manager");
+    vi.clearAllMocks();
+    for (const mode of ["new", "resume"]) {
+      await expect(dispatchAgentMethod("agent.start", {
+        agent: "web", task: "task-web", mode,
+      }, caller, deps)).rejects.toMatchObject({ code: "needs_input" });
+    }
+    await expect(dispatchAgentMethod("agent.send", {
+      to: "web", kind: "task", text: "task-web",
+    }, caller)).rejects.toMatchObject({ code: "needs_input" });
+    expect(deps.onNewHarnessTab).not.toHaveBeenCalled();
+    expect(teamFs.writeTeamState).not.toHaveBeenCalled();
+    expect(sendHarnessSessionMessage).not.toHaveBeenCalled();
+  },
+);
 
 it("keeps the last team slot exclusive while a turn is pending", async () => {
   for (let i = 0; i < MAX_TEAM_AGENTS - 2; i++) register(`member-${i}`);

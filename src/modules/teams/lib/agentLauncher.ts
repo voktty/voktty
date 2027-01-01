@@ -1,4 +1,5 @@
 import { resolveAgentModel, rosterAdapter } from "@/modules/teams/lib/agentRuntime";
+import { requiresAssignmentReview } from "@/modules/teams/lib/assignmentRecovery";
 export { resolveAgentModel } from "@/modules/teams/lib/agentRuntime";
 import type {
   AgentDefinition,
@@ -542,6 +543,17 @@ export async function openAgent(
     const state = await readTeamState(params.projectPath);
     const savedId = mode === "resume" ? state.agents[effectiveAgentName]?.sessionId : undefined;
     const savedOwner = savedId ? getLiveAgentBySessionId(savedId) : undefined;
+    const saved = state.agents[effectiveAgentName];
+    const ownerInspection = !deps.requesterCurrent && savedId && !params.task;
+    if (!ownerInspection && (deps.requesterCurrent
+      ? requiresAssignmentReview(saved, active?.sessionId)
+      : saved?.status === "quota_paused")) {
+      return {
+        ok: false, agent: effectiveAgentName, sessionId: "", mode,
+        supervised: true, error: "needs_input",
+        reason: "Review the previous assignment and result before starting more work",
+      };
+    }
 
     if (matches.length > 1 || active !== savedOwner) {
       return {
@@ -981,6 +993,7 @@ export async function openAgent(
     const initialTurn = async () => {
       if (!current()) return false;
       let sendSucceeded = false;
+      let quotaPaused = false;
       try {
         if (requesterCurrent()) {
           if (deps.sendSessionMessage) {
@@ -990,8 +1003,9 @@ export async function openAgent(
             sendSucceeded = true;
           }
         }
-      } catch {
-        sendSucceeded = false;
+      } catch (error) {
+        quotaPaused = typeof error === "object" && error !== null &&
+          "code" in error && error.code === "insufficient_quota";
       }
 
       if (sendSucceeded) return current();
@@ -1001,11 +1015,11 @@ export async function openAgent(
         const agent = latest.agents[effectiveAgentName];
         if (!current() || agent?.sessionId !== session.id || agent.status !== "working" ||
             agent.currentTaskStartedAt !== now || agent.lastVerdict) return;
-        if (requesterCurrent()) {
+        if (!quotaPaused && requesterCurrent()) {
           session.composerSeed = promptSeed;
           deps.cacheSession(session);
         }
-        agent.status = "awaiting_owner";
+        agent.status = quotaPaused ? "quota_paused" : "awaiting_owner";
         await writeTeamState(params.projectPath, latest);
       });
       return false;

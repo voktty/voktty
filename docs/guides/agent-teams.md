@@ -82,6 +82,12 @@ Voktty supports official provider adapters mapped to native interactive harnesse
 
 Adapters validate reasoning effort against provider capabilities (`low`, `medium`, `high`, `xhigh`, `max`), automatically degrading unsupported levels to available targets or rejecting unsupported effort where appropriate. The `generic` adapter is reserved for arbitrary external CLI programs and requires explicit native approval on each computer before execution.
 
+### Project suggestions and review
+
+Open the conversation memory panel for a local project and prepare its memory. Under **Team suggestions for this project**, choose **Manual** to wait for an explicit request or **Proactive** to suggest independent work when useful. **Follow project instructions** restores the original memory packet. The selection applies to subsequent memory deliveries and leaves existing conversations and repository files intact. Disable conversation memory to stop further deliveries.
+
+A local orchestrator can acknowledge a proposed split for review for up to two minutes. Use **Withdraw acceptance** to cancel it. Editing or dismissing the review also requests withdrawal. Acceptance cannot start agents. Autonomous delegation is unavailable while provider spending and tool limits cannot be enforced.
+
 ### Supervised vs. Automatic Execution
 
 - **Supervised (`supervised`)**: Tasks assigned by orchestrators place the subordinate agent into an `awaiting_owner` state with initial instructions pre-filled into the composer (`composerSeed`). The human owner reviews the task and confirms dispatch.
@@ -99,7 +105,7 @@ Key capabilities:
   - `idle`: Ready for instructions.
   - `waiting_approval`: Paused awaiting user permission for an interactive command or tool.
   - `awaiting_owner`: Supervised task queued awaiting human dispatch.
-  - `quota_paused`: Paused by quota limiters.
+  - `quota_paused`: The initial submission reported `insufficient_quota`. An idle tab alone cannot clear the pause.
   - `host_unconfigured`: Remote SSH host alias requires profile linkage.
   - `error`: Failed startup or communication error.
 - **Lifecycle Buttons**:
@@ -109,7 +115,13 @@ Key capabilities:
   - `Stop`: Gracefully stops the agent session.
 - **Editing Tools**: Add agents, edit existing definitions, and adjust global rules.
 
+### Recovering interrupted assignments
+
+After a disconnect, restart or quota interruption, check the existing task, session, latest verdict and pending work before retrying. Keep completed results from other workers. A missing reply leaves delivery uncertain. Opening a quota-paused session from the board lets its owner inspect the existing conversation without sending the task or draining queued messages. Verify provider availability separately. Stopping or closing a tab does not replenish quota.
+
 ## CLI Control Plane (`voktty agent *`)
+
+**Availability.** The examples below describe the CLI protocol. The Desktop router currently forwards passive memory observations through `agent.wait` with `memoryObservation`. Ordinary `agent.*` commands, including `agent.start`, lack a native route. Use the Team Board for manual review. A CLI command appearing in the capabilities list does not guarantee delivery.
 
 The bundled CLI connects to a running Desktop instance. Team commands require a registered live team session. Starting, stopping and closing agents also require management permission. The Team Board and CLI use the same Harness launcher. An agent's configured adapter and model take precedence over roster defaults. An explicit model override takes precedence at launch. Both roster-level and policy-level model restrictions apply.
 

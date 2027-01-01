@@ -17,6 +17,8 @@ import {
 } from "./teamFs";
 import { resolveHostForAgent } from "./teamHosts";
 import { reconcilePending } from "@/modules/teams/lib/pendingObservation";
+import { requiresAssignmentReview } from "@/modules/teams/lib/assignmentRecovery";
+import { listLiveAgents } from "@/modules/teams/lib/agentRegistry";
 
 const MAX_RATE_PER_MINUTE = 30;
 const MAX_MESSAGE_BYTES = 16 * 1024; // 16 KiB
@@ -198,6 +200,7 @@ export async function writeBus(
 }
 
 export type SendMessageOptions = {
+  checkSender?: () => void;
   onQueued?: (message: TeamBusMessage) => void;
   onVerdictPublished?: (state: TeamAgentState) => void;
   projectPath: string;
@@ -256,6 +259,13 @@ export async function sendMessage(
     // 6. Hop calculation and reply_to validation (B4 & R1)
     const busState = await readBus(projectPath);
     const teamState = await readTeamState(projectPath);
+    options.checkSender?.();
+    if (kind === "task") {
+      const live = listLiveAgents(projectPath).filter((entry) => entry.agentName === to);
+      if (live.length > 1 || requiresAssignmentReview(teamState.agents[to], live[0]?.sessionId)) {
+        throw new Error("needs_input: review the previous assignment before sending work");
+      }
+    }
     let hop = 0;
     if (replyTo) {
       const parentIndex = busState.messages.findIndex((m) => m.id === replyTo);
@@ -330,7 +340,7 @@ export async function sendMessage(
     const targetSessionId = targetAgent?.sessionId;
 
     let delivered = false;
-    if (targetSessionId) {
+    if (targetSessionId && targetAgent.status !== "quota_paused") {
       let isWorking = false;
       try {
         const snap = getHarnessSessionSnapshot(targetSessionId);
@@ -394,7 +404,7 @@ export async function sendMessage(
         timestamp: message.timestamp,
         messageId,
       };
-      senderAgent.status = "idle";
+      if (senderAgent.status !== "quota_paused") senderAgent.status = "idle";
       teamState.agents[from] = senderAgent;
       await writeTeamState(projectPath, teamState);
       options.onVerdictPublished?.(senderAgent);
@@ -426,7 +436,7 @@ export async function deliverPendingMessages(
     const agent = teamState.agents[agentName];
     const sessionId = agent?.sessionId;
 
-    if (!sessionId) return 0;
+    if (!sessionId || agent.status === "quota_paused") return 0;
     if (launch && sessionId !== launch.sessionId) return 0;
     if (launch?.mode === "new" && agent.status === "idle" && !agent.lastVerdict) return 0;
 
