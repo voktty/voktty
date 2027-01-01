@@ -33,7 +33,7 @@ export type TitleInput = {
  */
 export type HarnessAdapter = {
   id: HarnessId;
-  projectMemory?: "managed-turn";
+  projectMemory?: "managed-turn" | "model-response";
   /** True when this adapter can run live turns. */
   live: boolean;
   /** False when the harness cannot accept a follow-up while a turn is running. Default: same as live. */
@@ -312,7 +312,8 @@ export async function sendHarnessTurn(
   input: SendTurnInput & { harness: HarnessId },
 ) {
   const adapter = requireHarness(input.harness);
-  if (input.projectMemory && adapter.projectMemory !== "managed-turn")
+  if (input.projectMemory && adapter.projectMemory !==
+      (input.projectMemory.modelSource ? "model-response" : "managed-turn"))
     throw new Error("KIT_MEMORY_CONTEXT_UNSUPPORTED");
   assertHarnessMemoryTarget(input.projectMemory, input.cwd);
   if (!adapter.live) {
@@ -392,7 +393,8 @@ export async function steerHarnessTurn(
   input: SteerTurnInput & { harness: HarnessId },
 ): Promise<void> {
   const adapter = requireHarness(input.harness);
-  if (input.projectMemory && adapter.projectMemory !== "managed-turn")
+  if (input.projectMemory && adapter.projectMemory !==
+      (input.projectMemory.modelSource ? "model-response" : "managed-turn"))
     throw new Error("KIT_MEMORY_CONTEXT_UNSUPPORTED");
   assertHarnessMemoryTarget(input.projectMemory, input.cwd);
   if (!adapter.live) {

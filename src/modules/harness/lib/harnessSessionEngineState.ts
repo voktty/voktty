@@ -5,6 +5,7 @@ export function sameHarnessPreparationContext(a: Session, b: Session): boolean {
     a.cwd === b.cwd &&
     (a.worktreeCwd || a.cwd) === (b.worktreeCwd || b.cwd) &&
     a.harness === b.harness &&
+    (a.harness !== "api" || a.model === b.model) &&
     a.runtimeMode === b.runtimeMode &&
     a.providerAccountId === b.providerAccountId
   );

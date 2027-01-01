@@ -11,6 +11,7 @@ export type PreparedHarnessMemory = Readonly<{
   settle: () => void;
 }>;
 export type HarnessMemoryTurnSource = Readonly<{
+  modelSource?: import("@/modules/ai/lib/projectKitMemory").AiProjectKitMemorySource;
   cwd: string;
   assertCurrent: () => void;
   prepare: (

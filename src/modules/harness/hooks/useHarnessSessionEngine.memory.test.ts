@@ -2,6 +2,7 @@
 import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { retireApiMemoryTargets } from "@/modules/harness/lib/apiMemoryTarget";
 import { useHarnessSessionEngine } from "@/modules/harness/hooks/useHarnessSessionEngine";
 import { useHarnessViewEngine } from "@/modules/harness/hooks/useHarnessViewEngine";
 import { useWindowPersistenceAdmission } from "@/modules/harness/hooks/useWindowPersistenceAdmission";
@@ -689,6 +690,37 @@ it("rejects a legacy policy response after an earlier shared read settles before
   await expect(enabling).rejects.toMatchObject({ code: "unavailable" });
   expect(reads).toBe(2);
   expect(scope.delivery?.getSnapshot().enabled).toBe(false);
+  manager.dispose();
+});
+
+it("requires explicit API delivery consent and retires it across channel changes", async () => {
+  const manager = createHarnessMemorySessions();
+  const owner = {};
+  const scope = manager.capture(owner, "/project", "/project", () => true, true, "api");
+  scopes.push(scope);
+  await scope.bind(await input(scope));
+  const delivery = required(scope.delivery);
+  expect(delivery.getSnapshot()).toMatchObject({
+    channel: "model-response", enabled: false, supported: true,
+  });
+  expect(manager.turnSource(owner, () => {})).toBeUndefined();
+  await delivery.enable(required((await scope.read())?.packet), () => true);
+  const source = required(manager.turnSource(owner, () => {})?.modelSource);
+  const prepared = await required(source.prepare)("ollama-local", () => {});
+  expect(prepared.packet.text).toBe("ñ");
+  expect(delivery.getSnapshot().receipt).toBeNull();
+  expect(prepared.acknowledge()).toBe(true);
+  prepared.settle();
+  expect(delivery.getSnapshot().receipt).toMatchObject({
+    method: "model-response", modelId: "ollama-local",
+  });
+  delivery.disable(() => true);
+  expect(source.assertCurrent).toThrow();
+  retireApiMemoryTargets();
+  expect(scope.isCurrent()).toBe(false);
+  const next = manager.capture(owner, "/project", "/project", () => true, true, "codex");
+  expect(next.delivery?.getSnapshot().enabled).toBe(false);
+  expect(scope.isCurrent()).toBe(false);
   manager.dispose();
 });
 

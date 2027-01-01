@@ -431,7 +431,7 @@ export function useHarnessSessionEngine(inputs: HarnessSessionEngineInputs) {
         () =>
           executionLifetime.current === lifetime &&
           contextOwners.current.get(id) === owner,
-        getHarness(session.harness)?.projectMemory === "managed-turn",
+        getHarness(session.harness)?.projectMemory !== undefined,
         session.harness,
       );
     },

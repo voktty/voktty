@@ -1,3 +1,6 @@
+import { retireApiMemoryTargets } from "@/modules/harness/lib/apiMemoryTarget";
+import { assertHarnessMemoryTarget } from "@/modules/harness/lib/harnessMemoryDelivery";
+import { assertAiProjectKitMemoryTarget, type PreparedAiMemoryInput } from "@/modules/ai/lib/projectKitMemory";
 import { createProxyFetch } from "@/modules/ai/lib/proxyFetch";
 import { getAllKeys, getCustomEndpointKey } from "@/modules/ai/lib/keyring";
 import {
@@ -30,7 +33,7 @@ import type { RuntimeMode } from "../session";
 const localProxyFetch = createProxyFetch({ allowPrivateNetwork: true });
 
 const activeControllers = new Map<string, AbortController>();
-const historyBySession = new Map<string, ModelMessage[]>();
+const historyBySession = new Map<string, { cwd: string; model: string; messages: ModelMessage[] }>();
 const sessionSettings = new Map<string, { mode: RuntimeMode; onEvent: SendTurnInput["onEvent"] }>();
 const pendingApprovals = new Map<string, Map<number, (allowed: boolean) => void>>();
 let apiToolsModule: typeof import("./apiTools") | undefined;
@@ -51,6 +54,7 @@ export function boundedApiHistory(messages: ModelMessage[]): ModelMessage[] {
 async function resolveApiModel(
   modelId: string,
   endpoints: readonly CustomEndpoint[],
+  requireConfigured = false,
 ): Promise<LanguageModel> {
   if (modelId.startsWith(API_PROVIDER_MODEL_PREFIX)) {
     const raw = modelId.slice(API_PROVIDER_MODEL_PREFIX.length);
@@ -115,6 +119,7 @@ async function resolveApiModel(
     })(activeModel);
   }
 
+  if (requireConfigured) throw new Error("KIT_MEMORY_MODEL_UNSUPPORTED");
   // Fallback to generic OpenAI compatible if no endpoint matched
   const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
   return createOpenAICompatible({
@@ -125,6 +130,11 @@ async function resolveApiModel(
 }
 
 export async function sendApiTurn(input: SendTurnInput): Promise<void> {
+  assertHarnessMemoryTarget(input.projectMemory, input.cwd);
+  const source = input.projectMemory?.modelSource;
+  if (input.projectMemory && (!source?.prepare || isRemoteProjectPath(input.cwd) ||
+      /^[/\\]{2}/.test(input.cwd)))
+    throw new Error("KIT_MEMORY_CONTEXT_UNSUPPORTED");
   // Cancel previous running turn on the same session if any
   activeControllers.get(input.sessionId)?.abort();
 
@@ -143,14 +153,15 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
     if (input.networkAllowlist != null)
       throw new Error("API agents do not support the requested network sandbox.");
     const customEndpoints = usePreferencesStore.getState().customEndpoints ?? [];
-    const model = await resolveApiModel(input.model, customEndpoints);
+    const model = await resolveApiModel(input.model, customEndpoints, !!source);
 
     if (controller.signal.aborted) {
       input.onEvent({ type: "session.ended", code: 0 });
       return;
     }
+    const previous = historyBySession.get(input.sessionId);
     const history: ModelMessage[] = [
-      ...(historyBySession.get(input.sessionId) ?? []),
+      ...(previous?.cwd === input.cwd && previous.model === input.model ? previous.messages : []),
       { role: "user", content: input.text },
     ];
 
@@ -189,10 +200,29 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
       : undefined;
     const { retireFileToolRun } = await import("@/modules/ai/lib/fileToolApprovals");
     let response: ModelMessage[];
+    let memory: PreparedAiMemoryInput | undefined;
+    const check = () => {
+      if (controller.signal.aborted || activeControllers.get(input.sessionId) !== controller)
+        throw new Error("Project memory: cancelled");
+      source?.assertCurrent();
+    };
     try {
+      let messages = history;
+      if (source?.prepare) {
+        assertAiProjectKitMemoryTarget(source, target);
+        const modelId = input.model.startsWith(API_PROVIDER_MODEL_PREFIX)
+          ? input.model.split(":").slice(2).join(":")
+          : input.model;
+        memory = await source.prepare(modelId, check);
+        messages = [...history.slice(0, -1), { role: "user", content: [
+          { type: "text", text: memory.packet.text },
+          { type: "text", text: input.text },
+        ] }];
+        check();
+      }
       response = await runApiAgentLoop({
         model,
-        messages: history,
+        messages,
         tools,
         system: buildStableSystem(input.model, null, undefined, null),
         signal: controller.signal,
@@ -221,7 +251,10 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
           });
         },
       });
+      if (memory && response.some((message) => message.role === "assistant"))
+        memory.acknowledge();
     } finally {
+      memory?.settle();
       if (tools) retireFileToolRun(tools);
     }
 
@@ -231,7 +264,7 @@ export async function sendApiTurn(input: SendTurnInput): Promise<void> {
     }
 
     if (response.length && activeControllers.get(input.sessionId) === controller) {
-      historyBySession.set(input.sessionId, boundedApiHistory([...history, ...response]));
+      historyBySession.set(input.sessionId, { cwd: input.cwd, model: input.model, messages: boundedApiHistory([...history, ...response]) });
     }
 
     input.onEvent({ type: "message.completed" });
@@ -390,6 +423,7 @@ export async function refreshApiCatalog(): Promise<void> {
 
 export const apiAdapter: HarnessAdapter = {
   id: "api",
+  projectMemory: "model-response",
   live: true,
   canSteer: false,
   sendTurn: sendApiTurn,
@@ -409,10 +443,18 @@ export function ensureApiRegistered(): void {
   registerHarness(apiAdapter);
   registered = true;
   // A key saved or removed in Settings changes which API models exist.
-  void onKeysChanged(() => void refreshApiCatalog()).catch(() => undefined);
+  const changed = () => {
+    retireApiMemoryTargets();
+    void refreshApiCatalog();
+  };
+  void onKeysChanged(changed).catch(() => undefined);
   usePreferencesStore.subscribe((state, previous) => {
     if (
       state.customEndpoints !== previous.customEndpoints ||
+      state.lmstudioBaseURL !== previous.lmstudioBaseURL ||
+      state.mlxBaseURL !== previous.mlxBaseURL ||
+      state.ollamaBaseURL !== previous.ollamaBaseURL ||
+      state.openaiCompatibleBaseURL !== previous.openaiCompatibleBaseURL ||
       state.lmstudioModelId !== previous.lmstudioModelId ||
       state.mlxModelId !== previous.mlxModelId ||
       state.ollamaModelId !== previous.ollamaModelId ||
@@ -420,7 +462,7 @@ export function ensureApiRegistered(): void {
       state.openaiCompatibleModelId !== previous.openaiCompatibleModelId ||
       state.openrouterModelId !== previous.openrouterModelId
     )
-      void refreshApiCatalog();
+      changed();
   });
   void refreshApiCatalog();
 }

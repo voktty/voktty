@@ -23,6 +23,7 @@ type Binding = MemoryConversationBinding;
 type DeliveryFactory<Source> = (
   conversation: MemoryConversation,
   onReceipt: (receipt: MemoryDeliveryReceipt) => void,
+  channel: MemoryDeliveryChannel,
 ) => { capture: (assertCurrent: () => void) => Source };
 type Entry = {
   native: NativeMemoryContext;
@@ -79,7 +80,7 @@ function retire(entry: Entry) {
 
 export function createMemoryConversations<Source = never>(
   createDelivery?: DeliveryFactory<Source>,
-  channel: MemoryDeliveryChannel = "managed-turn",
+  defaultChannel: MemoryDeliveryChannel = "managed-turn",
 ) {
   let disposed = false;
   const sessions = new Map<
@@ -99,11 +100,12 @@ export function createMemoryConversations<Source = never>(
       isOwnerCurrent: () => boolean,
       supportsDelivery = false,
       environment: WorkspaceEnv = { kind: "local" },
+      channel: MemoryDeliveryChannel = defaultChannel,
     ): MemoryConversation {
       if (disposed || !isOwnerCurrent() || disposed) fail("cancelled");
       const existing = sessions.get(owner);
       const capturedEnvironment = structuredClone(environment);
-      const targetKey = JSON.stringify([projectCwd, cwd, capturedEnvironment]);
+      const targetKey = JSON.stringify([projectCwd, cwd, capturedEnvironment, channel]);
       if (existing) {
         if (existing.targetKey === targetKey && existing.entry.isCurrent())
           return existing.receipt;
@@ -358,7 +360,7 @@ export function createMemoryConversations<Source = never>(
             receipt: accepted,
           });
           notify(entry);
-        });
+        }, channel);
       } catch (error) {
         origin?.dispose();
         throw error;
