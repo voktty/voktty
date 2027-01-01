@@ -94,17 +94,40 @@ it("records acceptance separately from preparation and reads policy even for an 
   expect(f.read).toHaveBeenCalledTimes(2);
 });
 
-it("reintroduces memory after transport replacement, compaction epoch or provider change", async () => {
-  const f = fixture();
-  const context = {};
-  (await f.source.prepare(context, "first", () => {}))?.acknowledge();
-  expect((await f.source.prepare({}, "first", () => {}))?.prefix).toBe(
-    result().packet?.text,
-  );
-  expect((await f.source.prepare(context, "second", () => {}))?.prefix).toBe(
-    result().packet?.text,
-  );
-});
+it.each([
+  "context",
+  "provider",
+  "projectKey",
+  "instructionDigest",
+  "digest",
+] as const)(
+  "reintroduces memory once after only the %s changes",
+  async (change) => {
+    const f = fixture();
+    const context = {};
+    const packet = result().packet;
+    if (!packet) throw new Error("Missing packet");
+    const send = async (target: object, provider: string) => {
+      const prepared = await f.source.prepare(target, provider, () => {});
+      expect(prepared?.acknowledge()).toBe(true);
+      return prepared?.prefix;
+    };
+    expect(await send(context, "first")).toBe(packet.text);
+    expect(await send(context, "first")).toBeNull();
+
+    const target = change === "context" ? {} : context;
+    const provider = change === "provider" ? "second" : "first";
+    if (change !== "context" && change !== "provider") {
+      f.read.mockResolvedValue({
+        ...result(),
+        packet: { ...packet, [change]: "d".repeat(64) },
+      });
+    }
+    expect(await send(target, provider)).toBe(packet.text);
+    expect(await send(target, provider)).toBeNull();
+    expect(f.read).toHaveBeenCalledTimes(4);
+  },
+);
 
 it("reintroduces changed factual text even when an input digest is unchanged", async () => {
   const f = fixture();

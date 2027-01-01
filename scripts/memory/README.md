@@ -544,6 +544,25 @@ without opening a provider session.
 
 ## Reproducing measurements
 
+### Checking memory reuse without a provider
+
+```sh
+pnpm exec vitest run src/modules/harness/lib/harnessMemoryDelivery.test.ts src/modules/harness/lib/harness/codexMemory.test.ts src/modules/harness/lib/harness/claudeMemoryDelivery.test.ts src/modules/harness/lib/harness/agyMemoryDelivery.test.ts
+```
+
+The managed delivery tests isolate changes to the live context, provider
+session, project, instruction digest and packet digest. Each case completes
+four reads with four acknowledgements. The first turn and the first turn
+after the change include the memory prefix. Both unchanged repeats still
+read the conversation and check policy before omitting the prefix.
+
+The adapter fixtures simulate Codex and Claude compaction events. Antigravity
+requests a fresh packet on each turn. The tests measure delivery decisions
+and conversation reads. They cannot establish what a live model retained,
+how many bytes were read from disk or how many tokens were billed.
+
+### Checking retrieval and recovery
+
 ```sh
 python3 -B -m unittest discover -s scripts/memory
 python3 -B scripts/memory/check_handoff.py --cli src-tauri/target/debug/voktty-cli
