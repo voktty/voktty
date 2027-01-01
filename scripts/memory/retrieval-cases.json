@@ -1,0 +1,14 @@
+[
+  ["T-42", "plans/TRACKING.md", "delivered on branch"],
+  ["Q-7", "plans/TRACKING.md", "waiting for owner"],
+  ["H3", "plans/recovery.md", "restore directory"],
+  ["D-2", "domains/ssh.md", "preserve scope"],
+  ["R-5", "domains/ssh.md", "stale session"],
+  ["TEST-4", "continuity/CHANGELOG.md", "verification failed: timeout"],
+  ["LOCK-3", "CONTEXT.md", "reserved by reviewer"],
+  ["CHANGE-8", "continuity/CHANGELOG.md", "new timeout"],
+  ["AMBIGUOUS", "plans/INDEX.md", "two candidates"],
+  ["BRANCH-2", "CONTEXT.md", "not integrated"],
+  ["NOTICE-9", "CONTEXT.md", "duplicate notice"],
+  ["CLOSE-4", "plans/TRACKING.md", "incomplete handoff"]
+]

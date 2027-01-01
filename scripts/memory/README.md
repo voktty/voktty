@@ -651,6 +651,39 @@ Run the native CLI by absolute path with an empty directory on PATH.
 
 ### Synthetic retrieval results
 
+The CLI benchmark and Harness delivery test share the 12 probes in
+`retrieval-cases.json`. Run the delivery matrix with
+`pnpm exec vitest run harnessMemoryRetrieval.test.ts`. Each probe places its
+expected source, heading and fact in the synthetic context document and
+uses the real packet builder. The test simulates acknowledgements for
+Codex, Claude and Antigravity. It checks initial delivery, reuse, loss of
+context and a switch to the next probe. The CLI benchmark independently
+checks retrieval from disk. Neither check runs a model.
+
+| Simulated adapter | Initial prefixes | Unchanged repeats | After context loss | Changed evidence |
+| --- | ---: | ---: | ---: | ---: |
+| Codex | 12 | 0 | 12 | 12 |
+| Claude | 12 | 0 | 12 | 12 |
+| Antigravity | 12 | 12 | 12 | 12 |
+
+### Synthetic extraction with a live provider
+
+On January 1, 2027, two independent Antigravity CLI 1.6.7 sessions on
+Linux each received all 12 probes in one prompt. Carbon Low received
+deduplicated paths and excerpts from native queries in a disposable kit.
+Neon Low received the fixture paths, headings and facts directly in an
+empty Git repository. The task was to return a JSON object mapping each
+heading ID to its exact source path and fact. Both responses contained
+12 keys and 12 exact pairs. A 60-second Neon attempt timed out before
+the successful run with a longer deadline.
+
+These are two Gemini models on one provider with different input formats.
+The trial measures extraction from supplied evidence. It does not test
+independent retrieval, billing, unattended wake or retention across turns.
+The offline suite never invokes a provider.
+
+### Native retrieval measurements
+
 Linux, corpus version 2, CLI 1.0.21, January 1, 2027. Each profile passed
 all 12 cases with identical native and wrapper output across three runs.
 Project contents and modification times were unchanged.

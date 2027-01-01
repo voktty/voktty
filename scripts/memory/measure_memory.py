@@ -1,26 +1,14 @@
 """Reproducible, offline memory benchmark. Only synthetic documents are used."""
 import argparse
 import json
+from pathlib import Path
 import statistics
 import time
 
 # Each probe has an expected source and a required fact. Never infer integration
 # or successful verification from the presence of a commit.
 CORPUS_VERSION = 2
-CASES = (
-    ("T-42", "plans/TRACKING.md", "delivered on branch"),
-    ("Q-7", "plans/TRACKING.md", "waiting for owner"),
-    ("H3", "plans/recovery.md", "restore directory"),
-    ("D-2", "domains/ssh.md", "preserve scope"),
-    ("R-5", "domains/ssh.md", "stale session"),
-    ("TEST-4", "continuity/CHANGELOG.md", "verification failed: timeout"),
-    ("LOCK-3", "CONTEXT.md", "reserved by reviewer"),
-    ("CHANGE-8", "continuity/CHANGELOG.md", "new timeout"),
-    ("AMBIGUOUS", "plans/INDEX.md", "two candidates"),
-    ("BRANCH-2", "CONTEXT.md", "not integrated"),
-    ("NOTICE-9", "CONTEXT.md", "duplicate notice"),
-    ("CLOSE-4", "plans/TRACKING.md", "incomplete handoff"),
-)
+CASES = json.loads(Path(__file__).with_name("retrieval-cases.json").read_text(encoding="utf-8"))
 PROFILES = {"solo": 1, "team": 2, "large": 400}
 
 
