@@ -201,7 +201,7 @@ impl Project {
 
     fn confirm_exit(&mut self, id: &str) {
         if self.running.as_ref().is_some_and(|run| {
-            run.id == id && run.child.as_ref().is_none_or(LocalChildFixture::reaped)
+            run.id == id && run.child.as_ref().is_none_or(LocalChildFixture::retired)
         }) {
             self.running = None;
         }
@@ -227,6 +227,34 @@ fn local_slot_requires_the_original_wait_even_after_another_child_exits() {
     let child = project.running.as_mut().unwrap().child.as_mut().unwrap();
     assert!(!child.reaped());
     child.close_input_and_wait();
+    project.confirm_exit(&active);
+    #[cfg(unix)]
+    assert!(project.admit(&waiting, &next, now));
+    #[cfg(not(unix))]
+    assert!(!project.admit(&waiting, &next, now));
+}
+
+#[cfg(unix)]
+#[test]
+fn reaped_leader_does_not_release_the_slot_while_its_group_survives() {
+    let now = Instant::now();
+    let mut project = Project::new(now);
+    let first = assignment("editor");
+    let next = assignment("reader");
+    let active = project.consent(first.clone(), now);
+    let waiting = project.consent(next.clone(), now);
+    assert!(project.admit(&active, &first, now));
+    let child = LocalChildFixture::with_descendant();
+    child.wait_for_leader();
+    assert!(child.reaped());
+    assert!(!child.retired());
+    project.running.as_mut().unwrap().child = Some(child);
+    project.stop(&active);
+    project.confirm_exit(&active);
+    assert!(!project.admit(&waiting, &next, now));
+    let child = project.running.as_mut().unwrap().child.as_mut().unwrap();
+    child.release_descendant();
+    assert!(child.retired());
     project.confirm_exit(&active);
     assert!(project.admit(&waiting, &next, now));
 }

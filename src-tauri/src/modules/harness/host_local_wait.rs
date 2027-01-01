@@ -199,6 +199,44 @@ pub(super) mod tests {
             Self { receipt, running }
         }
 
+        #[cfg(unix)]
+        pub(crate) fn with_descendant() -> Self {
+            let receipt = Arc::new(LocalWaitReceipt::new(41));
+            let mut command = Command::new("sh");
+            // The background shell keeps the input gate after its leader exits.
+            command.args([
+                "-c",
+                "exec 3<&0; (echo NATIVE_WAIT_READY; read -r gate <&3) & exit 48",
+            ]);
+            let running = wait_for_command(command, Arc::clone(&receipt));
+            Self { receipt, running }
+        }
+
+        pub(crate) fn retired(&self) -> bool {
+            if !self.reaped() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                self.running.group_absent()
+            }
+            #[cfg(not(unix))]
+            {
+                false
+            }
+        }
+
+        #[cfg(unix)]
+        pub(crate) fn release_descendant(&mut self) {
+            assert!(self.reaped());
+            assert!(super::super::tree_alive(self.running.pid));
+            self.running.stdin.take();
+            super::super::wait_until_dead(
+                &[self.running.pid],
+                Instant::now() + Duration::from_secs(5),
+            );
+        }
+
         pub(crate) fn reaped(&self) -> bool {
             matches!(
                 self.receipt.wait_until(Instant::now()),
@@ -208,6 +246,10 @@ pub(super) mod tests {
 
         pub(crate) fn close_input_and_wait(&mut self) {
             self.running.stdin.take();
+            self.wait_for_leader();
+        }
+
+        pub(crate) fn wait_for_leader(&self) {
             assert_eq!(
                 self.receipt
                     .wait_until(Instant::now() + Duration::from_secs(5)),
@@ -217,9 +259,32 @@ pub(super) mod tests {
     }
 
     struct RunningWait {
+        #[cfg(unix)]
+        pid: u32,
         stdin: Option<ChildStdin>,
         waiter: Option<JoinHandle<Option<i32>>>,
         reader: Option<JoinHandle<()>>,
+    }
+
+    #[cfg(unix)]
+    impl RunningWait {
+        fn group_absent(&self) -> bool {
+            let result = unsafe { libc::kill(-(self.pid as i32), 0) };
+            result == -1 && Self::absence_confirmed(io::Error::last_os_error())
+        }
+
+        fn absence_confirmed(error: io::Error) -> bool {
+            error.raw_os_error() == Some(libc::ESRCH)
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn group_probe_errors_do_not_establish_absence() {
+        for code in [libc::EPERM, libc::EINVAL, libc::EINTR] {
+            let error = io::Error::from_raw_os_error(code);
+            assert!(!RunningWait::absence_confirmed(error));
+        }
     }
 
     impl Drop for RunningWait {
@@ -235,18 +300,27 @@ pub(super) mod tests {
     }
 
     fn running_wait(receipt: Arc<LocalWaitReceipt>) -> RunningWait {
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args([
                 "--exact",
                 "modules::harness::host::local_wait::tests::child_fixture",
                 "--nocapture",
             ])
-            .env("VOKTTY_NATIVE_WAIT_FIXTURE", "1")
+            .env("VOKTTY_NATIVE_WAIT_FIXTURE", "1");
+        wait_for_command(command, receipt)
+    }
+
+    fn wait_for_command(mut command: Command, receipt: Arc<LocalWaitReceipt>) -> RunningWait {
+        super::super::isolate_child(&mut command);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        #[cfg(unix)]
+        let pid = child.id();
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (ready, ready_rx) = mpsc::channel();
@@ -265,6 +339,8 @@ pub(super) mod tests {
             wait_child(&mut child, &receipt)
         });
         let running = RunningWait {
+            #[cfg(unix)]
+            pid,
             stdin: Some(stdin),
             waiter: Some(waiter),
             reader: Some(reader),
