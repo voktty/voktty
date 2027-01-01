@@ -190,13 +190,30 @@ pub(super) mod tests {
     pub(crate) struct LocalChildFixture {
         receipt: Arc<LocalWaitReceipt>,
         running: RunningWait,
+        #[cfg(windows)]
+        job: crate::modules::proc::job::ProcessJob,
     }
 
     impl LocalChildFixture {
         pub(crate) fn start() -> Self {
             let receipt = Arc::new(LocalWaitReceipt::new(41));
             let running = running_wait(Arc::clone(&receipt));
-            Self { receipt, running }
+            Self {
+                #[cfg(windows)]
+                job: crate::modules::proc::job::ProcessJob::create_for(running.pid).unwrap(),
+                receipt,
+                running,
+            }
+        }
+
+        #[cfg(windows)]
+        pub(crate) fn with_descendant() -> Self {
+            let mut fixture = Self::start();
+            assert_eq!(fixture.job.active_processes().unwrap(), 1);
+            // Hold the leader at the gate until assignment to the job has succeeded.
+            let gate = fixture.running.stdin.as_mut().unwrap();
+            gate.write_all(b"d").unwrap();
+            fixture
         }
 
         #[cfg(unix)]
@@ -220,9 +237,24 @@ pub(super) mod tests {
             {
                 self.running.group_absent()
             }
-            #[cfg(not(unix))]
+            #[cfg(windows)]
+            {
+                matches!(self.job.active_processes(), Ok(0))
+            }
+            #[cfg(not(any(unix, windows)))]
             {
                 false
+            }
+        }
+
+        #[cfg(windows)]
+        pub(crate) fn release_descendant(&mut self) {
+            assert!(self.reaped());
+            assert_eq!(self.job.active_processes().unwrap(), 1);
+            self.running.stdin.take();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !self.retired() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
             }
         }
 
@@ -259,7 +291,7 @@ pub(super) mod tests {
     }
 
     struct RunningWait {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         pid: u32,
         stdin: Option<ChildStdin>,
         waiter: Option<JoinHandle<Option<i32>>>,
@@ -299,7 +331,7 @@ pub(super) mod tests {
         }
     }
 
-    fn running_wait(receipt: Arc<LocalWaitReceipt>) -> RunningWait {
+    fn fixture_command() -> Command {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args([
@@ -308,7 +340,11 @@ pub(super) mod tests {
                 "--nocapture",
             ])
             .env("VOKTTY_NATIVE_WAIT_FIXTURE", "1");
-        wait_for_command(command, receipt)
+        command
+    }
+
+    fn running_wait(receipt: Arc<LocalWaitReceipt>) -> RunningWait {
+        wait_for_command(fixture_command(), receipt)
     }
 
     fn wait_for_command(mut command: Command, receipt: Arc<LocalWaitReceipt>) -> RunningWait {
@@ -319,7 +355,7 @@ pub(super) mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let pid = child.id();
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -339,7 +375,7 @@ pub(super) mod tests {
             wait_child(&mut child, &receipt)
         });
         let running = RunningWait {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             pid,
             stdin: Some(stdin),
             waiter: Some(waiter),
@@ -384,6 +420,17 @@ pub(super) mod tests {
         io::stdout().flush().unwrap();
         let mut gate = [0_u8; 1];
         let code = if io::stdin().read_exact(&mut gate).is_ok() {
+            #[cfg(windows)]
+            if gate == *b"d" {
+                let descendant = fixture_command()
+                    .stdin(Stdio::inherit())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                drop(descendant);
+                std::process::exit(48);
+            }
             47
         } else {
             48

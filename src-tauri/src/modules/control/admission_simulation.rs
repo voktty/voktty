@@ -228,13 +228,13 @@ fn local_slot_requires_the_original_wait_even_after_another_child_exits() {
     assert!(!child.reaped());
     child.close_input_and_wait();
     project.confirm_exit(&active);
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     assert!(project.admit(&waiting, &next, now));
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     assert!(!project.admit(&waiting, &next, now));
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn reaped_leader_does_not_release_the_slot_while_its_group_survives() {
     let now = Instant::now();
