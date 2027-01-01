@@ -51,11 +51,26 @@ struct Consent {
     reservation: Option<(&'static str, u64)>,
 }
 
+struct Run {
+    id: String,
+    grant: Consent,
+    started: Instant,
+    remaining: Budget,
+    stopping: bool,
+}
+
+enum Event {
+    Tick,
+    Turn { credits: u64, tool: &'static str },
+    Partial(&'static str),
+}
+
 struct Project {
     registry: Registry,
     review: String,
     pending: HashMap<String, Consent>,
-    running: Option<String>,
+    running: Option<Run>,
+    partial: HashMap<String, &'static str>,
     budget: Option<Budget>,
     adapter: Bounds,
     allowed: &'static [&'static str],
@@ -87,6 +102,7 @@ impl Project {
             review,
             pending: HashMap::new(),
             running: None,
+            partial: HashMap::new(),
             budget: Some(Budget {
                 credits: 10,
                 turns: 2,
@@ -149,15 +165,166 @@ impl Project {
             return false;
         };
         self.budget = Some(remaining);
-        self.pending.remove(id);
-        self.running = Some(id.into());
+        self.running = Some(Run {
+            id: id.into(),
+            grant: self.pending.remove(id).unwrap(),
+            started: now,
+            remaining: Budget {
+                credits: self.adapter.credits.unwrap(),
+                turns: self.adapter.turns.unwrap(),
+            },
+            stopping: false,
+        });
         true
     }
 
-    fn finish(&mut self, id: &str) {
-        if self.running.as_deref() == Some(id) {
+    fn stop(&mut self, id: &str) {
+        self.pending.remove(id);
+        if let Some(run) = self.running.as_mut().filter(|run| run.id == id) {
+            run.stopping = true;
+        }
+    }
+
+    fn event(&mut self, id: &str, now: Instant, event: Event) -> bool {
+        let Some(run) = self.running.as_mut().filter(|run| run.id == id) else {
+            return false;
+        };
+        let grant = &run.grant;
+        if run.stopping
+            || now >= self.deadline
+            || !now
+                .checked_duration_since(run.started)
+                .is_some_and(|age| age < grant.bounds.duration.unwrap())
+            || self.adapter != grant.bounds
+            || grant
+                .bounds
+                .tools
+                .unwrap()
+                .iter()
+                .any(|tool| !self.allowed.contains(tool))
+            || self.reservations.get(grant.assignment.task) != grant.reservation.as_ref()
+            || self
+                .registry
+                .review_split(request(Action::Inspect(grant.review.clone())), now)
+                .is_none()
+        {
+            run.stopping = true;
+            return false;
+        }
+        match event {
+            Event::Tick => {}
+            Event::Turn { credits, tool } => {
+                if run.remaining.turns == 0
+                    || credits > run.remaining.credits
+                    || !grant.bounds.tools.unwrap().contains(&tool)
+                {
+                    run.stopping = true;
+                    return false;
+                }
+                run.remaining.turns -= 1;
+                run.remaining.credits -= credits;
+            }
+            Event::Partial(result) => {
+                if Some(run.remaining.turns) == grant.bounds.turns {
+                    return false;
+                }
+                self.partial.insert(id.into(), result);
+            }
+        }
+        true
+    }
+
+    fn confirm_exit(&mut self, id: &str) {
+        if self.running.as_ref().is_some_and(|run| run.id == id) {
             self.running = None;
         }
+    }
+}
+
+#[test]
+fn stop_waits_for_matching_exit_and_preserves_partial_work_across_reuse() {
+    let now = Instant::now();
+    let mut project = Project::new(now);
+    let first = assignment("editor");
+    let next = assignment("reader");
+    let active = project.consent(first.clone(), now);
+    let waiting = project.consent(next.clone(), now);
+    assert!(project.admit(&active, &first, now));
+    assert!(!project.event(&active, now, Event::Partial("premature")));
+    assert!(project.event(&active, now, turn(5, "read")));
+    assert!(project.event(&active, now, Event::Partial("draft")));
+    let balance = project.budget;
+    project.stop(&active);
+    project.stop(&active);
+    project.confirm_exit(&waiting);
+    assert!(!project.event(&active, now, Event::Partial("late")));
+    assert!(!project.admit(&waiting, &next, now));
+    assert_eq!(project.budget, balance);
+    project.confirm_exit(&active);
+    assert!(project.admit(&waiting, &next, now));
+    project.stop(&active);
+    project.confirm_exit(&active);
+    assert!(!project.event(&active, now, Event::Partial("stale")));
+    assert!(project.event(&waiting, now, turn(5, "read")));
+    assert!(project.event(&waiting, now, Event::Partial("second")));
+    assert_eq!(project.partial[&active], "draft");
+    assert_eq!(project.partial[&waiting], "second");
+}
+
+fn turn(credits: u64, tool: &'static str) -> Event {
+    Event::Turn { credits, tool }
+}
+
+#[test]
+fn exceeding_either_run_limit_or_requesting_an_unapproved_tool_stops_work() {
+    let now = Instant::now();
+    for (turns, denied) in [
+        (2, turn(3, "read")),
+        (1, turn(1, "read")),
+        (2, turn(1, "write")),
+    ] {
+        let mut project = Project::new(now);
+        project.adapter.turns = Some(turns);
+        project.allowed = &["read", "write"];
+        let job = assignment("editor");
+        let id = project.consent(job.clone(), now);
+        assert!(project.admit(&id, &job, now));
+        assert!(project.event(&id, now, turn(3, "read")));
+        let before = project.running.as_ref().unwrap().remaining;
+        assert!(!project.event(&id, now, denied));
+        assert!(!project.event(&id, now, Event::Tick));
+        let run = project.running.as_ref().unwrap();
+        assert!(run.stopping);
+        assert_eq!(run.remaining, before);
+    }
+}
+
+#[test]
+fn idle_runs_stop_at_the_deadline_or_when_authority_changes() {
+    let now = Instant::now();
+    let cases: &[fn(&mut Project)] = &[
+        |p| p.registry.revoke("lead"),
+        |p| p.allowed = &[],
+        |p| p.adapter.credits = None,
+        |p| p.reservations.clear(),
+        |p| p.deadline -= Duration::from_secs(26),
+    ];
+    for change in cases.iter().map(Some).chain([None]) {
+        let mut project = Project::new(now);
+        let job = assignment("editor");
+        let id = project.consent(job.clone(), now);
+        assert!(project.admit(&id, &job, now));
+        let before = now + Duration::from_secs(4);
+        assert!(project.event(&id, before, Event::Tick));
+        let check = if let Some(change) = change {
+            change(&mut project);
+            before
+        } else {
+            now + Duration::from_secs(5)
+        };
+        assert!(!project.event(&id, check, Event::Tick));
+        assert!(!project.event(&id, check, turn(1, "read")));
+        assert!(project.running.as_ref().unwrap().stopping);
     }
 }
 
@@ -173,8 +340,8 @@ fn each_admission_charges_the_shared_budget_once_even_after_completion() {
         let waiting = project.consent(second.clone(), now);
         assert!(project.admit(&active, &first, now));
         assert!(!project.admit(&waiting, &second, now));
-        project.finish(&active);
-        project.finish(&active);
+        project.confirm_exit(&active);
+        project.confirm_exit(&active);
         let after_first = Budget {
             credits: credits - 5,
             turns: turns - 1,
@@ -242,7 +409,7 @@ fn waiting_work_rechecks_adapter_policy_time_and_reservation_generation() {
         assert!(project.admit(&active, &first, now));
         let before = project.budget;
         change(&mut project);
-        project.finish(&active);
+        project.confirm_exit(&active);
         assert!(!project.admit(&waiting, &next, now + Duration::from_secs(25)));
         assert_eq!(project.budget, before);
         assert!(project.running.is_none());
@@ -271,11 +438,11 @@ fn two_consents_compete_for_one_slot_and_completion_cannot_be_replayed() {
     let winner = usize::from(results[1]);
     let other = 1 - winner;
     let mut project = shared.into_inner().unwrap();
-    project.finish(&ids[winner]);
+    project.confirm_exit(&ids[winner]);
     assert!(!project.admit(&ids[winner], &jobs[winner], now));
     assert!(project.admit(&ids[other], &jobs[other], now));
-    project.finish(&ids[winner]);
-    assert_eq!(project.running.as_ref(), Some(&ids[other]));
+    project.confirm_exit(&ids[winner]);
+    assert_eq!(project.running.as_ref().unwrap().id, ids[other]);
 }
 
 #[test]
@@ -319,7 +486,7 @@ fn revocation_while_busy_preserves_the_first_delivery_and_blocks_the_next() {
         assert!(!project.admit(&waiting, &next, now));
         match revoke {
             "consent" => {
-                project.pending.remove(&waiting).unwrap();
+                project.stop(&waiting);
             }
             "review" => {
                 project
@@ -329,8 +496,8 @@ fn revocation_while_busy_preserves_the_first_delivery_and_blocks_the_next() {
             }
             _ => project.registry.revoke("lead"),
         }
-        assert_eq!(project.running.as_ref(), Some(&active));
-        project.finish(&active);
+        assert_eq!(project.running.as_ref().unwrap().id, active);
+        project.confirm_exit(&active);
         assert!(!project.admit(&waiting, &next, now));
         assert!(!project.admit(&active, &first, now));
     }
