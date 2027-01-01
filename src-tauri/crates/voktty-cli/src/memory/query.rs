@@ -16,6 +16,7 @@ use voktty_workspace_kit::query::select_memory;
 pub(crate) struct Options {
     mode: String,
     file: Option<String>,
+    require_complete: bool,
     agent: Option<String>,
     team_event: Option<(events::Signal, String)>,
     resource_ttl: Option<u32>,
@@ -55,7 +56,9 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             continue;
         }
         let value = match key.as_str() {
-            "--archive" | "--preview" | "--coordination" | "--history" => String::new(),
+            "--archive" | "--preview" | "--coordination" | "--history" | "--require-complete" => {
+                String::new()
+            }
             "--file"
             | "--project"
             | "--plans-dir"
@@ -97,6 +100,12 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         return Err(usage_error("--coordination requires brief or delta"));
     }
     let file = values.remove("--file");
+    let require_complete = values.remove("--require-complete").is_some();
+    if require_complete && (mode != "query" || values.contains_key("--cursor")) {
+        return Err(usage_error(
+            "--require-complete requires query without a cursor",
+        ));
+    }
     if file.is_some() && mode != "query" {
         return Err(usage_error("--file requires query"));
     }
@@ -278,6 +287,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
     Ok(MemoryCommand::Query(Box::new(Options {
         mode: mode.into(),
         file,
+        require_complete,
         agent,
         team_event,
         resource_ttl,
@@ -535,6 +545,9 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     .map_err(usage_error)?;
     result["scope"] = json!(identity);
     result["readBytes"] = json!(read_bytes);
+    if o.require_complete {
+        require_complete_selection(&result)?;
+    }
     if !context.is_null() {
         result["worktree"] = context;
         if o.section.is_some() && o.cursor.is_none() {
@@ -751,6 +764,29 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn require_complete_selection(result: &Value) -> Result<(), CliError> {
+    let (code, message) = if result["matches"] == 0 {
+        ("memory_no_match", "no matches in the selected memory scope")
+    } else if result["ambiguous"] == true {
+        (
+            "memory_ambiguous",
+            "multiple sections match, inspect the sources",
+        )
+    } else if !result["cursor"].is_null()
+        || result["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["truncated"] == true))
+    {
+        (
+            "memory_incomplete",
+            "increase the budget or limit, or page without --require-complete",
+        )
+    } else {
+        return Ok(());
+    };
+    Err(CliError::new(code, message, EXIT_REQUEST))
 }
 
 fn has_publication_tail(path: &str, body: &str) -> bool {

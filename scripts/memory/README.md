@@ -23,6 +23,22 @@ query with `--cursor` to continue. A truncated excerpt may require a larger budg
 Budgets range from 1,024 to 24,576 bytes. Check `matches`, `omitted`, `ambiguous` and each
 item's `truncated` field. Zero matches refers only to the searched documents.
 
+For scripts that need all matching excerpts in one response, run
+`voktty memory query T-42 --section H3 --require-complete --json`.
+The same flag works through `vm.py`. On selection failure, stdout stays empty.
+Read `error.code` from stderr when the exit status is 5.
+
+| Code | Meaning | Next step |
+| --- | --- | --- |
+| `memory_no_match` | No match in scope | Check the terms and configured plans directory. |
+| `memory_ambiguous` | Multiple sections match | Inspect the candidates without the flag and narrow the source. |
+| `memory_incomplete` | More pages or a truncated excerpt | Increase the budget or limit, or page without the flag. |
+
+Section ambiguity takes precedence over pagination. Multiple ordinary text hits
+are allowed. Success covers the selected excerpts only. A cursor and
+`--require-complete` cannot be combined. Access and read errors retain their
+original codes.
+
 For a complete text view, use `query --file <path>` without search terms or
 `--section`. Keep paging until `cursor` is null, including when `omitted` is
 zero. A continuation has the same line range and a `byteOffset` measured in
