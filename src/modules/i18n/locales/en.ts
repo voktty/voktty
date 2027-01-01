@@ -1,5 +1,11 @@
 export const en = {
   projectMemory: {
+    suggestionMode: "Team suggestions for this project",
+    suggestionInherit: "Follow project instructions",
+    suggestionManual: "Manual · Only when I ask",
+    suggestionProactive: "Proactive · Suggest useful splits",
+    suggestionAutonomous: "Autonomous · Unavailable",
+    suggestionLimits: "Applies to the next memory delivery. No agent starts automatically. Spending and tool limits cannot be guaranteed.",
     filesRead: "Files read",
     textLoaded: "Text loaded",
     selectedFile: "Selected file",

@@ -4,6 +4,7 @@ import { useTranslation } from "@/modules/i18n";
 import type { WorkspaceEnv } from "@/modules/workspace/env";
 import type { MemoryConversation as Conversation } from "@/modules/workspace-kit/lib/memoryConversation";
 import { inactiveMemoryDelivery } from "@/modules/workspace-kit/lib/memoryConversation";
+import { saveSuggestionMode, suggestionMode } from "@/modules/workspace-kit/lib/suggestionMode";
 import {
   createMemoryConversationPanel,
   type MemoryConversationPanelState,
@@ -66,6 +67,8 @@ export function MemoryConversation({
     (state.status === "prepared" && state.enabling === true) ||
     ["reviewing", "binding", "reading"].includes(state.status);
   const result = state.status === "prepared" ? state.result : null;
+  const projectKey = result?.packet?.projectKey ?? delivery.receipt?.packet.projectKey;
+  const [failedSave, setFailedSave] = useState<string | null>(null);
   const retired = status === "retired" || state.status === "closed";
   return (
     <section
@@ -85,6 +88,34 @@ export function MemoryConversation({
               {t("projectMemory.root")}: <code>{delivery.root}</code>
             </p>
           ) : null}
+          {!remote && projectKey && status === "ready" && (
+            <label className="block space-y-1">
+              <span>{t("projectMemory.suggestionMode")}</span>
+              <select
+                className="block w-full rounded border border-border bg-background p-1"
+                disabled={busy}
+                value={suggestionMode(projectKey)}
+                onChange={(event) => {
+                  if (!conversation.isCurrent()) return;
+                  if (!saveSuggestionMode(projectKey, event.target.value)) {
+                    setFailedSave(projectKey);
+                    return;
+                  }
+                  setFailedSave(null);
+                  void controller.current?.read();
+                }}
+              >
+                <option value="inherit">{t("projectMemory.suggestionInherit")}</option>
+                <option value="manual">{t("projectMemory.suggestionManual")}</option>
+                <option value="proactive">{t("projectMemory.suggestionProactive")}</option>
+                <option disabled>{t("projectMemory.suggestionAutonomous")}</option>
+              </select>
+              <span className="block text-xs text-muted-foreground">
+                {t("projectMemory.suggestionLimits")}
+              </span>
+              {failedSave === projectKey && <span role="alert">{t("common.error")}</span>}
+            </label>
+          )}
           {delivery.enabled ? (
             <p role="status">{t("projectMemory.deliveryEnabled")}</p>
           ) : null}

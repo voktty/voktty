@@ -2,6 +2,12 @@ import type { TranslationSchema } from "./en";
 
 export const es: TranslationSchema = {
   projectMemory: {
+    suggestionMode: "Sugerencias de equipo para este proyecto",
+    suggestionInherit: "Seguir las instrucciones del proyecto",
+    suggestionManual: "Manual · Solo cuando lo pida",
+    suggestionProactive: "Proactivo · Sugerir repartos útiles",
+    suggestionAutonomous: "Autónomo · No disponible",
+    suggestionLimits: "Se aplica en la próxima entrega de memoria. Ningún agente se inicia automáticamente. No se pueden garantizar límites de gasto y herramientas.",
     filesRead: "Archivos leídos",
     textLoaded: "Texto cargado",
     selectedFile: "Archivo seleccionado",

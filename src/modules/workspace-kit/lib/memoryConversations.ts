@@ -18,6 +18,7 @@ import {
 } from "@/modules/workspace-kit/lib/nativeMemoryContext";
 import type { WorkspaceEnv } from "@/modules/workspace/env";
 import { captureRemoteMemorySource } from "@/modules/workspace-kit/lib/remoteMemorySource";
+import { applySuggestionMode, suggestionMode } from "@/modules/workspace-kit/lib/suggestionMode";
 
 type Binding = MemoryConversationBinding;
 type DeliveryFactory<Source> = (
@@ -145,6 +146,7 @@ export function createMemoryConversations<Source = never>(
       let reading: Promise<MemoryContextResult | null> | null = null;
       let enabling = false;
       let deliveryPermit = {};
+      let localProjectKey: string | undefined;
       let deliveryState: MemoryDeliveryState = Object.freeze({
         ...inactiveMemoryDelivery,
         supported: supportsDelivery && createDelivery !== undefined,
@@ -334,7 +336,11 @@ export function createMemoryConversations<Source = never>(
                 check();
                 const result = await entry.native.read();
                 check();
-                return result;
+                if (origin || !result.packet) return result;
+                localProjectKey = result.packet.projectKey;
+                const prepared = await applySuggestionMode(result);
+                check();
+                return prepared;
               } catch (error) {
                 check();
                 throw error;
@@ -372,9 +378,12 @@ export function createMemoryConversations<Source = never>(
         targetKey,
         source: (assertCurrent) => {
           const permit = deliveryPermit;
+          const mode = localProjectKey && suggestionMode(localProjectKey);
           return deliveryState.enabled && current() && delivery
             ? delivery.capture(() => {
                 assertCurrent();
+                if (localProjectKey && suggestionMode(localProjectKey) !== mode)
+                  fail("cancelled");
                 if (!deliveryState.enabled || permit !== deliveryPermit)
                   fail("cancelled");
               })

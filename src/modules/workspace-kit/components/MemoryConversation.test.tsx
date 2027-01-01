@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { act, StrictMode } from "react";
+import header from "@/../templates/workspace-kit/contracts/memory-context-header.txt?raw";
+import { saveSuggestionMode, suggestionMode } from "@/modules/workspace-kit/lib/suggestionMode";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -196,6 +198,55 @@ afterEach(async () => {
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("applies a project suggestion preference to the preview and the next delivery only", async () => {
+  const key = "a".repeat(64);
+  const original = invoke.getMockImplementation();
+  const body = "ñ".repeat(Math.floor((24576 - new TextEncoder().encode(header).length) / 2));
+  invoke.mockImplementation(async (command, args) => {
+    if (command !== "project_memory_context_read") return original?.(command, args);
+    const result = packet();
+    if (!result.packet) throw new Error("Expected packet");
+    result.packet.text = header + body;
+    result.packet.bytes = new TextEncoder().encode(result.packet.text).length;
+    return result;
+  });
+  const f = await mount(true);
+  await open();
+  await review();
+  const capture = () => f.manager.turnSource(f.owner, () => undefined);
+  const before = capture();
+  expect(before).toBeDefined();
+  try {
+    for (const mode of ["manual", "proactive"]) {
+      const option = document.querySelector<HTMLOptionElement>('option[value="manual"]');
+      const select = option?.closest("select");
+      if (!select) throw new Error("Missing suggestion selector");
+      expect(select.options[3].disabled).toBe(true);
+      await act(async () => {
+        select.value = mode;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(document.body.textContent?.toLowerCase().includes(`${mode} mode:`)).toBe(true);
+      });
+      expect(suggestionMode(key)).toBe(mode);
+      expect(suggestionMode("d".repeat(64))).toBe("inherit");
+      expect(() => before?.assertCurrent()).toThrow();
+      const next = await capture()?.prepare({}, "provider", () => undefined);
+      expect(next?.prefix?.endsWith(body)).toBe(true);
+      expect(new TextEncoder().encode(next?.prefix ?? "").length).toBeLessThanOrEqual(24576);
+      expect(document.body.textContent).toContain(next?.prefix);
+      await act(async () => { expect(next?.acknowledge()).toBe(true); });
+      next?.settle();
+    }
+    expect(saveSuggestionMode(key, "autonomous")).toBe(false);
+    expect(suggestionMode(key)).toBe("proactive");
+  } finally {
+    saveSuggestionMode(key, "inherit");
+  }
 });
 
 it("captures by gesture, reviews the execution cwd and prepares escaped context without agent delivery or trust writes", async () => {

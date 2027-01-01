@@ -527,6 +527,8 @@ The shared team launcher serializes admission per project, including capacity ch
 
 The main window offers local team orchestrators a two-minute acknowledgement of a proposed split. The `control_review_split` command requires an authorized project and a matching named registration. Desktop keeps one digest, receipt ID and issuance time per session in memory. Inspection requires the same proposal digest and receipt. Explicit withdrawal targets that receipt only. Session replacement or revocation clears the record. The UI requests withdrawal on edit, dismissal or a change of review context. This acknowledgement grants no execution, budget, tool or workspace permissions.
 
+The local conversation memory panel stores a suggestion preference under the opaque project key in webview storage. The default keeps the native packet unchanged. Manual mode asks the assistant to wait for an explicit request. Proactive mode invites useful suggestions. Both replace the fixed memory header, preserve the repository payload and instruction fingerprint, and recompute the delivered byte count and digest within 24 KiB. Changing the selection affects subsequent memory deliveries and cannot recall an accepted turn. To disable unsolicited suggestions, choose Manual in the conversation memory panel. To stop future memory delivery, disable conversation memory. These preferences confer no authority. Autonomous execution is unavailable.
+
 #### Control plane RPC protocol (`agent.*`)
 
 The control plane connects orchestrator agents and the bundled CLI (`voktty agent *`) to team management:
