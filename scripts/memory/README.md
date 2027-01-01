@@ -121,6 +121,34 @@ live sender's tracked publications only. It never reads message bodies into the
 CLI, records an event or marks a message delivered. Acknowledging an event batch
 leaves the message pending.
 
+### Reconstructing a task history by verdict ID
+
+For a task with v1 publications, first inspect the latest declaration. Then
+list candidate sections and open one by its full verdict ID.
+
+```sh
+voktty memory brief T-42 --coordination --json
+voktty memory query "Handoff v1" --section T-42 --limit 1 --json
+voktty memory query "Handoff v1" --section T-42 --limit 1 --cursor "<cursor>" --json
+voktty memory query "<verdict-id>" --section T-42 --require-complete --json
+```
+
+Follow cursors until null. Restart on a stale cursor. Multiple sections are
+expected when reconstructing history. Search can also match references or
+examples. For each candidate, check the following before recording it.
+
+- Use only files under `.voktty/continuity/handoffs/`. Check the v1 heading,
+  a single exact task declaration and a single 64-digit hexadecimal `id`
+  matching the filename suffix. Inspect truncated excerpts with `query --file`.
+- Keep one entry per verdict ID. Investigate duplicate IDs with different
+  paths or content. Preserve competing reports from the same UTC minute.
+- Read `state`, `tested`, `skipped`, `risks` and `next` together. Use
+  `latestHandoff.digest` for successor verification. The verdict ID identifies
+  a publication and cannot substitute for that digest.
+
+This manual view leaves tracking and changelog files untouched. It does not
+authenticate authors or prove that a branch has been integrated.
+
 ### Confirming a handoff between local team sessions
 
 Both agents must be registered with the same running Desktop instance and the same
