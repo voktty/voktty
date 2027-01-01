@@ -10,6 +10,74 @@ import {
 import { beginTeamCompaction } from "@/modules/teams/lib/runtimeObservation";
 import { createNativeMemoryPresentation } from "@/modules/workspace-kit/lib/nativeMemory";
 import { TeamMemoryHistory } from "@/modules/workspace-kit/components/MemoryHistory";
+import { createRemoteMemoryTransport } from "@/modules/workspace-kit/lib/remoteMemoryTransport";
+import { remoteSessions } from "@/modules/remote/sessionManager";
+
+async function expectCancelled(operation) {
+  try {
+    await operation;
+  } catch (error) {
+    if (error?.code === "cancelled") return;
+    throw error;
+  }
+  throw new Error("Unexpected memory result");
+}
+
+let stage = "registration";
+async function checkRemote(path) {
+  stage = "selection";
+  const connection = {
+    id: "fixture",
+    name: "Fixture",
+    host: "127.0.0.1",
+    user: "memoryfixture",
+    port: 22,
+  };
+  const environment = { kind: "ssh", connection, root: path };
+  const transport = createRemoteMemoryTransport({
+    path,
+    environment,
+    source: "terminal:fixture",
+  });
+  let disconnect = false;
+  let received = false;
+  const client = createNativeMemoryPresentation({
+    ...transport,
+    async invoke(command, args) {
+      const reply = await transport.invoke(command, args);
+      if (disconnect && command === "project_memory_documents") {
+        // Retire the real session between the SSH reply and presentation.
+        received = true;
+        await remoteSessions.closeProfile(connection.id);
+      }
+      return reply;
+    },
+  });
+  try {
+    const selection = await client.select(path, environment, {
+      inspectAncestors: true,
+    });
+    await client.inspect(selection);
+    stage = "documents";
+    const snapshot = await client.documents(selection, path);
+    if (!snapshot.filesRead || snapshot.root !== path)
+      throw new Error("Missing kit");
+    stage = "history";
+    await expectCancelled(client.history(selection, path, null));
+    stage = "disconnect";
+    disconnect = true;
+    await expectCancelled(client.documents(selection, path));
+    stage = "retired";
+    if (!received) throw new Error("Missing late reply");
+    await expectCancelled(client.documents(selection, path));
+    stage = "cleanup";
+  } finally {
+    await client.close();
+  }
+  if (remoteSessions.snapshot().some((entry) => entry.key.profileId === connection.id))
+    throw new Error("SSH session reopened");
+  stage = "registration";
+}
 
 async function checkView(reader, read, expected) {
   const host = document.body.appendChild(document.createElement("div"));
@@ -104,6 +172,7 @@ function Bridge() {
 
 async function register() {
   const projectPath = await (await fetch("/project")).text();
+  if ((await (await fetch("/ssh")).text()) === "yes") await checkRemote(projectPath);
   for (const name of ["worker", "reader"]) {
     const agentToken = generateAgentToken();
     const registered = await registerLiveAgentWithControl({
@@ -127,4 +196,4 @@ async function register() {
 }
 
 createRoot(document.getElementById("root")).render(createElement(Bridge));
-register().catch(() => fetch("/failed", { method: "POST" }));
+register().catch(() => fetch("/failed/" + stage, { method: "POST" }));

@@ -43,4 +43,14 @@ EOF
 /usr/sbin/sshd -f /run/server.conf -e
 runuser -u memoryfixture -- env -i PATH=/usr/bin:/bin HOME=/tmp/fixture \
   VOKTTY_MEMORY_SSH_FIXTURE=/run/client.conf node --test scripts/release/remote-memory.node-test.mjs
+mkdir -m 700 /tmp/fixture/.ssh
+cp /run/client.conf /tmp/fixture/.ssh/config
+chown -R 65534:65534 /tmp/fixture/.ssh
+if [[ ${VOKTTY_MEMORY_MUSL:-0} == 1 ]]; then
+  test -s src-tauri/target/x86_64-unknown-linux-musl/release/voktty-remote
+fi
+runuser -u memoryfixture -- env -i PATH=/usr/bin:/bin HOME=/tmp/fixture \
+  VOKTTY_MEMORY_DESKTOP_SSH=1 VOKTTY_MEMORY_MUSL="${VOKTTY_MEMORY_MUSL:-0}" \
+  xvfb-run -a dbus-run-session -- \
+  node scripts/memory/check-desktop-observation.mjs
 ISOLATED

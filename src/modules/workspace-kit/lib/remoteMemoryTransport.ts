@@ -13,6 +13,7 @@ import { remoteSessions } from "@/modules/remote/sessionManager";
 import {
   nextRemoteRequestId,
   REMOTE_PROTOCOL_VERSION,
+  type RemoteResponse,
   requestRemote,
 } from "@/modules/remote/client";
 import type { RemoteSessionLease } from "@/modules/remote/sessionPool";
@@ -131,12 +132,20 @@ export function createRemoteMemoryTransport(
           )
             memoryFailure("limit");
           const id = nextRemoteRequestId();
-          const response = await requestRemote(captured.info.session_id, {
-            protocol: REMOTE_PROTOCOL_VERSION,
-            id,
-            method: "memory.manage",
-            params: mapped,
-          });
+          let response: RemoteResponse;
+          try {
+            response = await requestRemote(captured.info.session_id, {
+              protocol: REMOTE_PROTOCOL_VERSION,
+              id,
+              method: "memory.manage",
+              params: mapped,
+            });
+          } catch (error) {
+            // A disconnected helper has already retired all of its handles.
+            if (cleanup && lost && error === "remote session not found")
+              memoryFailure("cancelled");
+            throw error;
+          }
           if (
             response?.protocol !== REMOTE_PROTOCOL_VERSION ||
             response.id !== id ||

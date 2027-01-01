@@ -49,6 +49,9 @@ const env = {
   XDG_CACHE_HOME: join(home, "cache"),
   XDG_RUNTIME_DIR: home,
   WEBKIT_DISABLE_DMABUF_RENDERER: "1",
+  VOKTTY_REMOTE_HELPER_PATH: process.env.VOKTTY_MEMORY_MUSL === "1"
+    ? join(root, "src-tauri/target/x86_64-unknown-linux-musl/release/voktty-remote")
+    : desktop + "-remote",
 };
 
 let registration;
@@ -64,6 +67,8 @@ const server = createServer((req, res) => {
       );
     }
     if (req.url === "/project") return res.end(project);
+    if (req.url === "/ssh")
+      return res.end(process.env.VOKTTY_MEMORY_DESKTOP_SSH === "1" ? "yes" : "");
     if (req.url === "/prior") return res.end(expectedId ?? "");
     if (chunks.has(req.url)) {
       res.setHeader("Content-Type", "text/javascript");
@@ -72,8 +77,8 @@ const server = createServer((req, res) => {
   }
   if (req.method === "POST" && req.headers.origin === origin && registration) {
     const current = registration;
-    if (req.url === "/failed") {
-      current.reject(new Error("Desktop registration failed"));
+    if (/^\/failed\/[a-z]+$/.test(req.url)) {
+      current.reject(new Error("Desktop check failed during " + req.url.slice(8)));
       return res.end();
     }
     if (req.url === "/ready" && req.headers["content-length"] === "32") {

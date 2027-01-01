@@ -838,6 +838,20 @@ it("never reconnects or moves receipts after the original helper is closed", asy
   expect(open).toHaveBeenCalledTimes(2);
 });
 
+it("releases missing handles only after the pool retires their session", async () => {
+  const owner = client();
+  await owner.select(target.path, target.environment);
+  io.request.mockRejectedValueOnce("remote session not found");
+  await expect(owner.close()).rejects.toBe("remote session not found");
+  await pool.closeProfile(profile.id);
+  io.request.mockRejectedValueOnce("remote session state is poisoned");
+  await expect(owner.close()).rejects.toBe("remote session state is poisoned");
+  io.request.mockRejectedValueOnce("remote session not found");
+  await owner.close();
+  expect(open).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledExactlyOnceWith(7);
+});
+
 it("keeps a late open handle addressable for cleanup after profile retirement", async () => {
   const gate = deferred<void>();
   const started = deferred<void>();

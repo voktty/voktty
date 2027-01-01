@@ -286,12 +286,14 @@ session, a live SSH host or a real provider.
 
 ## Checking project memory over OpenSSH
 
-On Linux x86_64 with OpenSSH client and server, iproute2 and util-linux,
+On Linux x86_64 with OpenSSH client and server, iproute2, util-linux,
+Xvfb, xauth, D-Bus and the Desktop development dependencies,
 run the following from the repository root in a trusted checkout. The runner
 needs root to create private mount, PID and network namespaces.
 
 ```sh
 (cd src-tauri && cargo build --locked -p voktty-remote)
+(cd src-tauri && cargo build --locked -p voktty --bin voktty -p voktty-cli --bin voktty-cli)
 sudo bash scripts/memory/check-ssh.sh
 ```
 
@@ -300,8 +302,23 @@ public-key authentication and runs Node and the helper as UID 65534.
 It checks capability negotiation, project creation, document contents,
 rejection of a different root and an unsupported history operation, then
 reads the bound context. The client and server share a temporary project.
-This tests the helper protocol independently of Desktop connection setup.
-The release test runs the same requests directly against the bundled helper.
+The runner then starts the Desktop restart check below with the debug helper.
+On each launch the test view selects a project initialized by the current CLI,
+reads documents over SSH and checks that local history is unavailable. It closes
+the profile after receiving a second reply but before presenting it. The view
+must reject that reply and subsequent reads, then release the retired session.
+This exercises the presentation client without driving the graphical picker.
+The separate release test uses a kit created by the bundled helper itself.
+
+To exercise the Desktop part against a freshly built Linux x86_64 release
+helper without replacing the checked-in resource, run both commands below
+after building the debug binaries above. The initial protocol check still
+uses the debug helper.
+
+```sh
+(cd src-tauri && cargo build --locked -p voktty-remote --release --target x86_64-unknown-linux-musl)
+sudo VOKTTY_MEMORY_MUSL=1 bash scripts/memory/check-ssh.sh
+```
 
 ## Checking a Desktop restart on Linux
 
