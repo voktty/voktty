@@ -117,10 +117,16 @@ fn check_stream(kind: &str, condition: &str, field: &str) {
         let inbox = "/worktree/coordination/mailbox";
         assert_eq!(
             unknown["result"].pointer(inbox).unwrap(),
-            &json!({"source":"agent.wait","from":target,"pending":null})
+            &json!({"source":"agent.wait","from":target,"pending":null,
+                "observedAt":null,"ageSeconds":null})
         );
         let live = observe("lead", first, brief()).unwrap();
         assert_eq!(live.pointer(inbox).unwrap()["pending"], true);
+        assert!(live.pointer(inbox).unwrap()["observedAt"].is_i64());
+        assert_eq!(
+            live.pointer(inbox).unwrap().get("ageSeconds"),
+            Some(&Value::Null)
+        );
         let delta = |revision| {
             let mut cmd = cli();
             cmd.args([

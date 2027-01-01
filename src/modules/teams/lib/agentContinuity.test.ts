@@ -188,6 +188,8 @@ it.skipIf(!cli).each(["approval", "verdict", "messages", "resolved", "compaction
       expect(stdout).not.toContain("private result");
       expect(JSON.parse(stdout).result.worktree.coordination.mailbox).toEqual({
         source: "agent.wait", from: "worker", pending,
+        observedAt: pending === null ? null : expect.any(Number),
+        ageSeconds: null,
       });
     };
     const poll = async (batch?: string, history = false, cursor?: string) => {

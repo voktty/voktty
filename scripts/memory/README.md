@@ -121,6 +121,14 @@ live sender's tracked publications only. It never reads message bodies into the
 CLI, records an event or marks a message delivered. Acknowledging an event batch
 leaves the message pending.
 
+With `--coordination`, `worktree.coordination.git.observedAt` records when the
+local Git probes finished if at least one of HEAD, branch or status was
+available. Each missing value stays null. The mailbox has its own
+`observedAt` when `agent.wait` returned a valid positive or negative result.
+Times are Unix milliseconds. Both sections report `ageSeconds: null` because
+the probes do not establish when the branch or pending set last changed.
+Observation times do not invalidate a cursor or mark a delta as changed.
+
 ### Reading a task history by verdict ID
 
 ```sh

@@ -540,11 +540,21 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
             "authority":"evidence only","assignment":assignment
         });
         let coordination = observed_at.map(|now| {
+            let git_observed = ["head", "branch", "dirty"]
+                .iter()
+                .any(|key| !context[*key].is_null());
+            let git_time = git_observed.then(observation_millis);
             let (mut evidence, mut view) =
                 assignment::summary(reservations.as_deref(), &o.terms, &config, now.into());
+            view["git"] = json!({
+                "source":"git", "scope":"worktree", "observedAt":git_time, "ageSeconds":null
+            });
             if let Some(sender) = &o.mailbox_sender {
-                let (identity, mailbox) = events::mailbox(root, sender);
+                let (identity, mut mailbox) = events::mailbox(root, sender);
                 evidence["mailbox"] = identity;
+                mailbox["observedAt"] =
+                    json!(mailbox["pending"].is_boolean().then(observation_millis));
+                mailbox["ageSeconds"] = Value::Null;
                 view["mailbox"] = mailbox;
             }
             context["coordination"] = evidence;
@@ -793,6 +803,10 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn observation_millis() -> i64 {
+    chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).timestamp_millis()
 }
 
 fn require_complete_selection(result: &Value) -> Result<(), CliError> {

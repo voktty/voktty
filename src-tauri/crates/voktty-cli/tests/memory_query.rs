@@ -451,6 +451,34 @@ fn assignments_require_review_and_exclude_competitors() {
 }
 
 #[test]
+fn coordination_dates_git_observations_without_claiming_branch_age() {
+    let dir = fixture();
+    let root = dir.path();
+    let brief = || cli(root, &["brief", "T-42", "--coordination"])["result"].clone();
+    assert_eq!(
+        brief()["worktree"]["coordination"]["git"],
+        json!({"source":"git","scope":"worktree","observedAt":null,"ageSeconds":null})
+    );
+    assert!(Command::new("git")
+        .current_dir(root)
+        .args(["init", "-q", "-b", "main"])
+        .status()
+        .unwrap()
+        .success());
+    let first = brief();
+    assert_eq!(first["worktree"]["branch"], "main");
+    let git = &first["worktree"]["coordination"]["git"];
+    assert!(git["observedAt"].is_i64());
+    assert_eq!(git.get("ageSeconds"), Some(&Value::Null));
+    let digest = first["digest"].as_str().unwrap();
+    let delta = cli(
+        root,
+        &["delta", "T-42", "--coordination", "--since", digest],
+    );
+    assert_eq!(delta["result"]["changed"], false);
+}
+
+#[test]
 fn coordination_ages_follow_the_claims_without_changing_the_delta() {
     let dir = fixture();
     let root = dir.path();
