@@ -4,6 +4,10 @@ use std::path::{Component, Path};
 
 const VALIDITY: Duration = Duration::from_secs(120);
 
+#[cfg(test)]
+#[path = "admission_simulation.rs"]
+mod admission_simulation;
+
 pub(in crate::modules::control) fn start(
     request: ControlRequest,
     state: &ControlState,
@@ -151,7 +155,7 @@ pub(crate) fn control_review_split(
 mod tests {
     use super::*;
 
-    fn request(action: Action) -> Request {
+    pub(super) fn request(action: Action) -> Request {
         Request {
             session_id: "lead".into(),
             agent_token: "a".repeat(32),
