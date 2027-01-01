@@ -121,7 +121,38 @@ live sender's tracked publications only. It never reads message bodies into the
 CLI, records an event or marks a message delivered. Acknowledging an event batch
 leaves the message pending.
 
-### Reconstructing a task history by verdict ID
+### Reading a task history by verdict ID
+
+```sh
+voktty memory query --handoffs T-42 --limit 5 --json
+voktty memory query --handoffs T-42 --limit 5 --cursor "<cursor>" --json
+voktty memory query --file "<path>" --json
+```
+
+The first two commands list active v1 handoffs for the requested task in
+descending filename order. Follow the cursor until null. Keep the same task
+spelling and project scope. Restart after a stale cursor. Use the last command
+with a returned path to inspect the full evidence. The same arguments work
+with `vm.py query` after removing the `voktty memory query` prefix.
+
+Each item identifies a source file. Its `id` comes from the verdict and its
+`digest` covers the document text. Check the flags before using the history.
+
+| Field | Interpretation |
+| --- | --- |
+| `tied` | Other sources for this task have the same UTC minute, possibly on another page. Filename order does not resolve a tie. |
+| `duplicateId` | The declared ID repeats in the active v1 sources. Inspect the copies before counting deliveries. |
+| `invalid` | The record failed the publication format, filename or verdict ID check. |
+| `conflicts` | Total matching sources with either a repeated ID or an invalid record, including other pages. |
+
+Only valid records with unique IDs expose `agent` and `state`. An interrupted
+file can appear as invalid if its dated name and v1 title still identify the
+task. Unrecognizable files, archives and free-form notes are outside this
+view. A zero count only describes the recognized sources. No tracker or
+changelog is written. Use `brief --handoff` with the latest handoff digest
+when checking ancestry.
+
+### Inspecting candidate sections manually
 
 For a task with v1 publications, first inspect the latest declaration. Then
 list candidate sections and open one by its full verdict ID.

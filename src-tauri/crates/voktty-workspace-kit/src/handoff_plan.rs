@@ -5,6 +5,67 @@ use std::path::Path;
 
 pub const MAX_VERDICT_BYTES: usize = 16 * 1024;
 
+const FIELDS: [&str; 12] = [
+    "task",
+    "milestone",
+    "agent",
+    "deliveredAt",
+    "base",
+    "revision",
+    "state",
+    "tested",
+    "skipped",
+    "risks",
+    "next",
+    "references",
+];
+
+/// Check the publication format without treating recorded Git evidence as current.
+pub fn published_verdict(name: &str, body: &str) -> Option<Value> {
+    if !body.ends_with('\n') || body.len() > MAX_VERDICT_BYTES * 3 {
+        return None;
+    }
+    let mut lines = body.lines();
+    let title = lines.next()?;
+    if !lines.next()?.is_empty() {
+        return None;
+    }
+    let id = lines.next()?.strip_prefix("- id: ")?;
+    let mut verdict = json!({});
+    for key in FIELDS {
+        let value = lines.next()?.strip_prefix(&format!("- {key}: "))?;
+        if value.trim().is_empty() || value.chars().any(char::is_control) {
+            return None;
+        }
+        verdict[key] = json!(value);
+    }
+    let branch = lines.next()?.strip_prefix("- branch: ")?;
+    let integration = lines.next()?.strip_prefix("- integration: ")?;
+    let agent = verdict["agent"].as_str()?;
+    let date = verdict["deliveredAt"].as_str()?;
+    let task = verdict["task"].as_str()?;
+    let milestone = verdict["milestone"].as_str()?;
+    if lines.next()? != "- integratedAt: unknown"
+        || lines.next().is_some()
+        || branch.is_empty()
+        || branch.chars().any(char::is_control)
+        || !matches!(integration, "verified locally" | "unverified")
+        || !matches!(
+            verdict["state"].as_str()?,
+            "blocked" | "partial" | "delivered"
+        )
+        || !valid_team_agent_name(agent)
+        || date.len() != 15
+        || crate::handoff_created_at_ms(name).is_none()
+        || name != format!("{date}-{agent}-{id}.md")
+        || title != format!("# Handoff v1 · {task} · {milestone}")
+        || id != hex::encode(Sha256::digest(verdict.to_string()))
+    {
+        return None;
+    }
+    Some(verdict)
+}
+
 pub fn valid_team_agent_name(name: &str) -> bool {
     (1..=128).contains(&name.len())
         && name
@@ -41,22 +102,8 @@ pub fn plan_handoff(
         return Err("verdict exceeds 16 KiB");
     }
     let v: Value = serde_json::from_slice(bytes).map_err(|_| "expected JSON verdict on stdin")?;
-    let fields = [
-        "task",
-        "milestone",
-        "agent",
-        "deliveredAt",
-        "base",
-        "revision",
-        "state",
-        "tested",
-        "skipped",
-        "risks",
-        "next",
-        "references",
-    ];
-    if v.as_object().map(|m| m.len()) != Some(fields.len())
-        || fields.iter().any(|k| {
+    if v.as_object().map(|m| m.len()) != Some(FIELDS.len())
+        || FIELDS.iter().any(|k| {
             !v[k]
                 .as_str()
                 .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
@@ -113,7 +160,7 @@ pub fn plan_handoff(
         field("task"),
         field("milestone")
     );
-    for key in fields {
+    for key in FIELDS {
         body.push_str(&format!("- {key}: {}\n", field(key)));
     }
     let prefix = body.clone();
@@ -173,6 +220,33 @@ mod tests {
             "state":"partial", "tested":"unit", "skipped":"e2e", "risks":"pending",
             "next":"verify", "references":".voktty/plans/task.md"
         })
+    }
+
+    #[test]
+    fn published_verdict_checks_content_and_the_complete_envelope() {
+        let input = verdict();
+        let plan = plan_handoff(
+            input.to_string().as_bytes(),
+            Path::new("repo"),
+            &json!({}),
+            &BTreeMap::new(),
+            None,
+            |_| None,
+        )
+        .unwrap();
+        let parse = |text: &str| published_verdict(&plan.name, text);
+        assert_eq!(parse(&plan.text), Some(input.clone()));
+        assert_eq!(parse(&plan.text.replace('\n', "\r\n")), Some(input));
+        for invalid in [
+            plan.text.trim_end().to_owned(),
+            plan.text.replace("partial", "blocked"),
+            plan.text
+                .replace("- task: T-4", "- task: T-4\n- task: T-42"),
+            plan.text.replace("· H2", "· H3"),
+            plan.text.replace("- skipped: e2e", "- skipped: none"),
+        ] {
+            assert!(parse(&invalid).is_none());
+        }
     }
 
     #[test]

@@ -223,6 +223,7 @@ pub(super) fn run(command: MemoryCommand, as_json: bool) -> Result<ExitCode, Cli
             println!("History: add --history [--cursor <cursor>] to events to read observed revisions without acknowledging them");
             println!("Inspect: voktty memory review --preview [--limit N]");
             println!("Query: add --require-complete without a cursor to reject missing, ambiguous or incomplete results");
+            println!("History: voktty memory query --handoffs <task> [--cursor <cursor>] [--budget bytes] [--limit N]");
             println!("Publish: voktty memory finish (--preview | --accept-review <digest>) < verdict.json");
             println!("Read: voktty memory query [terms] [--file <path>] [--section <heading>] [--archive] [--cursor <cursor>] [--limit N] [--budget bytes] [--plans-dir <relative-directory>] [--project <directory>] [--json]");
             println!("Resume: voktty memory brief (<task> | --agent <name>) [--section <milestone>] or memory delta <task> --since <digest>");

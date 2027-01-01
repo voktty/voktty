@@ -4,6 +4,8 @@ mod assignment;
 mod events;
 #[path = "finish.rs"]
 mod finish;
+#[path = "handoffs.rs"]
+mod handoffs;
 #[path = "review.rs"]
 mod review;
 use super::*;
@@ -17,6 +19,7 @@ pub(crate) struct Options {
     mode: String,
     file: Option<String>,
     require_complete: bool,
+    handoffs: bool,
     agent: Option<String>,
     team_event: Option<(events::Signal, String)>,
     resource_ttl: Option<u32>,
@@ -56,6 +59,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
             continue;
         }
         let value = match key.as_str() {
+            "--handoffs" => String::new(),
             "--archive" | "--preview" | "--coordination" | "--history" | "--require-complete" => {
                 String::new()
             }
@@ -94,6 +98,21 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         if values.insert(key, value).is_some() {
             return Err(usage_error("duplicate option"));
         }
+    }
+    let handoffs = values.remove("--handoffs").is_some();
+    if handoffs
+        && (mode != "query"
+            || terms.len() != 1
+            || values.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "--project" | "--plans-dir" | "--cursor" | "--limit" | "--budget"
+                )
+            }))
+    {
+        return Err(usage_error(
+            "use query --handoffs <task> with scope or paging options",
+        ));
     }
     let coordination = values.remove("--coordination").is_some();
     if coordination && !matches!(mode, "brief" | "delta") {
@@ -288,6 +307,7 @@ pub(super) fn parse(mode: &str, args: Vec<OsString>) -> Result<MemoryCommand, Cl
         mode: mode.into(),
         file,
         require_complete,
+        handoffs,
         agent,
         team_event,
         resource_ttl,
@@ -410,6 +430,15 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     let (mut docs, config) =
         read_query_documents(root, o.plans.as_deref(), &access, &control).map_err(map_error)?;
     let read_bytes = docs.values().map(String::len).sum::<usize>();
+    if o.handoffs {
+        let page = handoffs::page(root, &config, &docs, &o, read_bytes)?;
+        if as_json {
+            println!("{}", json!({"ok":true,"result":page}));
+        } else {
+            println!("{}", terminal_text(&page.to_string()));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(path) = &o.file {
         if !docs.contains_key(path) {
             return Err(usage_error("file unavailable in this memory scope"));
@@ -840,15 +869,19 @@ impl HandoffSelection<'_> {
     }
 }
 
+fn task_matches(task: &str, id: &str) -> bool {
+    let numbered = task
+        .strip_prefix("T-")
+        .or_else(|| task.strip_prefix("t-"))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+    id == task || (numbered && id.eq_ignore_ascii_case(task))
+}
+
 fn latest_handoffs<'a>(
     docs: &'a std::collections::BTreeMap<String, String>,
     task: &str,
     verifying: bool,
 ) -> Result<HandoffSelection<'a>, CliError> {
-    let numbered = task
-        .strip_prefix("T-")
-        .or_else(|| task.strip_prefix("t-"))
-        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
     let mut latest = HandoffSelection::default();
     let mut minute = None;
     for (path, body) in docs.iter().rev() {
@@ -868,7 +901,7 @@ fn latest_handoffs<'a>(
         let Some(first) = tasks.next() else {
             continue;
         };
-        let matches = |id: &str| id == task || (numbered && id.eq_ignore_ascii_case(task));
+        let matches = |id: &str| task_matches(task, id);
         if let Some(second) = tasks.next() {
             // A malformed newer record must not revive an older receipt.
             if matches(first) || matches(second) || tasks.any(matches) {
