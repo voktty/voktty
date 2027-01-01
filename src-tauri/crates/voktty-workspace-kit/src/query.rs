@@ -30,12 +30,16 @@ fn headings(lines: &[&str]) -> Vec<(usize, usize)> {
     let mut fence = None;
     let mut result = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        let line = line.trim_start();
+        let content = line.trim_start_matches(' ');
+        if line.len() - content.len() > 3 {
+            continue;
+        }
+        let line = content;
         if let Some(ch @ ('~' | '`')) = line.chars().next() {
             let count = line.chars().take_while(|c| *c == ch).count();
             if count >= 3 {
                 match fence {
-                    None => fence = Some((ch, count)),
+                    None if ch == '~' || !line[count..].contains('`') => fence = Some((ch, count)),
                     Some((c, n)) if ch == c && count >= n && line[count..].trim().is_empty() => {
                         fence = None
                     }
@@ -45,7 +49,10 @@ fn headings(lines: &[&str]) -> Vec<(usize, usize)> {
             }
         }
         let n = line.bytes().take_while(|b| *b == b'#').count();
-        if fence.is_none() && (1..=6).contains(&n) && line[n..].starts_with(char::is_whitespace) {
+        if fence.is_none()
+            && (1..=6).contains(&n)
+            && (line.len() == n || line[n..].starts_with([' ', '\t']))
+        {
             result.push((i, n));
         }
     }
@@ -95,6 +102,9 @@ pub fn select_memory(
         return Err("invalid query or output budget");
     }
     let mut hash = Sha256::new();
+    if section.is_some() {
+        hash.update(b"markdown-section-v2");
+    }
     hash.update(serde_json::to_vec(&(scope, query, section)).unwrap());
     for (path, text) in docs {
         hash.update(Sha256::digest(path));
@@ -194,7 +204,13 @@ pub fn select_memory(
             }
             let index = headings(&lines);
             for (pos, &(i, level)) in index.iter().enumerate() {
-                let name = fold(lines[i].trim_start_matches('#').trim());
+                let raw = lines[i].trim_start_matches(' ')[level..].trim_end();
+                let title_text = raw.trim_end_matches('#');
+                let name = fold(if title_text.ends_with([' ', '\t']) {
+                    title_text.trim()
+                } else {
+                    raw.trim()
+                });
                 if !words(&name).any(|word| word == title) && name != *title {
                     continue;
                 }
@@ -249,6 +265,26 @@ mod tests {
             run("T-12", Some("H3"))["items"][0]["text"],
             "## H3\n### Déjà\nαβ"
         );
+    }
+    #[test]
+    fn section_titles_ignore_indented_code_and_optional_closing_marks() {
+        let docs = BTreeMap::from([(
+            "plan.md".into(),
+            concat!(
+                "  ## Próximo paso ###\r\nuno\r\n    ## Próximo paso\r\n",
+                "\t## Próximo paso\r\n    ```\r\n### C#\r\n##\r\n",
+                "~~~\r\n## Próximo paso\r\n~~~\r\n## Próximo paso\r\ndos"
+            )
+            .into(),
+        )]);
+        let run =
+            |title| select_memory(&docs, "scope", "plan.md", Some(title), None, 3072, 5).unwrap();
+        let result = run("proximo paso");
+        assert_eq!(result["matches"], 2);
+        assert_eq!(result["ambiguous"], true);
+        assert_eq!(result["items"][0]["endLine"], 6);
+        assert_eq!(result["items"][1]["line"], 11);
+        assert_eq!(run("C#")["items"][0]["text"], "### C#");
     }
     #[test]
     fn file_pages_resume_inside_a_truncated_group() {
