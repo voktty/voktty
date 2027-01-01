@@ -32,10 +32,30 @@ async function checkHandoff(panel) {
   stage = "handoff";
   const evidence = await (await fetch("/evidence")).json();
   const input = panel.querySelector("input[type=search]");
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
-    input, evidence.task,
+  const search = (task) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+      input, task,
+    );
+    flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+  };
+  stage = "tie";
+  search(evidence.tiedTask);
+  if (panel.querySelector('pre, fieldset button[aria-pressed="true"]'))
+    throw new Error("Automatically selected a tied handoff");
+  const choices = [...panel.querySelectorAll("button")].filter(
+    (button) => !button.closest("fieldset") && button.textContent.endsWith(".md"),
   );
-  flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+  if (choices.length !== evidence.choices.length)
+    throw new Error("Unexpected handoff candidates");
+  for (const { path, state } of evidence.choices) {
+    const choice = choices.find((button) => button.textContent === path.split("/").pop());
+    flushSync(() => choice.click());
+    if (panel.querySelector('fieldset button[aria-pressed="true"]')?.textContent !== path ||
+        !panel.querySelector("pre")?.textContent.includes("- state: " + state))
+      throw new Error("Wrong handoff selected");
+  }
+  stage = "handoff";
+  search(evidence.task);
   const selected = panel.querySelector('fieldset button[aria-pressed="true"]');
   const summary = [...panel.querySelectorAll("details")].find(
     (item) => item.querySelector("summary")?.textContent ===

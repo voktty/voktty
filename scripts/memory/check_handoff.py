@@ -67,9 +67,9 @@ def verify(cli, root):
             raise RuntimeError("Missing successor check")
         return brief["digest"], latest["digest"]
 
-    def reject(expected, reason):
+    def reject(expected, reason, task="T-42"):
         try:
-            memory("brief", "T-42", "--handoff", expected)
+            memory("brief", task, "--handoff", expected)
         except subprocess.CalledProcessError as error:
             if reason in error.stderr:
                 return
@@ -147,6 +147,15 @@ def verify(cli, root):
             or resumed["skipped"] != "none" or resumed["tested"] != verdict["tested"]
             or resumed["path"] == merged["path"]):
         raise RuntimeError("Fresh session lost the blocker after verification")
+
+    reject(second, b"stale", task="t-42")
+    peer = dict(verdict, agent="reviewer", state="delivered", next="review")
+    preview = memory("finish", "--preview", verdict=peer)
+    saved = memory("finish", "--accept-review", preview["review"], verdict=peer)
+    tie = memory("brief", "T-42")["latestHandoff"]
+    if tie != dict(ambiguous=True, candidates=sorted([resumed["path"], saved["path"]]), omitted=0):
+        raise RuntimeError("Conflicting handoff selected a winner")
+    reject(second, b"ambiguous")
 
     verdict.update(deliveredAt="2026-01-01-1220", state="delivered", risks="none", next="review")
     publish("verified locally")

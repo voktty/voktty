@@ -197,6 +197,57 @@ fn publishes_once_after_review() {
 }
 
 #[test]
+fn tied_handoffs_require_selection_within_the_requested_task() {
+    let dir = fixture();
+    let root = dir.path();
+    let folder = ".voktty/continuity/handoffs";
+    fs::create_dir_all(root.join(folder)).unwrap();
+    let write = |minute, agent, task, state| {
+        let path = format!("{folder}/2026-10-12-{minute}-{agent}.md");
+        let body = format!(
+            "# Handoff v1 · {task} · H2\r\n- task: {task}\r\n- state: {state}\r\n- next: see T-4\r\n"
+        );
+        fs::write(root.join(&path), body).unwrap();
+        path
+    };
+    write("1150", "older", "T-4", "partial");
+    let first = write("1200", "alpha", "T-4", "blocked");
+    let other = write("1210", "other", "T-42", "partial");
+    let before = cli(root, &["brief", "T-4"]);
+    assert_eq!(before["result"]["latestHandoff"]["path"], first);
+    let second = write("1200", "beta", "T-4", "delivered");
+    write("1215", "invalid", "T-42\n- task: T-4", "partial");
+    let brief = cli(root, &["brief", "T-4"]);
+    let tie = &brief["result"]["latestHandoff"];
+    assert_eq!(
+        &cli(root, &["brief", "t-4"])["result"]["latestHandoff"],
+        tie
+    );
+    assert_eq!(
+        tie,
+        &json!({"ambiguous":true,"candidates":[first,second],"omitted":0})
+    );
+    let digest = before["result"]["digest"].as_str().unwrap();
+    let delta = cli(root, &["delta", "T-4", "--since", digest]);
+    assert_eq!(&delta["result"]["latestHandoff"], tie);
+    let digest = brief["result"]["digest"].as_str().unwrap();
+    let unchanged = cli(root, &["delta", "T-4", "--since", digest]);
+    assert!(unchanged["result"]["latestHandoff"].is_null());
+    let limited = cli(root, &["brief", "T-4", "--limit", "1", "--budget", "1024"]);
+    assert_eq!(limited["result"]["latestHandoff"]["ambiguous"], true);
+    assert_eq!(limited["result"]["latestHandoff"]["omitted"], 1);
+    assert!(limited.to_string().len() <= 1024);
+    assert_eq!(
+        cli(root, &["brief", "T-42"])["result"]["latestHandoff"]["path"],
+        other
+    );
+    let newest = write("1220", "alpha", "T-4", "partial");
+    let resolved = cli(root, &["brief", "T-4"]);
+    assert_eq!(resolved["result"]["latestHandoff"]["path"], newest);
+    assert_eq!(resolved["result"]["latestHandoff"]["ambiguous"], false);
+}
+
+#[test]
 fn handoff_reference_requires_a_single_observed_target_and_spare_budget() {
     let dir = fixture();
     let root = dir.path();
@@ -213,13 +264,18 @@ fn handoff_reference_requires_a_single_observed_target_and_spare_budget() {
         "../private.md",
         ".voktty/mailbox/private.md",
         ".voktty/PROJECT.md\n- references: .voktty/CONTEXT.md",
-        ".voktty/PROJECT.md\n- task: T-46",
     ] {
         write(target);
         let brief = cli(root, &["brief", "T-45"]);
         let latest = &brief["result"]["latestHandoff"];
         assert_eq!(latest["state"], "blocked");
         assert!(latest.get("reference").is_none());
+    }
+    write(".voktty/PROJECT.md\n- task: T-46");
+    for task in ["T-45", "T-46"] {
+        let brief = cli(root, &["brief", task]);
+        assert_eq!(brief["ok"], true);
+        assert!(brief["result"]["latestHandoff"].is_null());
     }
     let target = format!(".voktty/plans/{}.md", "a".repeat(160));
     fs::write(root.join(&target), "Evidence").unwrap();

@@ -62,16 +62,29 @@ let evidence;
 async function prepareHandoff() {
   const input = await readFile(join(import.meta.dirname, "blocked-verdict.json"), "utf8");
   const verdict = JSON.parse(input);
-  const run = async (...args) => {
+  const command = async (data, ...args) => {
     const pending = execute(cli, ["memory", ...args, "--json"], {
       cwd: project, env, timeout: 12000,
     });
-    if (args[0] === "finish") pending.child.stdin.end(input);
+    if (data) pending.child.stdin.end(JSON.stringify(data));
     return JSON.parse((await pending).stdout).result;
   };
+  const run = (...args) => command(null, ...args);
+  const publish = async (data) => {
+    const preview = await command(data, "finish", "--preview");
+    return command(data, "finish", "--accept-review", preview.review);
+  };
+  const tied = { ...verdict, task: "T-4", deliveredAt: "2026-01-01-1159" };
+  const blocked = await publish(tied);
+  const delivered = await publish({
+    ...tied, agent: "reviewer", state: "delivered", next: "review results",
+  });
   const before = await run("brief", verdict.task);
-  const preview = await run("finish", "--preview");
-  const saved = await run("finish", "--accept-review", preview.review);
+  const saved = await publish(verdict);
+  const { latestHandoff: tie } = await run("brief", tied.task);
+  assert.deepEqual(tie, {
+    ambiguous: true, candidates: [blocked.path, delivered.path].sort(), omitted: 0,
+  });
   const { latestHandoff: latest, digest } = await run("brief", verdict.task);
   const changed = await run("delta", verdict.task, "--since", before.digest);
   assert.equal(changed.changed, true);
@@ -86,6 +99,11 @@ async function prepareHandoff() {
   for (const field of fields) assert.equal(latest[field], verdict[field]);
   assert.equal(latest.integration, "unverified");
   return {
+    tiedTask: tied.task,
+    choices: [
+      { path: blocked.path, state: "blocked" },
+      { path: delivered.path, state: "delivered" },
+    ],
     task: verdict.task,
     milestone: verdict.milestone,
     path: latest.path,

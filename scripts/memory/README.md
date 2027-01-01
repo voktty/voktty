@@ -36,6 +36,15 @@ returned cursor to request the next page explicitly. Start with a new brief afte
 or provider changes. A single line such as `Active plan: .voktty/plans/task.md` in CONTEXT.md
 adds a project packet pointer. It does not authorize file access.
 
+If `latestHandoff.ambiguous` is true, the latest UTC minute has multiple
+handoffs for the requested task. Inspect `latestHandoff.candidates` with
+`memory query --file` or select a file in Browse. The paths are sorted by
+filename. Increase `--limit` or `--budget` if `latestHandoff.omitted` is
+positive. The excerpt cursor only pages search results. A tie has no selected
+verdict or digest, even when only one candidate fits. A later unique handoff
+can resolve the tie. For numbered tasks, lookup accepts either T or t.
+Use the exact task spelling from the file when verifying a receipt.
+
 When a brief or changed delta includes `latestHandoff.reference`, pass that path to
 `memory query --file` with the same scope options. The CLI only returns a complete
 path to another observed document when the handoff and reference are unambiguous
@@ -351,8 +360,10 @@ development server first. Use a separate network namespace on shared hosts.
 xvfb-run -a dbus-run-session -- node scripts/memory/check-desktop-observation.mjs
 ```
 
-The runner publishes a synthetic blocked handoff using the CLI preview and
-confirmation flow. It compares a changed delta with the brief and checks that
+The runner publishes conflicting handoffs for T-4 and a newer blocked
+handoff for T-42 using CLI preview and confirmation. Browse must leave the
+tie unselected, open each candidate on demand and switch tasks without
+retaining the previous selection. The runner compares a changed delta with the brief and checks that
 an unchanged delta omits the handoff. On each launch Browse searches for the
 task, compares its selected handoff, status, tests, risks and next step with
 the CLI result and opens the referenced project document. The SSH check above

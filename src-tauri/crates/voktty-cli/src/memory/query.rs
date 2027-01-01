@@ -522,22 +522,30 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         }
     }
     if o.mode != "query" {
-        let minute = |p: &str| {
-            p.strip_prefix(".voktty/continuity/handoffs/")
-                .and_then(voktty_workspace_kit::handoff_created_at_ms)
-        };
-        let mut handoffs = docs.iter().rev().filter(|(path, body)| {
-            minute(path).is_some()
-                && body
-                    .lines()
-                    .any(|line| line.strip_prefix("- task: ") == Some(o.terms.as_str()))
-        });
-        if let Some((path, body)) = handoffs.next() {
-            let ambiguous = handoffs
-                .next()
-                .is_some_and(|(other, _)| minute(path) == minute(other));
+        let latest = latest_handoffs(&docs, &o.terms, o.handoff.is_some())?;
+        if latest.len() > 1 {
+            if o.handoff.is_some() {
+                return Err(usage_error("stale or ambiguous handoff"));
+            }
+            let mut tie = json!({"ambiguous":true,"candidates":[],"omitted":latest.len()});
+            let mut remaining = o
+                .budget
+                .saturating_sub(result.to_string().len() + tie.to_string().len() + 70);
+            let mut paths = Vec::new();
+            for (path, _) in latest.iter().rev().take(o.limit) {
+                let bytes = json!(path).to_string().len() + 1;
+                if bytes > remaining {
+                    break;
+                }
+                remaining -= bytes;
+                paths.push(path);
+            }
+            tie["omitted"] = json!(latest.len() - paths.len());
+            tie["candidates"] = json!(paths);
+            result["latestHandoff"] = tie;
+        } else if let Some(&(path, body)) = latest.first() {
             let digest = hex::encode(Sha256::digest(json!([identity, path, body]).to_string()));
-            let mut last = json!({"path":path,"digest":digest,"ambiguous":ambiguous});
+            let mut last = json!({"path":path,"digest":digest,"ambiguous":false});
             for key in [
                 "state",
                 "tested",
@@ -553,15 +561,7 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
                 }
             }
             if let Some(expected) = &o.handoff {
-                if ambiguous
-                    || expected != &digest
-                    || !body.starts_with("# Handoff v1 ")
-                    || body
-                        .lines()
-                        .filter(|line| line.starts_with("- task: "))
-                        .count()
-                        != 1
-                {
+                if expected != &digest || !body.starts_with("# Handoff v1 ") {
                     return Err(usage_error("stale or ambiguous handoff"));
                 }
                 let mut revisions = body
@@ -675,7 +675,12 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
         if !result["worktree"].is_null() {
             println!("Worktree {}", result["worktree"]);
         }
-        if !result["latestHandoff"].is_null() {
+        if result["latestHandoff"]["ambiguous"] == true {
+            println!(
+                "Multiple handoffs share the latest UTC minute. Select a source before acting."
+            );
+            println!("{}", terminal_text(&result["latestHandoff"].to_string()));
+        } else if !result["latestHandoff"].is_null() {
             println!(
                 "Latest handoff {}",
                 terminal_text(&result["latestHandoff"].to_string())
@@ -711,6 +716,53 @@ pub(super) fn run(mut o: Options, as_json: bool) -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn latest_handoffs<'a>(
+    docs: &'a std::collections::BTreeMap<String, String>,
+    task: &str,
+    verifying: bool,
+) -> Result<Vec<(&'a str, &'a str)>, CliError> {
+    let numbered = task
+        .strip_prefix("T-")
+        .or_else(|| task.strip_prefix("t-"))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+    let mut latest = Vec::new();
+    let mut minute = None;
+    for (path, body) in docs.iter().rev() {
+        let Some(time) = path
+            .strip_prefix(".voktty/continuity/handoffs/")
+            .and_then(voktty_workspace_kit::handoff_created_at_ms)
+        else {
+            continue;
+        };
+        // Valid UTC filenames sort by minute before the agent suffix.
+        if minute.is_some_and(|newest| time < newest) {
+            break;
+        }
+        let mut tasks = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("- task: "));
+        let Some(first) = tasks.next() else {
+            continue;
+        };
+        let matches = |id: &str| id == task || (numbered && id.eq_ignore_ascii_case(task));
+        if let Some(second) = tasks.next() {
+            // A malformed newer record must not revive an older receipt.
+            if verifying && (matches(first) || matches(second) || tasks.any(matches)) {
+                return Err(usage_error("stale or ambiguous handoff"));
+            }
+            continue;
+        }
+        if matches(first) {
+            if verifying && first != task {
+                return Err(usage_error("stale or ambiguous handoff"));
+            }
+            minute = Some(time);
+            latest.push((path.as_str(), body.as_str()));
+        }
+    }
+    Ok(latest)
+}
+
 fn handoff_reference<'a>(
     latest: &Value,
     docs: &'a std::collections::BTreeMap<String, String>,
@@ -724,15 +776,7 @@ fn handoff_reference<'a>(
         .lines()
         .filter_map(|line| line.strip_prefix("- references: "));
     let path = references.next()?;
-    (references.next().is_none()
-        && path != source
-        && docs.contains_key(path)
-        && body
-            .lines()
-            .filter(|line| line.starts_with("- task: "))
-            .count()
-            == 1)
-        .then_some(path)
+    (references.next().is_none() && path != source && docs.contains_key(path)).then_some(path)
 }
 
 fn team_request(method: &str, params: Value) -> Result<Value, CliError> {
