@@ -233,14 +233,38 @@ charges and event IDs. A turn or disconnect invalidates outstanding idle observa
 for that session across simulator instances sharing the database. The tests
 do not establish live session ownership, provider billing or delivery.
 
-Review reports identical files and conservative archive suggestions. It never moves files.
+Review reports identical files, unlinked plans and conservative archive suggestions.
+It never moves files. An `inspect unlinked plan` finding means the observed plan
+has no confirmed closed state and no qualifying inline link in
+`.voktty/plans/INDEX.md`. Links inside fenced examples do not count.
+For configured external plans, pass the matching `--plans-dir` to review.
+Only documents already in the query scope are inspected. Review does not
+open link targets or propose archiving a plan because its link is missing.
 Archive suggestions require a strictly newer closed handoff for the task and agent.
 Every handoff for that pair at the latest UTC minute must meet the closure
 criteria and have a 64-digit hexadecimal ID matching its filename.
 References by filename or verdict ID and common English and Spanish markers of ongoing work can
 exclude a candidate. The check is conservative across lines within each document.
 Check references, open tasks, waits and project-specific language manually. An incomplete
-report means the bounded reference scan stopped early. Check preservation after manual moves.
+report can mean the bounded reference scan stopped early or the plan index check
+could not finish. An absent or unverifiable index suppresses unlinked plan findings.
+Check preservation after manual moves.
+
+### Checking a schema upgrade in a disposable checkout
+
+Install the baseline kit with `memory init --activation pending --rules-mode project-owned`.
+Add a local role under `.voktty/team/roles/`, project rules in `.voktty/PROJECT.md`
+and an indexed waiting plan. Commit the fixture. Save the original lock and
+the bytes of the role, rules and plan.
+
+Run the candidate CLI with `memory init --upgrade-schema --preview --json`.
+Review all entries, including the generated `.voktty/RULES.md`. Apply only
+the reviewed plan with `memory init --upgrade-schema --accept-plan <planDigest>`.
+Check both version fields in `kit.json`, pending activation, unchanged local
+content and the absence of new root links. Compare each base file with its
+lock hash. Untouched guides can still have an earlier version. Repeat the
+preview and expect only skips. Run `memory check --before HEAD --json` as
+a separate preservation check.
 
 ### Checking archive preservation in a disposable checkout
 

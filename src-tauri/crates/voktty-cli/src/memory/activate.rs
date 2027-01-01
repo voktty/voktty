@@ -539,12 +539,32 @@ pub(super) fn run_upgrade_schema(
     all_facts.insert(".voktty/kit.lock.json".into(), PathFact::Absent);
     let prepared = prepare_deployment(target_version, &rendered, &all_facts, RootLinks::default())
         .map_err(|e| map_error(ReadError::Contract(e)))?;
-    let lock_json = serde_json::to_string_pretty(&prepared.lock)
-        .map_err(|_| map_error(ReadError::InvalidInput))?;
-
     let existing_schema = read_bounded_optional(root, &access, ".voktty/kit.schema.json")?;
     let existing_rules = read_bounded_optional(root, &access, ".voktty/RULES.md")?;
     let existing_lock = read_bounded_optional(root, &access, ".voktty/kit.lock.json")?;
+    let mut lock = prepared
+        .lock
+        .ok_or_else(|| map_error(ReadError::InvalidInput))?;
+    if let Some(text) = &existing_lock {
+        let previous = voktty_workspace_kit::parse_kit_lock(text)
+            .map_err(|e| map_error(ReadError::Contract(e)))?;
+        // A schema upgrade only publishes these two bases. Keep the installed
+        // versions and hashes for guides and roles that stay on disk.
+        let published = |path: &str| path == schema_file.path || path == rules_file.path;
+        lock.bases.retain(|base| published(&base.path));
+        lock.bases.extend(
+            previous
+                .bases
+                .into_iter()
+                .filter(|base| !published(&base.path)),
+        );
+        lock.bases.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+    let mut lock_json =
+        serde_json::to_string_pretty(&lock).map_err(|_| map_error(ReadError::InvalidInput))?;
+    lock_json.push('\n');
+    voktty_workspace_kit::parse_kit_lock(&lock_json)
+        .map_err(|e| map_error(ReadError::Contract(e)))?;
 
     let entry = |path: &str, expected: Option<String>, proposed: String| {
         let action = if expected.is_none() {
@@ -569,11 +589,7 @@ pub(super) fn run_upgrade_schema(
         ),
         entry(".voktty/RULES.md", existing_rules, rules_file.text.clone()),
         entry(".voktty/kit.json", Some(kit_text), upgraded_text),
-        entry(
-            ".voktty/kit.lock.json",
-            existing_lock,
-            format!("{lock_json}\n"),
-        ),
+        entry(".voktty/kit.lock.json", existing_lock, lock_json),
     ];
     let overlaps = read_bounded_optional(root, &access, "AGENTS.md")?
         .map(|text| detect_rule_overlaps(&text))

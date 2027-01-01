@@ -640,6 +640,45 @@ fn worktree_project_owned_pending_init_and_explicit_activation_preserve_existing
 }
 
 #[test]
+fn schema_upgrade_keeps_integrity_records_for_bases_it_does_not_publish() {
+    let f = Fixture::new();
+    result(&f.init(&["--yes"]));
+    let kit = f.project.join(".voktty");
+    let lock = kit.join("kit.lock.json");
+    let mut previous =
+        voktty_workspace_kit::parse_kit_lock(&fs::read_to_string(&lock).unwrap()).unwrap();
+    let readme = previous
+        .bases
+        .iter_mut()
+        .find(|base| base.path == ".voktty/README.md")
+        .unwrap();
+    let original = "Previously installed guide\n";
+    fs::write(kit.join("README.md"), original).unwrap();
+    readme.version = "1.4.0".into();
+    readme.sha256 = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(original));
+    let expected = readme.clone();
+    fs::write(&lock, serde_json::to_vec(&previous).unwrap()).unwrap();
+
+    let preview = result(&f.init(&["--upgrade-schema", "--preview"]));
+    let accept = [
+        "--upgrade-schema",
+        "--accept-plan",
+        preview["planDigest"].as_str().unwrap(),
+    ];
+    result(&f.init(&accept));
+    let upgraded =
+        voktty_workspace_kit::parse_kit_lock(&fs::read_to_string(&lock).unwrap()).unwrap();
+    assert!(upgraded.bases.contains(&expected));
+    assert_eq!(fs::read_to_string(kit.join("README.md")).unwrap(), original);
+    let again = result(&f.init(&["--upgrade-schema", "--preview"]));
+    assert!(again["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["action"] == "skip"));
+}
+
+#[test]
 fn schema_1_kit_remains_checkable_and_upgrades_to_schema_2_updating_kit_lock() {
     let f = Fixture::new();
     let files = render_template(

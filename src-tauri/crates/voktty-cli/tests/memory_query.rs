@@ -529,6 +529,66 @@ fn receipts_do_not_hide_later_changes() {
 }
 
 #[test]
+fn review_distinguishes_unlinked_plans_from_unverified_indexes() {
+    let dir = fixture();
+    let root = dir.path();
+    let plans = root.join(".voktty/plans");
+    let index = plans.join("INDEX.md");
+    fs::write(plans.join("done.md"), "State: closed\n").unwrap();
+    fs::write(plans.join("hold.md"), "State: waiting\n").unwrap();
+    fs::write(&index, "[Task](./task.md#H3)\n```\n[Hold](hold.md)\n```\n").unwrap();
+    let preview = || cli(root, &["review", "--preview"])["result"].clone();
+    let report = preview();
+    assert_eq!(report["incomplete"], false);
+    assert_eq!(
+        report["findings"],
+        json!([{"path":".voktty/plans/hold.md","action":"inspect unlinked plan"}])
+    );
+    let digest = report["digest"].as_str().unwrap();
+    fs::write(&index, "[Task](task.md)\n[Hold](hold.md)").unwrap();
+    assert_eq!(preview()["total"], 0);
+    assert_eq!(
+        cli(root, &["review", "--preview", "--since", digest])["ok"],
+        false
+    );
+    fs::write(&index, "```\n[Task](task.md)").unwrap();
+    let uncertain = preview();
+    assert_eq!(uncertain["incomplete"], true);
+    assert_eq!(uncertain["total"], 0);
+    fs::remove_file(index).unwrap();
+    assert_eq!(preview()["incomplete"], true);
+}
+
+#[test]
+fn review_limits_unlinked_external_plans_to_the_authorized_directory() {
+    let dir = fixture();
+    let root = dir.path();
+    let kit = root.join(".voktty/kit.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&kit).unwrap()).unwrap();
+    config["plans"]["dir"] = json!("docs/plans");
+    fs::write(kit, config.to_string()).unwrap();
+    fs::create_dir_all(root.join("docs/plans/nested")).unwrap();
+    let external = "docs/plans/nested/feature.md";
+    fs::write(root.join(external), "State: open\n").unwrap();
+    assert_eq!(cli(root, &["review", "--preview"])["ok"], false);
+    let args = ["review", "--preview", "--plans-dir", "docs/plans"];
+    let report = cli(root, &args);
+    assert_eq!(report["result"]["total"], 2);
+    assert_eq!(report["result"]["findings"][1]["path"], external);
+    fs::write(
+        root.join(".voktty/plans/INDEX.md"),
+        "[Feature](../../docs/plans/nested/feature.md)",
+    )
+    .unwrap();
+    let linked = cli(root, &args);
+    assert_eq!(linked["result"]["total"], 1);
+    assert_eq!(
+        linked["result"]["findings"][0]["path"],
+        ".voktty/plans/task.md"
+    );
+}
+
+#[test]
 fn review_preserves_duplicates() {
     let dir = fixture();
     let root = dir.path();

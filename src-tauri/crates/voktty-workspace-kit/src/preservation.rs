@@ -89,6 +89,49 @@ pub use plan_index::{
     check_memory_plan_index, check_memory_plan_index_with_options, MemoryPlanIndexReport,
 };
 
+/// Checks only the plans already observed by a read-only query.
+pub fn unlinked_query_plans<'a>(
+    docs: &'a BTreeMap<String, String>,
+    options: &PreservationOptions,
+) -> KitResult<Vec<&'a str>> {
+    let index = docs
+        .get(".voktty/plans/INDEX.md")
+        .ok_or_else(|| invalid("KIT_PRESERVATION_INCOMPLETE"))?;
+    let links = memory_links::qualified_memory_links_with_plans_dir(
+        index,
+        "plans/INDEX.md",
+        Some(&options.plans_dir),
+        "KIT_PLAN_INDEX_LIMIT",
+    )?;
+    if !links.complete || !valid_plans_dir(&options.plans_dir) {
+        return Err(invalid("KIT_PRESERVATION_INCOMPLETE"));
+    }
+    let mut missing = Vec::new();
+    for (path, body) in docs {
+        let relative = match path.strip_prefix(".voktty/") {
+            Some(local) if local.starts_with("plans/") => local,
+            Some(_) => continue,
+            None => path.as_str(),
+        };
+        if !is_plan_path(relative, options)
+            || links
+                .paths
+                .binary_search_by(|p| p.as_str().cmp(relative))
+                .is_ok()
+        {
+            continue;
+        }
+        let plan = crate::memory::inspect_memory_plan_text(body)?;
+        if !plan.complete {
+            return Err(invalid("KIT_PRESERVATION_TEXT_INCOMPLETE"));
+        }
+        if plan.plan_state != "closed" {
+            missing.push(path.as_str());
+        }
+    }
+    Ok(missing)
+}
+
 #[path = "archive_files.rs"]
 mod archive_files;
 pub use archive_files::{compare_memory_archive_files, MemoryArchiveFileReport, MemoryArchiveMove};

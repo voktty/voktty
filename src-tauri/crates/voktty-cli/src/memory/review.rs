@@ -94,6 +94,17 @@ pub(super) fn report(
             findings.push(json!({"path":path,"action":"review archive","destination":format!(".voktty/archive/{}/{name}",&name[..7])}));
         }
     }
+    let options = voktty_workspace_kit::PreservationOptions {
+        plans_dir: config["plans"]["dir"].as_str().unwrap_or("plans").into(),
+    };
+    match voktty_workspace_kit::unlinked_query_plans(docs, &options) {
+        Ok(paths) => findings.extend(
+            paths
+                .into_iter()
+                .map(|path| json!({"path":path,"action":"inspect unlinked plan"})),
+        ),
+        Err(_) => incomplete = true,
+    }
     // Crossing the age threshold can change a proposal without a file edit.
     digest.update(json!([incomplete, &findings]).to_string());
     let count = findings.len();
